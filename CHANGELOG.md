@@ -1,5 +1,12 @@
 ## [Unreleased] - 2026-11-26
 
+### Fixed — explain packet-copy source incompatibility
+
+- Source certification now reports the exact canonical-profile fields that do
+  not match, including the observed and required H.264 `extradata_sha256`.
+  Incompatible inputs still fail closed before assembly; the packet-copy
+  contract and output quality are unchanged.
+
 ### Fixed — certify stock-pool sources before expanding timeline slots
 
 - The Master now snapshots the selected pool members and certifies their source

@@ -104,9 +104,9 @@ func (e *videoSourceCertificationExecutor) Execute(ctx context.Context, execCtx 
 	}
 	asset := request.Source
 	asset.SHA256 = source.SHA256
-	certificate := sourceCertificateFromProbe(probe, asset, request.OutputProfileID, request.OutputProfileRevision, e.inspector.profile)
-	if certificate == nil {
-		return fail(contract.VideoSourceCertificationIncompatibleErrorCode, errors.New("complete source facts do not satisfy the canonical certification contract"))
+	certificate, err := sourceCertificateFromProbe(probe, asset, request.OutputProfileID, request.OutputProfileRevision, e.inspector.profile)
+	if err != nil {
+		return fail(contract.VideoSourceCertificationIncompatibleErrorCode, fmt.Errorf("asset %q: %w", request.Source.AssetID, err))
 	}
 	chunks, err := e.inspector.certifySourceChunks(ctx, source.Path, source.SHA256, source.Size, probe, source.SourceChunks)
 	if err != nil {
