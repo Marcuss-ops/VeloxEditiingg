@@ -106,7 +106,7 @@ func (e *videoSourceCertificationExecutor) Execute(ctx context.Context, execCtx 
 	asset.SHA256 = source.SHA256
 	certificate, err := sourceCertificateFromProbe(probe, asset, request.OutputProfileID, request.OutputProfileRevision, e.inspector.profile)
 	if err != nil {
-		return fail(contract.VideoSourceCertificationIncompatibleErrorCode, fmt.Errorf("asset %q: %w", request.Source.AssetID, err))
+		return fail(contract.VideoSourceCertificationIncompatibleErrorCode, sourceCertificationDiagnosis(asset, request.OutputProfileID, err))
 	}
 	chunks, err := e.inspector.certifySourceChunks(ctx, source.Path, source.SHA256, source.Size, probe, source.SourceChunks)
 	if err != nil {
@@ -130,6 +130,21 @@ func (e *videoSourceCertificationExecutor) Execute(ctx context.Context, execCtx 
 			CacheKey: "video-source:" + certificate.SHA256, MetadataJSON: string(metadata),
 		}}, StartedAt: started, CompletedAt: completed,
 	}, nil
+}
+
+// sourceCertificationDiagnosis turns the low-level profile mismatch into an
+// operator-actionable error. The task result is surfaced by the Master to the
+// job submitter, so it must identify the exact immutable input and say what
+// must change before retrying.
+func sourceCertificationDiagnosis(asset contract.AssetRefV2, profileID string, cause error) error {
+	var locator string
+	if asset.DriveFileID != "" {
+		locator = fmt.Sprintf(" drive_file_id=%q", asset.DriveFileID)
+	}
+	return fmt.Errorf(
+		"source asset is incompatible with Velox packet-copy profile: asset_id=%q%s sha256=%q size_bytes=%d profile=%q; %v. Action: replace or re-encode this exact source with the required canonical profile, then submit a new job. A container remux is insufficient when codec extradata differs; do not retry this unchanged asset",
+		asset.AssetID, locator, asset.SHA256, asset.SizeBytes, profileID, cause,
+	)
 }
 
 var _ executor.Executor = (*videoSourceCertificationExecutor)(nil)
