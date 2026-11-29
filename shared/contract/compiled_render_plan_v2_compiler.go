@@ -52,13 +52,16 @@ func CompileRenderPlanV2FromManifestWithOverlays(raw map[string]any, overlays []
 			continue
 		}
 		for _, event := range track.Events {
-			start, startErr := timeUSToNearestFrame(millisecondsToMicroseconds(event.TimelineStartMS), manifest.Canvas.FPSNum, manifest.Canvas.FPSDen)
-			duration, durationErr := timeUSToNearestFrame(millisecondsToMicroseconds(event.DurationMS), manifest.Canvas.FPSNum, manifest.Canvas.FPSDen)
-			if startErr != nil || durationErr != nil || duration <= 0 {
+			_, end, rangeErr := timeUSRangeToNearestFrames(
+				millisecondsToMicroseconds(event.TimelineStartMS),
+				millisecondsToMicroseconds(event.DurationMS),
+				manifest.Canvas.FPSNum, manifest.Canvas.FPSDen,
+			)
+			if rangeErr != nil {
 				return nil, fmt.Errorf("compiled render plan v2: overlay base timeline cannot be quantized to frames")
 			}
-			if start+duration > baseFrames {
-				baseFrames = start + duration
+			if end > baseFrames {
+				baseFrames = end
 			}
 		}
 	}
@@ -350,16 +353,16 @@ func compileRenderPlanV2Manifest(manifest *rendermanifest.Manifest, replacements
 			if sourceDurationUS <= 0 {
 				return nil, fmt.Errorf("compiled render plan v2: tracks[%s].events[%d].duration_ms must be positive", track.ID, index)
 			}
-			startFrame, err := timeUSToNearestFrame(millisecondsToMicroseconds(event.TimelineStartMS), manifest.Canvas.FPSNum, manifest.Canvas.FPSDen)
+			startFrame, endFrame, err := timeUSRangeToNearestFrames(
+				millisecondsToMicroseconds(event.TimelineStartMS), sourceDurationUS,
+				manifest.Canvas.FPSNum, manifest.Canvas.FPSDen,
+			)
 			if err != nil {
-				return nil, fmt.Errorf("compiled render plan v2: tracks[%s].events[%d] timeline frame: %w", track.ID, index, err)
+				return nil, fmt.Errorf("compiled render plan v2: tracks[%s].events[%d] timeline frame range: %w", track.ID, index, err)
 			}
-			frameCount, err := timeUSToNearestFrame(sourceDurationUS, manifest.Canvas.FPSNum, manifest.Canvas.FPSDen)
-			if err != nil || frameCount <= 0 {
-				if err == nil {
-					err = fmt.Errorf("duration quantizes to zero frames")
-				}
-				return nil, fmt.Errorf("compiled render plan v2: tracks[%s].events[%d] frame count: %w", track.ID, index, err)
+			frameCount := endFrame - startFrame
+			if frameCount <= 0 {
+				return nil, fmt.Errorf("compiled render plan v2: tracks[%s].events[%d] duration quantizes to zero frames", track.ID, index)
 			}
 			videoTrack.Segments = append(videoTrack.Segments, VideoSegmentV2{
 				SegmentID:          fmt.Sprintf("%s-segment-%06d", track.ID, index),
@@ -501,4 +504,25 @@ func timeUSToNearestFrame(timeUS int64, fpsNum, fpsDen int) (int64, error) {
 		return 0, fmt.Errorf("frame index overflows int64")
 	}
 	return quotient.Int64(), nil
+}
+
+// timeUSRangeToNearestFrames quantizes absolute interval boundaries. Rounding
+// a start and a duration independently can add or lose a frame at every scene
+// boundary; deriving the frame count from the quantized end avoids that drift.
+func timeUSRangeToNearestFrames(startUS, durationUS int64, fpsNum, fpsDen int) (startFrame, endFrame int64, err error) {
+	if startUS < 0 || durationUS <= 0 || startUS > int64(^uint64(0)>>1)-durationUS {
+		return 0, 0, fmt.Errorf("invalid or overflowing time range")
+	}
+	startFrame, err = timeUSToNearestFrame(startUS, fpsNum, fpsDen)
+	if err != nil {
+		return 0, 0, err
+	}
+	endFrame, err = timeUSToNearestFrame(startUS+durationUS, fpsNum, fpsDen)
+	if err != nil {
+		return 0, 0, err
+	}
+	if endFrame <= startFrame {
+		return 0, 0, fmt.Errorf("time range quantizes to zero frames")
+	}
+	return startFrame, endFrame, nil
 }
