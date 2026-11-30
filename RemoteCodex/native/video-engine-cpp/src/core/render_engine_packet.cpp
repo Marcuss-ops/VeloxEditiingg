@@ -67,9 +67,6 @@ RenderResult RenderEngine::renderCopyOnly(
 
     media::CopyOnlyMuxRequest request;
     request.output_path = outPath;
-    // Assembly must preserve the authoritative timeline exactly. Missing or
-    // incompatible stock is a hard error; silently skipping it changes output.
-    request.allow_unsafe_stock_skip = false;
     std::optional<CanonicalVideoProfile> outputProfile;
     std::string outputProfileError;
     if (!resolvePlanOutputProfile(plan, outputProfile, outputProfileError)) {
@@ -196,14 +193,6 @@ RenderResult RenderEngine::renderCopyOnly(
                 std::chrono::steady_clock::now() - renderStart).count(), true);
     }
 
-    for (std::size_t i = 0; i < plan.fallback_video_sources.size(); ++i) {
-        const auto& source = plan.fallback_video_sources[i];
-        const auto bound = bindOrStage(
-            source.url, source.cache_key,
-            numberedWorkPath(workDir, "copy_fallback_", ".mp4", i));
-        if (!bound.first.empty()) request.fallback_video_sources.push_back(bound.first);
-    }
-
     if (plan.audio_tracks.size() > 1) {
         result.error = "copy_only supports at most one final audio track";
         return failRender("copy_only_audio_mix_unsupported");
@@ -273,9 +262,6 @@ RenderResult RenderEngine::renderCopyOnly(
                     : "copy_only_audio_not_final_copy");
         }
         return failRender("packet_mux_failed");
-    }
-    for (const auto& warning : muxResult.warnings) {
-        std::cerr << "warning: " << warning << '\n';
     }
     if (!plan.audio_tracks.empty() && muxResult.final_audio_decision) {
         const auto& finalAudioDecision = *muxResult.final_audio_decision;

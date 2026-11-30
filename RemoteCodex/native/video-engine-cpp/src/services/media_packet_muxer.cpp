@@ -75,7 +75,6 @@ struct PreparedCopyMuxPlan {
     std::optional<MediaSignature> audio_target_signature;
     OutputStreams streams;
     int64_t expected_duration_us{};
-    bool allow_unsafe_stock_skip{};
 };
 
 bool initializeOutputStream(AVFormatContext* output, const AVStream* input,
@@ -205,7 +204,6 @@ bool preparePlan(const CopyOnlyMuxRequest& request, packet::InputSessionRegistry
     // level or another stream parameter within one output.
     const std::optional<MediaSignature> requestedVideoTarget =
         request.target_video_signature;
-    plan.allow_unsafe_stock_skip = request.allow_unsafe_stock_skip;
     std::optional<MediaSignature> videoTarget;
     std::optional<MediaSignature> audioTarget;
     int64_t timeline = 0;
@@ -305,7 +303,7 @@ bool preparePlan(const CopyOnlyMuxRequest& request, packet::InputSessionRegistry
     }
 
     for (std::size_t index = 0; index < request.video_segments.size(); ++index) {
-        auto segment = request.video_segments[index];
+        const auto& segment = request.video_segments[index];
         if (segment.source_duration_us <= 0 || segment.source_in_us < 0) {
             return fail(result, "copy-only packet mux rejects invalid source video window");
         }
@@ -317,75 +315,9 @@ bool preparePlan(const CopyOnlyMuxRequest& request, packet::InputSessionRegistry
             return fail(result, "copy-only normalized segment must start at source_in_us 0");
         }
         const bool first = index == 0;
-        int videoIndex = first ? firstVideoIndex : -1;
-        int audioIndex = first && segment.include_audio ? firstAudioIndex : -1;
+        const int videoIndex = first ? firstVideoIndex : -1;
+        const int audioIndex = first && segment.include_audio ? firstAudioIndex : -1;
         packet::InputSession* session = first ? firstSession : nullptr;
-        if (!first && request.allow_unsafe_stock_skip) {
-            std::string issue;
-            session = sessions.resolve(segment.path, issue);
-            if (session != nullptr) {
-                videoIndex = session->demuxer().firstStream(AVMEDIA_TYPE_VIDEO);
-                if (videoIndex < 0) issue = "video stream missing";
-                else {
-                    const auto signature = mediaSignatureFromStream(session->demuxer().stream(videoIndex));
-                    if (!mediaSignaturesCompatible(signature, *videoTarget, &issue)) {
-                        issue = "stream profile mismatch: " + issue;
-                    } else if (!session->sourceWindowStartsOnKeyframe(
-                                   videoIndex, segment.source_in_us, issue)) {
-                        issue = "source window is not keyframe-safe";
-                    } else {
-                        issue.clear();
-                    }
-                }
-            }
-            if (session == nullptr || !issue.empty()) {
-                const auto originalPath = segment.path;
-                bool substituted = false;
-                for (const auto& candidatePath : request.fallback_video_sources) {
-                    if (candidatePath == originalPath) continue;
-                    std::string candidateError;
-                    auto* candidate = sessions.resolve(candidatePath, candidateError);
-                    if (candidate == nullptr) continue;
-                    auto& demuxer = candidate->demuxer();
-                    const int candidateIndex = demuxer.firstStream(AVMEDIA_TYPE_VIDEO);
-                    if (candidateIndex < 0) continue;
-                    const auto* candidateStream = demuxer.stream(candidateIndex);
-                    const auto signature = mediaSignatureFromStream(candidateStream);
-                    if (!mediaSignaturesCompatible(signature, *videoTarget, nullptr)) continue;
-                    const auto candidateDuration = streamDurationUs(demuxer.raw(), candidateStream);
-                    if (candidateDuration > 0 && candidateDuration < segment.source_duration_us) continue;
-                    if (!candidate->sourceWindowStartsOnKeyframe(candidateIndex, 0, candidateError)) continue;
-                    segment.path = candidatePath;
-                    segment.source_in_us = 0;
-                    segment.normalized = false;
-                    segment.metadata_certified = false;
-                    session = candidate;
-                    videoIndex = candidateIndex;
-                    substituted = true;
-                    if (result != nullptr) result->warnings.push_back(
-                        "timeline segment " + std::to_string(index) + " stock source " +
-                        originalPath.filename().string() + " was not packet-copy safe (" +
-                        issue + "); replaced with compatible stock " + candidatePath.filename().string());
-                    break;
-                }
-                if (!substituted) {
-                    if (!request.allow_unsafe_stock_skip) {
-                        return fail(result,
-                            "segment_execution_rejected: copy-only segment is not packet-safe: " +
-                            originalPath.string() + ": " + issue);
-                    }
-                    if (result != nullptr) result->warnings.push_back(
-                        "timeline segment " + std::to_string(index) + " stock source " +
-                        originalPath.filename().string() + " was omitted because packet copy was unsafe (" +
-                        issue + "); timeline duration and audio sync were preserved");
-                    if (timeline > std::numeric_limits<int64_t>::max() - segment.source_duration_us) {
-                        return fail(result, "copy-only packet mux timeline overflows int64");
-                    }
-                    timeline += segment.source_duration_us;
-                    continue;
-                }
-            }
-        }
         const int64_t sourceDuration = first
             ? streamDurationUs(firstDemuxer.raw(), firstVideo)
             : 0;
@@ -601,10 +533,8 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
     result->global_sort_ms = 0;
     output->pb = nullptr;
     output.reset();
-    const bool stockGapWasReported = plan.allow_unsafe_stock_skip && result != nullptr &&
-        !result->warnings.empty();
-    if ((!packet::validTimestamp(writer.video_end_us) ||
-         writer.video_end_us + 80000 < plan.expected_duration_us) && !stockGapWasReported) {
+    if (!packet::validTimestamp(writer.video_end_us) ||
+        writer.video_end_us + 80000 < plan.expected_duration_us) {
         return fail(result, "copy-only packet mux video stream ends before the requested timeline");
     }
     file::DurabilityEvidence evidence;
