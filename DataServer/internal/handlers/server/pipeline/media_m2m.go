@@ -383,15 +383,25 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 			return
 		}
 		path := strings.TrimSpace(artifact.LocalPath)
-		if path == "" && artifact.StorageProvider == "local" {
-			path = strings.TrimSpace(artifact.StorageKey)
-		}
-		if path == "" {
+		storageKey := strings.TrimSpace(artifact.StorageKey)
+		if path == "" && (artifact.StorageProvider != "local" || storageKey == "" || h.artifactBlobStore == nil) {
+			if h.artifactBlobStore == nil && artifact.StorageProvider == "local" {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "artifact_storage_unavailable", "job_id": jobID})
+				return
+			}
 			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "artifact_not_servable", "job_id": jobID})
 			return
 		}
-		f, err := os.Open(path)
-		if err != nil {
+		var (
+			f       *os.File
+			fileErr error
+		)
+		if path != "" {
+			f, fileErr = os.Open(path)
+		} else {
+			f, fileErr = h.artifactBlobStore.ReadFinal(storageKey)
+		}
+		if fileErr != nil {
 			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "artifact_not_found", "job_id": jobID})
 			return
 		}
@@ -408,11 +418,15 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 		if contentType == "" {
 			contentType = "application/octet-stream"
 		}
+		filename := filepath.Base(path)
+		if path == "" {
+			filename = filepath.Base(storageKey)
+		}
 		c.Header("Content-Type", contentType)
-		c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
+		c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 		c.Header("X-Content-SHA256", sha)
 		c.Header("ETag", `"sha256-`+sha+`"`)
-		http.ServeContent(c.Writer, c.Request, filepath.Base(path), st.ModTime(), f)
+		http.ServeContent(c.Writer, c.Request, filename, st.ModTime(), f)
 	}
 }
 

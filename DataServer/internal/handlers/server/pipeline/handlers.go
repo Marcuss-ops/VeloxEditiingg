@@ -11,6 +11,7 @@ import (
 	"velox-server/internal/jobs/enqueue"
 	targetpublishing "velox-server/internal/publishing"
 	"velox-server/internal/remoteengine"
+	"velox-server/internal/repository"
 	"velox-server/internal/socialclient"
 	"velox-server/internal/store"
 	"velox-server/internal/taskgraph"
@@ -30,6 +31,7 @@ type Handlers struct {
 	targetResolver    *targetpublishing.TargetResolver
 	jobs              JobsDeps
 	store             *store.SQLiteStore
+	artifactBlobStore repository.BlobStore
 	intakeSink        CreatorIntakeSink
 	assetService      *voiceoverassets.AssetService
 	workerRegistry    *workers.Registry
@@ -99,6 +101,13 @@ func (h *Handlers) WithStore(db *store.SQLiteStore) *Handlers {
 		}
 	}
 	h.targetResolver = targetpublishing.NewTargetResolver(h.socialClient, h.store.Delivery())
+	return h
+}
+
+// WithArtifactBlobStore wires the verified artifact storage used by the
+// owner-scoped M2M download endpoint.
+func (h *Handlers) WithArtifactBlobStore(blobStore repository.BlobStore) *Handlers {
+	h.artifactBlobStore = blobStore
 	return h
 }
 

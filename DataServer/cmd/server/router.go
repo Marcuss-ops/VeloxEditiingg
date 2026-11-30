@@ -55,6 +55,7 @@ type PipelineRouteDeps struct {
 	Cfg         *config.Config
 	Enqueuer    *enqueue.Enqueuer
 	SQLiteStore *store.SQLiteStore
+	BlobStore   repository.BlobStore
 	JobsRepo    jobs.Repository
 	CmdMgr      *workers.CommandManager
 	TaskReader  taskgraph.Reader

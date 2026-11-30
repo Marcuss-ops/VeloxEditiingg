@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -126,7 +127,7 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 					if h.cfg != nil {
 						base := strings.TrimRight(string(h.cfg.ControlPlane.RESTPublic), "/")
 						if base != "" {
-							artifactURL = base + "/api/internal/artifacts/" + a.ID + "/download"
+							artifactURL = base + "/api/v1/jobs/" + url.PathEscape(jobID) + "/artifact"
 						}
 					}
 					if artifactURL == "" {

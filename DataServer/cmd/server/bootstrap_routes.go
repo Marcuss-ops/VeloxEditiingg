@@ -35,6 +35,7 @@ func (c *appComponents) routerBundle() RouterBundle {
 			Cfg:            c.cfg,
 			Enqueuer:       c.modules.Enqueuer,
 			SQLiteStore:    c.persistence.SQLite,
+			BlobStore:      c.assets.BlobStore,
 			JobsRepo:       c.jobs.Repository,
 			CmdMgr:         c.workers.CommandManager,
 			TaskReader:     c.tasks.TaskRepository,

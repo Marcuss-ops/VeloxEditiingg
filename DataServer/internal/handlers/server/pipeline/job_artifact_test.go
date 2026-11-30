@@ -32,12 +32,20 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 		otherClient = "client-artifact-other"
 		body        = "0123456789abcdefghijklmnopqrstuvwxyz"
 	)
-	path := filepath.Join(t.TempDir(), "final.mp4")
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatalf("write artifact: %v", err)
+	blobStore, err := store.NewFilesystemBlobStore(filepath.Join(t.TempDir(), "staging"), filepath.Join(t.TempDir(), "final"))
+	if err != nil {
+		t.Fatalf("filesystem blob store: %v", err)
 	}
 	digest := sha256.Sum256([]byte(body))
 	sha := hex.EncodeToString(digest[:])
+	storageKey := filepath.ToSlash(filepath.Join("artifacts", "sha256", sha[:2], sha+".mp4"))
+	path := filepath.Join(blobStore.FinalDir(), filepath.FromSlash(storageKey))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create artifact directory: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
 	if _, err := db.Forwarding().InsertCreatorForwarding(context.Background(), &forwardingcontract.CreatorForwarding{
 		ForwardingID:     "cf-job-artifact-owner",
 		ExternalClientID: ownerClient,
@@ -51,7 +59,7 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 	}
 	if err := db.InsertArtifact(&store.Artifact{
 		ID: "artifact-job-artifact-owner", JobID: jobID, Type: "final_video",
-		StorageProvider: "local", StorageKey: path, LocalPath: path,
+		StorageProvider: "local", StorageKey: storageKey,
 		SHA256: sha, SizeBytes: int64(len(body)), MimeType: "video/mp4", Status: "READY",
 	}); err != nil {
 		t.Fatalf("insert artifact: %v", err)
@@ -68,7 +76,7 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 		}
 	}
 
-	h := &Handlers{cfg: &config.Config{}, store: db}
+	h := &Handlers{cfg: &config.Config{}, store: db, artifactBlobStore: blobStore}
 	r := gin.New()
 	h.RegisterRoutes(r, func(c *gin.Context) { c.Next() }, NewM2MJwAuthMiddleware(&config.Config{}, db, newM2MRateLimiter()))
 	request := func(method, clientSecret, rangeHeader string) *httptest.ResponseRecorder {

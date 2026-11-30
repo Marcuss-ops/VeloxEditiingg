@@ -204,7 +204,7 @@ func TestGetSubmittedJob_OwnerSeesScopedEnrichment(t *testing.T) {
 	if ownerBody["status"] != "SUCCEEDED" {
 		t.Fatalf("owner status = %v, want SUCCEEDED (jobs.Status wins over forwarding.Status)", ownerBody["status"])
 	}
-	if ownerBody["artifact_url"] != "http://51.91.11.36:8000/api/internal/artifacts/artifact-scoped/download" {
+	if ownerBody["artifact_url"] != "http://51.91.11.36:8000/api/v1/jobs/"+jobID+"/artifact" {
 		t.Fatalf("owner artifact_url = %v, want scoped URL", ownerBody["artifact_url"])
 	}
 	if ownerBody["artifact_size_bytes"] != float64(42) {

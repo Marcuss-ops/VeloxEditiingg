@@ -251,6 +251,8 @@ routes:
       "404":
         $ref: "#/components/schemas/ErrorEnvelope"
       "416": null
+      "503":
+        $ref: "#/components/schemas/ErrorEnvelope"
 
   - path: /api/v1/jobs/{job_id}/artifact
     method: head
@@ -269,6 +271,8 @@ routes:
       "409":
         $ref: "#/components/schemas/ErrorEnvelope"
       "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "503":
         $ref: "#/components/schemas/ErrorEnvelope"
 
   - path: /api/v1/admin/jobs/{job_id}

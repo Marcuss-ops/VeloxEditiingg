@@ -1886,6 +1886,12 @@ paths:
                     description: Conflict.
                 "416":
                     description: Response.
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Response.
             security:
                 - bearerM2MToken: []
             summary: Download an owned final artifact with resumable byte ranges and an X-Content-SHA256 digest.
@@ -1917,6 +1923,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ErrorEnvelope'
                     description: Conflict.
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Response.
             security:
                 - bearerM2MToken: []
             summary: Inspect the size and digest of a job artifact before downloading.
