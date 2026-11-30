@@ -11,9 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// TestBatchItemFingerprint_StableAndExcludesNonRenderFields pins the dedupe
-// identity: fingerprint-equal iff render-relevant identity is deep-equal.
-func TestBatchItemFingerprint_StableAndExcludesNonRenderFields(t *testing.T) {
+// TestBatchItemFingerprint_CoversRequestFields pins the dedupe identity.
+func TestBatchItemFingerprint_CoversRequestFields(t *testing.T) {
 	base := validBatchItem(t, "key-a")
 
 	fp, err := BatchItemFingerprint(base)
@@ -24,19 +23,18 @@ func TestBatchItemFingerprint_StableAndExcludesNonRenderFields(t *testing.T) {
 		t.Fatalf("fingerprint must be lowercase hex sha256: %q", fp)
 	}
 
-	// Identical render, different idempotency key and video_name → same fp.
+	// The per-item idempotency key is the only omitted field.
 	other := base
 	other.IdempotencyKey = "key-b"
-	other.VideoName = "A different display name"
 	fpOther, err := BatchItemFingerprint(other)
 	if err != nil {
 		t.Fatalf("BatchItemFingerprint(other): %v", err)
 	}
 	if fpOther != fp {
-		t.Fatalf("idempotency_key/video_name must not affect fingerprint: %q vs %q", fp, fpOther)
+		t.Fatalf("idempotency_key must not affect fingerprint: %q vs %q", fp, fpOther)
 	}
 
-	// Different publications → same fp (re-publication, not re-render).
+	// A distinct publication must never reuse the first item's job.
 	withPub := base
 	withPub.Publications = []SubmitPublication{{
 		PublicationID: "publication-different",
@@ -48,8 +46,35 @@ func TestBatchItemFingerprint_StableAndExcludesNonRenderFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BatchItemFingerprint(withPub): %v", err)
 	}
-	if fpPub != fp {
-		t.Fatalf("publications must not affect fingerprint: %q vs %q", fp, fpPub)
+	if fpPub == fp {
+		t.Fatal("different publications must have different fingerprints")
+	}
+	if canDedupeBatchItem(base) || canDedupeBatchItem(withPub) {
+		t.Fatal("publication-bearing requests must enter canonical intake")
+	}
+	plain := base
+	plain.Publications = nil
+	plain.RenderOnly = true
+	if !canDedupeBatchItem(plain) {
+		t.Fatal("render-only request without intent should be eligible")
+	}
+	withDelivery := plain
+	withDelivery.DeliveryPlan = []SubmitDeliveryPlanEntry{{DestinationID: "youtube-main"}}
+	if canDedupeBatchItem(withDelivery) {
+		t.Fatal("delivery-bearing request must enter canonical intake")
+	}
+	changedPlan := plain
+	changedPlan.CompiledRenderPlanJSON += " "
+	plainFP, err := BatchItemFingerprint(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedFP, err := BatchItemFingerprint(changedPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plainFP == changedFP {
+		t.Fatal("different compiled plan bytes must have different fingerprints")
 	}
 
 	// Different render (scene text) → different fp.

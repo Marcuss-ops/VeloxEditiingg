@@ -146,15 +146,15 @@ func (h *Handlers) SubmitJobBatch() gin.HandlerFunc {
 			}
 			seenKeys[key] = index
 
-			// In-batch plan dedupe: an item whose render plan is fingerprint-
-			// identical to an already-ACCEPTED item of this batch reuses that
-			// item's job (re-publication of the same render) instead of
-			// enqueuing a byte-identical render. Publications/delivery plans
-			// are excluded from the fingerprint, so a variant that differs
-			// only by destination still dedupes. A FAILED enqueue never
-			// becomes an anchor (recordAccepted runs only on accepted items).
-			fingerprint, fpErr := BatchItemFingerprint(item)
-			if fpErr == nil {
+			// Sharing a job is safe only when this item has no publication
+			// or delivery intent. Other variants must enter canonical intake
+			// so their intent and per-item validation are not skipped.
+			fingerprint := ""
+			var fpErr error
+			if canDedupeBatchItem(item) {
+				fingerprint, fpErr = BatchItemFingerprint(item)
+			}
+			if fingerprint != "" && fpErr == nil {
 				if anchorIndex, anchorJob, hit := dedupe.lookup(fingerprint); hit {
 					anchor := anchorIndex
 					result.Status = "dedup"
@@ -183,7 +183,7 @@ func (h *Handlers) SubmitJobBatch() gin.HandlerFunc {
 				// failed or rejected enqueue must never become a dedupe anchor.
 				// Single-threaded loop: the lookup above missed this fingerprint,
 				// so this item is unconditionally the anchor for it.
-				if fpErr == nil && result.JobID != "" {
+				if fingerprint != "" && fpErr == nil && result.JobID != "" {
 					dedupe.recordAccepted(index, fingerprint, result.JobID)
 				}
 			case "rejected":

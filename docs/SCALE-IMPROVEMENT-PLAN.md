@@ -267,13 +267,14 @@ the durable answer, W1 is.
 
 ### Track A progress (2026-09-18)
 
-- **Batch plan dedupe — LANDED:** identical items inside one
-  `POST /api/v1/jobs/batch` collapse onto one render (fingerprint over
-  render-relevant fields after normalization; publications/delivery excluded
-  so differing destinations still dedupe). Response carries `summary`
+- **Batch plan dedupe — limited to render-only requests:** an accepted
+  render-only item with no publication, delivery, group selector or assembly
+  can be reused by an identical item in the same batch. Publication variants
+  each pass through canonical intake so every intent is persisted. Reusing
+  one render for multiple distinct publications requires a separate durable
+  publication-attachment operation. The response retains `summary`
   {total, accepted, deduped, rejected, conflict, failed} and per-item
-  `status:"dedup"` + `deduped_of`. Makes the batch surface a
-  template+variants contract: pay one render, publish N times.
+  `status:"dedup"` + `deduped_of` for eligible render-only items.
 - **Multi-Task DAG — LANDED (substrate):** `depends_on` persisted (migration
   176), fail-closed `ValidateTaskGraph` (cycles, unknown deps), anti-zombie
   failure propagation in `TickReadiness`, `ExpandService` fan-out enqueue,

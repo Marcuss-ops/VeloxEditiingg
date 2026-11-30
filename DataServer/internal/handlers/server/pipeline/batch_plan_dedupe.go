@@ -1,30 +1,10 @@
 // Package pipeline / batch_plan_dedupe.go — in-batch plan dedupe for
 // POST /api/v1/jobs/batch.
 //
-// The batch surface already isolates items (per-item idempotency keys, per-item
-// enqueue transaction, per-item outcome). What it did NOT do is collapse
-// identical work: a producer submitting 100 variants of the same template
-// where 37 items are byte-identical would enqueue 37 identical renders.
-//
-// This file adds an in-batch plan identity. After NormalizeCanonicalRecipe has
-// normalized an item into its canonical recipe shape, the fingerprint is
-// SHA-256 over a deterministic serialization of every render-relevant field
-// EXCEPT:
-//
-//   - idempotency_key  (per-item identity, never render-relevant)
-//   - video_name       (display only)
-//   - publications / delivery_plan / publishing_target — deliberately
-//     excluded: two items that differ only by destination are two different
-//     PUBLICATIONS of the same video, and the second must reuse the first
-//     render instead of re-rendering it.
-//   - placement_pin_worker_id (scheduling intent, not render intent)
-//   - assembly (control-plane metadata that never enters the renderer payload)
-//
-// On a fingerprint match with an already-accepted item of the same batch, the
-// duplicate item is NOT re-enqueued: it reuses the accepted item's job_id as a
-// re-publication of that job (same artifact, different publication intents).
-// This makes the batch surface a template+variants contract: pay one render,
-// publish N times.
+// Only requests without publication or delivery intent may share an accepted
+// job in this batch. The fingerprint covers the whole normalized wire request
+// except the per-item idempotency key. A publication variant must pass through
+// canonical intake so its intent is durably registered.
 //
 // Wire contract for consumers (SubmitJobBatchItemResult gains `deduped_of`):
 //
@@ -50,50 +30,26 @@ import (
 
 // BatchItemFingerprint renders the dedupe fingerprint of one normalized item.
 //
-// Included: job_type, template id/version, output geometry/format, the
-// canonical recipe body (spec, scenes, layers, overlays, visual
-// replacements, audio, script, copy_only), and the manifest ref identity
-// (same manifest = same plan).
+// Every normalized wire field except idempotency_key participates. This
+// prevents a later field from silently changing behavior without changing
+// the dedupe identity.
 func BatchItemFingerprint(item SubmitJobRequest) (string, error) {
-	identity := struct {
-		JobType         string                    `json:"job_type"`
-		TemplateID      string                    `json:"template_id"`
-		TemplateVersion int                       `json:"template_version"`
-		Output          *SubmitOutput             `json:"output,omitempty"`
-		ScriptText      string                    `json:"script_text"`
-		AudioURL        string                    `json:"audio_url"`
-		CopyOnly        bool                      `json:"copy_only"`
-		CompiledPlan    string                    `json:"compiled_render_plan_sha256,omitempty"`
-		Manifest        *SubmitManifestRef        `json:"manifest_ref,omitempty"`
-		Spec            map[string]interface{}    `json:"spec,omitempty"`
-		Scenes          []SubmitScene             `json:"scenes"`
-		Layers          []SubmitLayer             `json:"layers,omitempty"`
-		Overlays        []SubmitOverlay           `json:"overlays,omitempty"`
-		Replacements    []SubmitVisualReplacement `json:"visual_replacements,omitempty"`
-	}{
-		JobType:         item.JobType,
-		TemplateID:      item.TemplateID,
-		TemplateVersion: item.TemplateVersion,
-		Output:          item.Output,
-		ScriptText:      item.ScriptText,
-		AudioURL:        item.AudioURL,
-		CopyOnly:        item.CopyOnly,
-		CompiledPlan:    item.CompiledRenderPlanSHA256,
-		Manifest:        item.ManifestRef,
-		Spec:            item.Spec,
-		Scenes:          item.Scenes,
-		Layers:          item.Layers,
-		Overlays:        item.Overlays,
-		Replacements:    item.VisualReplacements,
-	}
+	identity := item
+	identity.IdempotencyKey = ""
 	// json.Marshal on a struct with fixed field order is deterministic. Two
 	// items are fingerprint-equal iff this identity is deep-equal.
-	data, err := json.Marshal(&identity)
+	data, err := json.Marshal(identity)
 	if err != nil {
 		return "", fmt.Errorf("batch fingerprint marshal: %w", err)
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+func canDedupeBatchItem(item SubmitJobRequest) bool {
+	return item.RenderOnly && len(item.Publications) == 0 && len(item.DeliveryPlan) == 0 &&
+		item.PublishingTarget == nil && item.Assembly == nil && !item.RuntimeAssetsPending &&
+		item.RuntimeFinalizeRequest == nil
 }
 
 // batchDedupeWindow is the per-request dedupe state. It is created by the
@@ -105,8 +61,6 @@ type batchDedupeWindow struct {
 	anchorByFingerprint map[string]int
 	// jobByIndex maps item index → job_id for accepted items.
 	jobByIndex map[int]string
-	// fingerprintByIndex maps item index → fingerprint for accepted items.
-	fingerprintByIndex map[int]string
 	// counts summarize the batch for the response envelope.
 	accepted int
 	deduped  int
@@ -119,7 +73,6 @@ func newBatchDedupeWindow() *batchDedupeWindow {
 	return &batchDedupeWindow{
 		anchorByFingerprint: map[string]int{},
 		jobByIndex:          map[int]string{},
-		fingerprintByIndex:  map[int]string{},
 	}
 }
 
@@ -127,7 +80,6 @@ func newBatchDedupeWindow() *batchDedupeWindow {
 // fingerprint. The first accepted item with a given fingerprint is the dedupe
 // anchor; later identical items dedupe onto it.
 func (w *batchDedupeWindow) recordAccepted(index int, fingerprint, jobID string) {
-	w.fingerprintByIndex[index] = fingerprint
 	w.jobByIndex[index] = jobID
 	if _, exists := w.anchorByFingerprint[fingerprint]; !exists {
 		w.anchorByFingerprint[fingerprint] = index
