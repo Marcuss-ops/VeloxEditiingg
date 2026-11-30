@@ -1878,11 +1878,17 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ErrorEnvelope'
                     description: Not Found.
+                "409":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Conflict.
                 "416":
                     description: Response.
             security:
                 - bearerM2MToken: []
-            summary: Download the final artifact of a job owned by this M2M client.
+            summary: Download an owned final artifact with resumable byte ranges and an X-Content-SHA256 digest.
             tags:
                 - jobs
         head:
@@ -1905,6 +1911,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ErrorEnvelope'
                     description: Not Found.
+                "409":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Conflict.
             security:
                 - bearerM2MToken: []
             summary: Inspect the size and digest of a job artifact before downloading.

@@ -236,7 +236,7 @@ routes:
     operationId: downloadSubmittedJobArtifact
     security: bearerM2MToken
     tag: jobs
-    summary: "Download the final artifact of a job owned by this M2M client."
+    summary: "Download an owned final artifact with resumable byte ranges and an X-Content-SHA256 digest."
     parameters:
       - AuthorizationHeader
       - PathJobID
@@ -245,6 +245,8 @@ routes:
       "200": null
       "206": null
       "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "409":
         $ref: "#/components/schemas/ErrorEnvelope"
       "404":
         $ref: "#/components/schemas/ErrorEnvelope"
@@ -263,6 +265,8 @@ routes:
     responses:
       "200": null
       "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "409":
         $ref: "#/components/schemas/ErrorEnvelope"
       "404":
         $ref: "#/components/schemas/ErrorEnvelope"
