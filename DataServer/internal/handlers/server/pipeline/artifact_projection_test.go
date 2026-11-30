@@ -1,29 +1,51 @@
 package pipeline
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
+	"path/filepath"
 	"testing"
 
+	"velox-server/internal/forwardingcontract"
 	"velox-server/internal/store"
 )
 
-func TestSelectPrimaryReadyArtifact(t *testing.T) {
-	artifacts := []store.Artifact{
-		{ID: "sidecar", JobID: "job", Type: "engine_progress_sidecar", Status: "READY", CreatedAt: "2026-08-07T12:02:00Z"},
-		{ID: "staging-video", JobID: "job", Type: "final_video", Status: "STAGING", CreatedAt: "2026-08-07T12:03:00Z"},
-		{ID: "final", JobID: "job", Type: "final_video", Status: "READY", CreatedAt: "2026-08-07T12:01:00Z"},
+func TestPrimaryReadyArtifactSelectionIsStableBeyondReadLimits(t *testing.T) {
+	db, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "velox.db"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := selectPrimaryReadyArtifact(artifacts)
-	if got == nil || got.ID != "final" {
-		t.Fatalf("primary artifact = %#v, want READY final_video", got)
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	if _, err := db.Forwarding().InsertCreatorForwarding(ctx, &forwardingcontract.CreatorForwarding{
+		ForwardingID: "cf-output", ExternalClientID: "owner", SourceProvider: ExternalAPISourceProvider,
+		SourceJobID: "output-key", TargetExecutorID: JobSubmitTargetExecutorID,
+		TargetJobID: "job-output", Status: string(forwardingcontract.CFStatusForwarded),
+	}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestSelectPrimaryReadyArtifactIgnoresFailedAndQuarantined(t *testing.T) {
-	artifacts := []store.Artifact{
-		{ID: "failed", Type: "final_video", Status: "FAILED"},
-		{ID: "quarantined", Type: "video/mp4", Status: "QUARANTINED"},
+	for i := 0; i < 60; i++ {
+		if err := db.InsertArtifact(&store.Artifact{
+			ID: fmt.Sprintf("sidecar-%02d", i), JobID: "job-output", Type: "engine_progress_sidecar",
+			Status: "READY", CreatedAt: fmt.Sprintf("2026-11-30T12:%02d:00Z", i),
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := selectPrimaryReadyArtifact(artifacts); got != nil {
-		t.Fatalf("primary artifact = %#v, want nil", got)
+	for _, artifact := range []store.Artifact{
+		{ID: "final", JobID: "job-output", Type: "final_video", Status: "READY", CreatedAt: "2026-11-29T12:00:00Z"},
+		{ID: "quarantined", JobID: "job-output", Type: "final_video", Status: "QUARANTINED", CreatedAt: "2026-12-01T12:00:00Z"},
+	} {
+		if err := db.InsertArtifact(&artifact); err != nil {
+			t.Fatal(err)
+		}
+	}
+	selected, err := db.GetPrimaryReadyArtifactForClient(ctx, "job-output", "owner")
+	if err != nil || selected == nil || selected.ID != "final" {
+		t.Fatalf("selected=%+v err=%v, want final", selected, err)
+	}
+	if _, err := db.GetPrimaryReadyArtifactForClient(ctx, "job-output", "other-client"); err != sql.ErrNoRows {
+		t.Fatalf("cross-client lookup err=%v, want sql.ErrNoRows", err)
 	}
 }

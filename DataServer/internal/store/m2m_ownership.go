@@ -204,6 +204,37 @@ func (s *SQLiteStore) GetArtifactsByJobForClient(ctx context.Context, jobID, cli
 	return scanArtifacts(rows)
 }
 
+// GetPrimaryReadyArtifactForClient selects the public output before any limit
+// is applied. Polling and download use this same client-scoped ordering.
+func (s *SQLiteStore) GetPrimaryReadyArtifactForClient(ctx context.Context, jobID, clientID string) (*Artifact, error) {
+	if jobID == "" || requireM2MClient(clientID) != nil {
+		return nil, storecore.ErrCreatorForwardingNoRow
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT a.id, a.job_id, COALESCE(a.attempt_id,0), a.type, a.storage_provider,
+		       COALESCE(a.storage_key,''), COALESCE(a.storage_url,''), COALESCE(a.local_path,''),
+		       COALESCE(a.sha256,''), COALESCE(a.size_bytes,0), COALESCE(a.duration_seconds,0.0),
+		       COALESCE(a.duration_ms,0), COALESCE(a.mime_type,''), COALESCE(a.verified_at,''),
+		       a.status, a.created_at
+		FROM artifacts a
+		WHERE a.job_id = ? AND a.status = 'READY'
+		  AND EXISTS (SELECT 1 FROM creator_forwardings cf
+		              WHERE cf.target_job_id = a.job_id AND cf.external_client_id = ?)
+		ORDER BY CASE WHEN a.type = 'final_video' THEN 0
+		              WHEN a.type = 'video' OR substr(a.type, 1, 6) = 'video/' THEN 1
+		              ELSE 3 END,
+		         a.created_at DESC, a.id ASC
+		LIMIT 1`, jobID, strings.TrimSpace(clientID))
+	var a Artifact
+	if err := row.Scan(&a.ID, &a.JobID, &a.AttemptID, &a.Type, &a.StorageProvider,
+		&a.StorageKey, &a.StorageURL, &a.LocalPath, &a.SHA256, &a.SizeBytes,
+		&a.DurationSeconds, &a.DurationMs, &a.MimeType, &a.VerifiedAt,
+		&a.Status, &a.CreatedAt); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
 func scanArtifacts(rows *sql.Rows) ([]Artifact, error) {
 	var out []Artifact
 	for rows.Next() {

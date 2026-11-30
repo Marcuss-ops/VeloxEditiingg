@@ -367,12 +367,11 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "artifact_query_failed"})
 			return
 		}
-		artifacts, err := h.store.GetArtifactsByJobForClient(ctx, jobID, clientID, 20)
-		if err != nil {
+		artifact, err := h.store.GetPrimaryReadyArtifactForClient(ctx, jobID, clientID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "artifact_query_failed"})
 			return
 		}
-		artifact := selectPrimaryReadyArtifact(artifacts)
 		if artifact == nil {
 			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "artifact_not_found", "job_id": jobID})
 			return
@@ -384,11 +383,7 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 		}
 		path := strings.TrimSpace(artifact.LocalPath)
 		storageKey := strings.TrimSpace(artifact.StorageKey)
-		if path == "" && (artifact.StorageProvider != "local" || storageKey == "" || h.artifactBlobStore == nil) {
-			if h.artifactBlobStore == nil && artifact.StorageProvider == "local" {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "artifact_storage_unavailable", "job_id": jobID})
-				return
-			}
+		if artifact.StorageProvider != "local" || (storageKey == "" && path == "") {
 			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "artifact_not_servable", "job_id": jobID})
 			return
 		}
@@ -396,19 +391,31 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 			f       *os.File
 			fileErr error
 		)
-		if path != "" {
-			f, fileErr = os.Open(path)
-		} else {
+		if storageKey != "" {
+			if h.artifactBlobStore == nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "artifact_storage_unavailable", "job_id": jobID})
+				return
+			}
 			f, fileErr = h.artifactBlobStore.ReadFinal(storageKey)
+		} else {
+			f, fileErr = os.Open(path)
 		}
 		if fileErr != nil {
-			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "artifact_not_found", "job_id": jobID})
+			if errors.Is(fileErr, os.ErrNotExist) {
+				c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "artifact_not_found", "job_id": jobID})
+			} else {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "artifact_storage_unavailable", "job_id": jobID})
+			}
 			return
 		}
 		defer f.Close()
 		st, err := f.Stat()
-		if err != nil || !st.Mode().IsRegular() {
-			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "artifact_not_found", "job_id": jobID})
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "artifact_storage_unavailable", "job_id": jobID})
+			return
+		}
+		if !st.Mode().IsRegular() {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "artifact_not_servable", "job_id": jobID})
 			return
 		}
 		contentType := strings.TrimSpace(artifact.MimeType)
@@ -419,7 +426,7 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 			contentType = "application/octet-stream"
 		}
 		filename := filepath.Base(path)
-		if path == "" {
+		if storageKey != "" {
 			filename = filepath.Base(storageKey)
 		}
 		c.Header("Content-Type", contentType)

@@ -132,9 +132,9 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		var artifactURL, artifactSHA256 string
 		var artifactSizeBytes int64
 		if h.store != nil {
-			artifacts, aErr := h.store.GetArtifactsByJobForClient(ctx, jobID, clientID, 50)
+			a, aErr := h.store.GetPrimaryReadyArtifactForClient(ctx, jobID, clientID)
 			if aErr == nil {
-				if a := selectPrimaryReadyArtifact(artifacts); a != nil {
+				if a != nil {
 					artifactSHA256 = a.SHA256
 					if h.cfg != nil {
 						base := strings.TrimRight(string(h.cfg.ControlPlane.RESTPublic), "/")

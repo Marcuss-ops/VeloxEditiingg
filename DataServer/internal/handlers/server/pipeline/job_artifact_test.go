@@ -60,7 +60,8 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 	if err := db.InsertArtifact(&store.Artifact{
 		ID: "artifact-job-artifact-owner", JobID: jobID, Type: "final_video",
 		StorageProvider: "local", StorageKey: storageKey,
-		SHA256: sha, SizeBytes: int64(len(body)), MimeType: "video/mp4", Status: "READY",
+		LocalPath: filepath.Join(t.TempDir(), "stale-local-path.mp4"),
+		SHA256:    sha, SizeBytes: int64(len(body)), MimeType: "video/mp4", Status: "READY",
 	}); err != nil {
 		t.Fatalf("insert artifact: %v", err)
 	}
