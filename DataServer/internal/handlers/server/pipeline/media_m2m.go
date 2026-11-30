@@ -17,6 +17,8 @@ package pipeline
 //	GET  /api/v1/media/assets/:asset_id
 //	GET  /api/v1/media/assets/:asset_id/download
 //	POST /api/v1/media/search
+//
+// Job output uses a separate jobs.submit scope:
 //	GET  /api/v1/jobs/:id/artifact
 
 import (
@@ -375,6 +377,11 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "artifact_not_found", "job_id": jobID})
 			return
 		}
+		sha := strings.ToLower(strings.TrimSpace(artifact.SHA256))
+		if !validArtifactSHA256(sha) {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "artifact_digest_unavailable", "job_id": jobID})
+			return
+		}
 		path := strings.TrimSpace(artifact.LocalPath)
 		if path == "" && artifact.StorageProvider == "local" {
 			path = strings.TrimSpace(artifact.StorageKey)
@@ -403,10 +410,8 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 		}
 		c.Header("Content-Type", contentType)
 		c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
-		if sha := strings.ToLower(strings.TrimSpace(artifact.SHA256)); validArtifactSHA256(sha) {
-			c.Header("X-Content-SHA256", sha)
-			c.Header("ETag", `"sha256-`+sha+`"`)
-		}
+		c.Header("X-Content-SHA256", sha)
+		c.Header("ETag", `"sha256-`+sha+`"`)
 		http.ServeContent(c.Writer, c.Request, filepath.Base(path), st.ModTime(), f)
 	}
 }

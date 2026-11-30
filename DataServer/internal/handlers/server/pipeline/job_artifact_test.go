@@ -102,6 +102,14 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 	if got := partial.Header().Get("Accept-Ranges"); got != "bytes" {
 		t.Fatalf("Accept-Ranges=%q, want bytes", got)
 	}
+	full := request(http.MethodGet, ownerSecret, "")
+	if full.Code != http.StatusOK {
+		t.Fatalf("full artifact status=%d body=%q, want 200", full.Code, full.Body.String())
+	}
+	fullDigest := sha256.Sum256(full.Body.Bytes())
+	if got := hex.EncodeToString(fullDigest[:]); got != full.Header().Get("X-Content-SHA256") {
+		t.Fatalf("full artifact SHA-256=%q, response header=%q", got, full.Header().Get("X-Content-SHA256"))
+	}
 
 	matchingIfRange := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+jobID+"/artifact", nil)
 	matchingIfRange.Header.Set("Authorization", "Bearer "+ownerSecret)
@@ -138,5 +146,12 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 	r.ServeHTTP(missing, missingReq)
 	if other.Code != http.StatusNotFound || missing.Code != http.StatusNotFound || other.Body.String() != missing.Body.String() {
 		t.Fatalf("cross-client/missing = %d/%d bodies %q/%q; want indistinguishable 404", other.Code, missing.Code, other.Body.String(), missing.Body.String())
+	}
+	if _, err := db.DB().ExecContext(context.Background(), `UPDATE artifacts SET sha256='' WHERE id=?`, "artifact-job-artifact-owner"); err != nil {
+		t.Fatalf("clear artifact digest: %v", err)
+	}
+	unverified := request(http.MethodGet, ownerSecret, "")
+	if unverified.Code != http.StatusConflict || !strings.Contains(unverified.Body.String(), "artifact_digest_unavailable") || strings.Contains(unverified.Body.String(), body) {
+		t.Fatalf("missing digest response=%d/%q, want 409 without artifact bytes", unverified.Code, unverified.Body.String())
 	}
 }
