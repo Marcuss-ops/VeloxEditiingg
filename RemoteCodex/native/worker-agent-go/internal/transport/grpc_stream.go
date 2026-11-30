@@ -57,14 +57,13 @@ type GRPCStreamTransport struct {
 	state        transportState
 	closed       bool
 	closeCh      chan struct{}
-	closeOnce    sync.Once
-	recvDone     chan struct{} // closed by recvLoop on exit; Close() waits before closing recvCh
+	streamCancel context.CancelFunc
+	recvDone     chan struct{}
 	recvCh       chan controltransport.ControlMessage
 	errCh        chan error
-	errCloseOnce sync.Once
-	recvOnce     sync.Once
+	recvStarted  bool
 	msgSeq       int64
-	sendMu       sync.Mutex
+	sendSlot     chan struct{}
 }
 
 // NewGRPCStreamTransport creates a new gRPC stream transport.
@@ -77,6 +76,7 @@ func NewGRPCStreamTransport(grpcURL, workerID string) *GRPCStreamTransport {
 		recvDone: make(chan struct{}),
 		recvCh:   make(chan controltransport.ControlMessage, 64),
 		errCh:    make(chan error, 1),
+		sendSlot: make(chan struct{}, 1),
 	}
 }
 
@@ -112,8 +112,34 @@ func (t *GRPCStreamTransport) WithTLS(certFile, keyFile, caFile string) error {
 // Connect establishes a gRPC connection and completes the Hello/HelloAck handshake.
 func (t *GRPCStreamTransport) Connect(ctx context.Context, hello controltransport.WorkerHello) error {
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return controltransport.ErrTransportClosed
+	}
+	if t.state != stateDisconnected {
+		t.mu.Unlock()
+		return fmt.Errorf("grpc transport: connection already started")
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	t.streamCancel = cancel
 	t.state = stateConnecting
 	t.mu.Unlock()
+
+	var conn *grpc.ClientConn
+	ready := false
+	defer func() {
+		if ready {
+			return
+		}
+		cancel()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		t.mu.Lock()
+		t.state = stateDisconnected
+		t.streamCancel = nil
+		t.mu.Unlock()
+	}()
 
 	var transportCreds grpc.DialOption
 	if t.tlsConfig != nil {
@@ -127,45 +153,23 @@ func (t *GRPCStreamTransport) Connect(ctx context.Context, hello controltranspor
 	// (traceparent) in gRPC metadata to the master.
 	otelHandler := otelgrpc.NewClientHandler()
 
-	conn, err := grpc.DialContext(ctx, t.grpcURL, transportCreds, grpc.WithStatsHandler(otelHandler))
+	var err error
+	conn, err = grpc.DialContext(streamCtx, t.grpcURL, transportCreds, grpc.WithStatsHandler(otelHandler))
 	if err != nil {
-		t.mu.Lock()
-		t.state = stateDisconnected
-		t.mu.Unlock()
 		return fmt.Errorf("grpc transport: dial %s: %w", t.grpcURL, err)
 	}
 
-	t.conn = conn
-	client := pb.NewWorkerControlClient(conn)
-
-	stream, err := client.Stream(ctx)
+	stream, err := pb.NewWorkerControlClient(conn).Stream(streamCtx)
 	if err != nil {
-		conn.Close()
-		t.mu.Lock()
-		t.state = stateDisconnected
-		t.mu.Unlock()
 		return fmt.Errorf("grpc transport: open stream: %w", err)
 	}
 
-	t.stream = stream
-
-	helloEnv := t.helloToEnvelope(hello)
-	if err := stream.Send(helloEnv); err != nil {
-		stream.CloseSend()
-		conn.Close()
-		t.mu.Lock()
-		t.state = stateDisconnected
-		t.mu.Unlock()
+	if err := stream.Send(t.helloToEnvelope(hello)); err != nil {
 		return fmt.Errorf("grpc transport: send hello: %w", err)
 	}
 
 	resp, err := stream.Recv()
 	if err != nil {
-		stream.CloseSend()
-		conn.Close()
-		t.mu.Lock()
-		t.state = stateDisconnected
-		t.mu.Unlock()
 		// Anti-collision gate (RW-PROD-005 §3 anti-collision invariant):
 		// when the master rejects the incoming Hello with codes.AlreadyExists
 		// because CheckActiveSessionCollision detected an existing ACTIVE
@@ -182,18 +186,19 @@ func (t *GRPCStreamTransport) Connect(ctx context.Context, hello controltranspor
 	}
 
 	if resp.GetHelloAck() == nil {
-		stream.CloseSend()
-		conn.Close()
-		t.mu.Lock()
-		t.state = stateDisconnected
-		t.mu.Unlock()
 		return fmt.Errorf("grpc transport: expected hello_ack, got %T", resp.Msg)
 	}
 
 	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return controltransport.ErrTransportClosed
+	}
+	t.conn = conn
+	t.stream = stream
 	t.sessionID = resp.SessionId
 	t.state = stateReady
-	t.mu.Unlock()
+	ready = true
 
 	return nil
 }
@@ -201,42 +206,38 @@ func (t *GRPCStreamTransport) Connect(ctx context.Context, hello controltranspor
 // Receive returns the message channel (master→worker) and an error channel.
 func (t *GRPCStreamTransport) Receive(ctx context.Context) (<-chan controltransport.ControlMessage, <-chan error, error) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.closed {
-		t.mu.Unlock()
 		return nil, nil, controltransport.ErrTransportClosed
 	}
 	if t.stream == nil {
-		t.mu.Unlock()
 		return nil, nil, controltransport.ErrNotConnected
 	}
-	t.mu.Unlock()
-
-	t.recvOnce.Do(func() {
+	if !t.recvStarted {
+		t.recvStarted = true
 		go t.recvLoop()
-	})
-
+	}
 	return t.recvCh, t.errCh, nil
+}
+
+func (t *GRPCStreamTransport) closeReceive() {
+	close(t.errCh)
+	close(t.recvCh)
+	close(t.recvDone)
 }
 
 // recvLoop reads typed MasterToWorkerEnvelope messages and converts to ControlMessage.
 func (t *GRPCStreamTransport) recvLoop() {
-	defer func() {
-		t.errCloseOnce.Do(func() {
-			close(t.errCh)
-		})
-		if t.recvCh != nil {
-			close(t.recvCh)
-		}
-		close(t.recvDone)
-	}()
+	defer t.closeReceive()
 
 	for {
 		env, err := t.stream.Recv()
 		if err != nil {
-			log.Printf("[GRPC-TRANSPORT] recvLoop error for worker %s: %v", t.workerID, err)
 			select {
-			case t.errCh <- err:
+			case <-t.closeCh:
 			default:
+				log.Printf("[GRPC-TRANSPORT] recvLoop error for worker %s: %v", t.workerID, err)
+				t.errCh <- err
 			}
 			return
 		}
@@ -254,7 +255,7 @@ func (t *GRPCStreamTransport) recvLoop() {
 		select {
 		case t.recvCh <- msg:
 		case <-t.closeCh:
-			return
+			// Drain the stream until the server handles Goodbye or the close deadline expires.
 		}
 	}
 }
@@ -263,23 +264,37 @@ func (t *GRPCStreamTransport) recvLoop() {
 // The ControlMessage.TypedPayload contains a typed proto message (e.g. *pb.TaskAccepted)
 // that messageToEnvelope wraps in a WorkerToMasterEnvelope.
 func (t *GRPCStreamTransport) Send(ctx context.Context, msg controltransport.ControlMessage) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.closeCh:
+		return controltransport.ErrTransportClosed
+	case t.sendSlot <- struct{}{}:
+	}
+	defer func() { <-t.sendSlot }()
+
 	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
+	closed := t.closed
+	stream, cancel := t.stream, t.streamCancel
+	t.mu.Unlock()
+	if closed {
 		return controltransport.ErrTransportClosed
 	}
-	stream := t.stream
-	t.mu.Unlock()
-
 	if stream == nil {
 		return controltransport.ErrNotConnected
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
-	t.sendMu.Lock()
-	defer t.sendMu.Unlock()
-
-	env := t.messageToEnvelope(msg)
-	return stream.Send(env)
+	// gRPC Send uses the stream context. A timed-out in-flight write
+	// invalidates the stream so the worker can reconnect and replay.
+	stop := context.AfterFunc(ctx, cancel)
+	err := stream.Send(t.messageToEnvelope(msg))
+	if !stop() {
+		return ctx.Err()
+	}
+	return err
 }
 
 // Close gracefully terminates the gRPC stream and connection.
@@ -291,42 +306,54 @@ func (t *GRPCStreamTransport) Close() error {
 	}
 	t.closed = true
 	t.state = stateDisconnected
-	stream := t.stream
-	conn := t.conn
+	close(t.closeCh)
+	stream, cancel, conn := t.stream, t.streamCancel, t.conn
+	if !t.recvStarted {
+		if stream == nil {
+			t.closeReceive()
+		} else {
+			go t.recvLoop()
+		}
+	}
 	t.mu.Unlock()
 
-	t.closeOnce.Do(func() {
-		close(t.closeCh)
-	})
-
-	if stream != nil {
-		t.sendMu.Lock()
-		goodbye := &pb.WorkerToMasterEnvelope{
-			MessageId:       fmt.Sprintf("goodbye-%s-%d", t.workerID, time.Now().UnixNano()),
-			WorkerId:        t.workerID,
-			ProtocolVersion: controltransport.ProtocolVersionCurrent,
-			SentAt:          timestamppb.Now(),
-			Msg:             &pb.WorkerToMasterEnvelope_Goodbye{Goodbye: &pb.Goodbye{}},
-		}
-		_, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if cancel != nil {
 		defer cancel()
-		_ = stream.Send(goodbye)
-		t.sendMu.Unlock()
-		_ = stream.CloseSend()
+	}
+	if conn != nil {
+		defer conn.Close()
+	}
+	if stream == nil {
+		return nil
 	}
 
+	ctx, stopWaiting := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stopWaiting()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	select {
+	case t.sendSlot <- struct{}{}:
+		defer func() { <-t.sendSlot }()
+	case <-ctx.Done():
+		return nil
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	goodbye := &pb.WorkerToMasterEnvelope{
+		MessageId:       fmt.Sprintf("goodbye-%s-%d", t.workerID, time.Now().UnixNano()),
+		WorkerId:        t.workerID,
+		ProtocolVersion: controltransport.ProtocolVersionCurrent,
+		SentAt:          timestamppb.Now(),
+		Msg:             &pb.WorkerToMasterEnvelope_Goodbye{Goodbye: &pb.Goodbye{}},
+	}
+	if err := stream.Send(goodbye); err != nil {
+		return nil
+	}
+	_ = stream.CloseSend()
 	select {
 	case <-t.recvDone:
-	case <-time.After(5 * time.Second):
+	case <-ctx.Done():
 	}
-
-	t.errCloseOnce.Do(func() {
-		close(t.errCh)
-	})
-
-	if conn != nil {
-		_ = conn.Close()
-	}
-
 	return nil
 }
