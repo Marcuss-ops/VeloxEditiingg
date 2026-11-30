@@ -5,6 +5,7 @@ package artifactsstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -267,8 +268,9 @@ func (r *MediaProbeRepository) CompleteMediaProbe(ctx context.Context, job Media
 			rows.Close()
 			return err
 		}
-		if d.max <= 0 {
-			d.max = 5
+		if d.max < 0 {
+			rows.Close()
+			return fmt.Errorf("artifactsstore: media probe: negative retry budget for destination %s", d.id)
 		}
 		destinations = append(destinations, d)
 	}
@@ -284,7 +286,13 @@ func (r *MediaProbeRepository) CompleteMediaProbe(ctx context.Context, job Media
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(request_json,'{}') FROM jobs WHERE job_id=?`, jobID).Scan(&requestJSON); err != nil {
 			return err
 		}
-		if requestJSON != `{"render_only":true}` && requestJSON != `{"render_only": true}` {
+		var contract struct {
+			RenderOnly bool `json:"render_only"`
+		}
+		if err := json.Unmarshal([]byte(requestJSON), &contract); err != nil {
+			return fmt.Errorf("artifactsstore: media probe: invalid request_json for job %s: %w", jobID, err)
+		}
+		if !contract.RenderOnly {
 			return fmt.Errorf("artifactsstore: media probe: missing explicit delivery plan for job %s", jobID)
 		}
 	} else {

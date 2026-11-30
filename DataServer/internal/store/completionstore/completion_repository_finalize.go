@@ -423,14 +423,14 @@ func (r *sqliteCompletionTx) InsertCompletionDeliveries(ctx context.Context, job
 		WHERE a.job_id=? AND p.job_id=? AND a.status='READY' AND p.enabled=1
 		  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.job_id=a.job_id AND t.status!='SUCCEEDED')
 		  AND (
-			(json_extract(p.metadata_json, '$.output_variant_id') IS NOT NULL
+			(COALESCE(json_extract(p.metadata_json, '$.output_variant_id'),'') <> ''
 			 AND a.output_kind = json_extract(p.metadata_json, '$.output_variant_id'))
 			OR
-			(json_extract(p.metadata_json, '$.output_artifact_role') IS NOT NULL
+			(COALESCE(json_extract(p.metadata_json, '$.output_artifact_role'),'') <> ''
 			 AND a.output_kind = json_extract(p.metadata_json, '$.output_artifact_role'))
 			OR
-			(json_extract(p.metadata_json, '$.output_variant_id') IS NULL
-			 AND json_extract(p.metadata_json, '$.output_artifact_role') IS NULL
+			(COALESCE(json_extract(p.metadata_json, '$.output_variant_id'),'') = ''
+				 AND COALESCE(json_extract(p.metadata_json, '$.output_artifact_role'),'') = ''
 				AND (a.output_kind IN ('final_video','video') OR (a.output_kind='' AND a.type IN ('video','final_video'))))
 		  )`, jobID, jobID)
 	if err != nil {
