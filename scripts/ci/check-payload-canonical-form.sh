@@ -80,7 +80,6 @@ scan_tree() {
 }
 
 scan_tree "DataServer/internal/jobs/enqueue"
-scan_tree "DataServer/internal/jobs/ingress"
 for top in DataServer/internal/jobs/*.go; do
   [ -f "$top" ] || continue
   FILE_LIST+=("$top")

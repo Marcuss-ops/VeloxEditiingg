@@ -61,20 +61,8 @@ var forbiddenDirectDatabaseOwnership = regexp.MustCompile(`(?i)"database/sql"|\b
 var allowedWriters = map[string]bool{
 	// Sole writer of jobs.status='SUCCEEDED' for the verified-
 	// finalization lifecycle (sole-writer enforced by scan_test.go).
-	// The jobs CAS (markJobSucceededTx) lives in finalize_phases.go;
-	// the tx orchestrator stays in sqlite_finalize_writer.go. The
-	// SUCCEEDED-flip count tripwire below reads finalize_phases.go.
-	filepath.Join("internal", "artifacts", "finalize_phases.go"):        true,
-	filepath.Join("internal", "artifacts", "sqlite_finalize_writer.go"): true,
-	// FinalizeVerified (the jobs CAS) was split out of the model/schema
-	// base file into a responsibility-specific file; the SUCCEEDED flip
-	// and the count tripwire below both read this file. The finalization
-	// transaction moved into the artifactsstore leaf during the store
-	// god-package decoupling.
+	// The finalization transaction and jobs CAS live in the artifactsstore leaf.
 	filepath.Join("internal", "artifactsstore", "finalization_finalize.go"): true,
-	// Coordinator.CommitAttempt is the canonical atomic SUCCEEDED tx
-	// writer for tasks + task_attempts + jobs in the Completion flow.
-	filepath.Join("internal", "completion", "coordinator.go"): true,
 	// CompletionStore is the sole SQL gateway for the Coordinator's
 	// transaction-bound repository methods. The application package
 	// owns orchestration only; the SQLite persistence (including the
@@ -84,17 +72,7 @@ var allowedWriters = map[string]bool{
 	// previously allowlisted as internal/store/completion_repository_finalize.go
 	// — it is NOT the verified-finalization lifecycle and does not
 	// route through FinalizeVerified.
-	filepath.Join("internal", "store", "completion_repository.go"):                             true,
 	filepath.Join("internal", "store", "completionstore", "completion_repository_finalize.go"): true,
-	// Interface + commands: contains the regex literal in a doc
-	// comment EXPLAINING the contract. No executable SQL update.
-	filepath.Join("internal", "artifacts", "finalization_repository.go"): true,
-	// store_assembly.go's CompleteJobTx was removed. The only writer
-	// of jobs.status='SUCCEEDED' in this package layer is now
-	// sqlite_finalize_writer.go.
-	// SEPARATE lifecycle: UPDATE job_deliveries SET status='SUCCEEDED'
-	// is delivery-completion (NOT jobs).
-	filepath.Join("internal", "store", "store_deliveries.go"): true,
 	// Operator recovery lifecycle: a READY artifact with a COMMITTED attempt
 	// can repair a job/task/attempt left non-terminal by a crash. The writer
 	// is confined to the stale reconciler, uses one transaction plus
@@ -109,11 +87,6 @@ var allowedWriters = map[string]bool{
 	// UPDATE job_deliveries SET status='SUCCEEDED' is delivery-completion
 	// (NOT jobs).
 	filepath.Join("internal", "deliverystore", "marks.go"): true,
-	// SEPARATE lifecycles: UPDATE workflow_steps / workflow_runs SET
-	// status='SUCCEEDED' is workflow-completion (NOT jobs).
-	filepath.Join("internal", "workflow", "sqlite_repository.go"):         true,
-	filepath.Join("internal", "workflow", "sqlite_repository_queries.go"): true,
-	filepath.Join("internal", "workflow", "sqlite_repository_steps.go"):   true,
 	// SEPARATE lifecycle: UPDATE smoke_runs SET status='SUCCEEDED' is the
 	// LevelDSmokeExecutor's terminal-transition writer (NOT jobs). The
 	// smoke_runs dashboard reads this column for the analytics baseline.
@@ -139,12 +112,6 @@ var allowedWriters = map[string]bool{
 // fragment as a TEST LITERAL (not as an executed statement).
 var allowedTestFiles = map[string]bool{
 	filepath.Join("internal", "artifacts", "scan_test.go"): true,
-	// calendar_test.go uses direct SQL to set jobs.status='SUCCEEDED' as a
-	// TEST FIXTURE — it tests calendar API status mapping, not the finalization
-	// lifecycle. The full FinalizeVerified path requires a complex multi-table
-	// fixture (upload session, artifact, job attempt in RENDER_FINISHED state)
-	// which is out of scope for this API-level test.
-	filepath.Join("internal", "handlers", "server", "calendar", "calendar_test.go"): true,
 	// e2e_metrics_worker_flow_test.go seeds a completed jobs row to
 	// exercise worker telemetry projection; this is a test fixture, not
 	// a production completion writer.
@@ -162,9 +129,7 @@ var allowedTestFiles = map[string]bool{
 // consumers. Production source MUST stay empty here — adding a new
 // entry reintroduces the retired runtime writer surface.
 var allowedJobAttemptsLegacyWriters = map[string]bool{
-	filepath.Join("internal", "artifacts", "scan_test.go"):                                                  true,
-	filepath.Join("internal", "artifacts", "service_test.go"):                                               true,
-	filepath.Join("internal", "handlers", "remote", "workers", "uploads", "video_upload_completed_test.go"): true,
+	filepath.Join("internal", "artifacts", "scan_test.go"): true,
 }
 
 // stripGoComments removes `// ... \n` and `/* ... */` comments from
