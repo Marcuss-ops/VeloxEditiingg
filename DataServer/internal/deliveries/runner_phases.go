@@ -32,11 +32,11 @@ type publicationPhaseContext struct {
 func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publicationPhaseContext, executor PublicationPhaseExecutor) error {
 	state, err := r.store.GetPublicationState(ctx, input.publicationID)
 	if err != nil {
-		return r.phaseInfrastructureFailure("PUBLICATION_STATE_NOT_FOUND", err)
+		return deliveryStatePersistenceError("PUBLICATION_STATE_NOT_FOUND", err)
 	}
 	if state.State == publicationstate.Published {
 		if err := r.validatePublishedEvidence(ctx, input.publicationID, state, input.destination); err != nil {
-			return r.phaseInfrastructureFailure("PUBLISHED_WITHOUT_RECONCILIATION_EVIDENCE", err)
+			return deliveryStatePersistenceError("PUBLISHED_WITHOUT_RECONCILIATION_EVIDENCE", err)
 		}
 		if err := r.deliveryStore.MarkDeliverySucceeded(ctx, input.lease.DeliveryID, input.lease.RunnerID, input.lease.LeaseID, state.RemoteID, state.RemoteURL); err != nil {
 			return deliveryStatePersistenceError("mark already-published delivery succeeded", err)
@@ -180,7 +180,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 			}
 			state, err = r.store.GetPublicationState(ctx, input.publicationID)
 			if err != nil {
-				return r.phaseInfrastructureFailure("PUBLICATION_STATE_READ", err)
+				return deliveryStatePersistenceError("PUBLICATION_STATE_READ", err)
 			}
 			// Persist the provider's final media identity while the durable
 			// state is still VERIFYING. If the process exits after this
@@ -189,7 +189,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 			// published media ID.
 			if phase == publicationstate.Verifying && finalRemoteID != "" && finalRemoteID != state.RemoteID {
 				if err := r.store.RecordPublicationRemoteResult(ctx, input.publicationID, state.Revision, state.RemoteID, finalRemoteID, finalRemoteURL); err != nil {
-					return fmt.Errorf("record final publication result: %w", err)
+					return deliveryStatePersistenceError("record final publication result", err)
 				}
 				state.RemoteID = finalRemoteID
 				if finalRemoteURL != "" {
@@ -206,7 +206,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 			phaseCommitErr = r.store.CompletePublicationPhaseEffect(ctx, input.publicationID, phase, operation, true, "")
 		}
 		if phaseCommitErr != nil {
-			return r.phaseInfrastructureFailure("PHASE_COMMIT", phaseCommitErr)
+			return deliveryStatePersistenceError("PHASE_COMMIT", phaseCommitErr)
 		}
 
 		completedPhase := phase
@@ -219,7 +219,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 
 	finalState, err := r.store.GetPublicationState(ctx, input.publicationID)
 	if err != nil {
-		return r.phaseInfrastructureFailure("PUBLICATION_STATE_READ", err)
+		return deliveryStatePersistenceError("PUBLICATION_STATE_READ", err)
 	}
 	if finalRemoteID == "" {
 		finalRemoteID = finalState.RemoteID
@@ -228,7 +228,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 		finalRemoteURL = finalState.RemoteURL
 	}
 	if finalState.State != publicationstate.Published {
-		return r.phaseInfrastructureFailure("PUBLICATION_NOT_PUBLISHED", fmt.Errorf("publication ended in %s", finalState.State))
+		return deliveryStatePersistenceError("PUBLICATION_NOT_PUBLISHED", fmt.Errorf("publication ended in %s", finalState.State))
 	}
 	if err := r.deliveryStore.MarkDeliverySucceeded(ctx, input.lease.DeliveryID, input.lease.RunnerID, input.lease.LeaseID, finalRemoteID, finalRemoteURL); err != nil {
 		return deliveryStatePersistenceError("mark completed delivery succeeded", err)
@@ -426,13 +426,6 @@ func (r *DeliveryRunner) phaseFailure(ctx context.Context, lease deliverystore.D
 		}
 	}
 	return joinDeliveryErrors(runErr, persistenceErrors...)
-}
-
-func (r *DeliveryRunner) phaseInfrastructureFailure(code string, err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("%s: %w", code, err)
 }
 
 func publicationIDFromMetadata(raw string) string {

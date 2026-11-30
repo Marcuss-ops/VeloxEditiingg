@@ -123,7 +123,7 @@ func (r *DeliveryRunner) processLease(ctx context.Context, lease deliverystore.D
 		return fmt.Errorf("hydrate destination: %w", err)
 	}
 	if metadata, metadataErr := r.deliveryStore.GetDeliveryPlanMetadata(ctx, lease.ArtifactID, lease.PublicationID, lease.DestinationID); metadataErr != nil {
-		return fmt.Errorf("hydrate delivery metadata: %w", metadataErr)
+		return deliveryStatePersistenceError("hydrate delivery metadata", metadataErr)
 	} else {
 		dest.DeliveryMetadataJSON = metadata
 	}
@@ -139,7 +139,7 @@ func (r *DeliveryRunner) processLease(ctx context.Context, lease deliverystore.D
 	if publicationID == "" {
 		resolvedID, lookupErr := r.store.GetPublicationIDForArtifact(ctx, lease.ArtifactID)
 		if lookupErr != nil && !errors.Is(lookupErr, store.ErrPublicationStateNotFound) {
-			return fmt.Errorf("resolve publication state: %w", lookupErr)
+			return deliveryStatePersistenceError("resolve publication state", lookupErr)
 		}
 		publicationID = resolvedID
 	}
@@ -147,7 +147,7 @@ func (r *DeliveryRunner) processLease(ctx context.Context, lease deliverystore.D
 	if publicationID != "" {
 		state, stateErr := r.store.GetPublicationState(ctx, publicationID)
 		if stateErr != nil && !errors.Is(stateErr, store.ErrPublicationStateNotFound) {
-			return fmt.Errorf("read publication state: %w", stateErr)
+			return deliveryStatePersistenceError("read publication state", stateErr)
 		}
 		if stateErr == nil && state != nil && state.State == publicationstate.Published {
 			if _, resumable := r.registry.ResolvePhaseExecutor(providerName); resumable {
