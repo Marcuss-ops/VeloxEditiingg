@@ -30,9 +30,9 @@ type DataLayerAuditResult struct {
 
 // DataLayerAuditor validates data layer structure.
 type DataLayerAuditor struct {
-	dataDir       string
-	secretsDir    string
-	dbPath        string
+	dataDir    string
+	secretsDir string
+	dbPath     string
 }
 
 // NewDataLayerAuditor creates a new data layer auditor.
