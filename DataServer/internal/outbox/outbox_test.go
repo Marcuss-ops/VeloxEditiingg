@@ -81,6 +81,28 @@ func newTestStore(t *testing.T) *outbox.Store {
 	return outbox.NewStore(newTestDB(t))
 }
 
+func TestClaimSkipsLegacyEventsWithoutID(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	old := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	for i := 0; i < 32; i++ {
+		if _, err := store.DB.ExecContext(ctx, `INSERT INTO outbox_events
+			(aggregate_type, aggregate_id, event_type, payload_json, status, available_at, created_at)
+			VALUES ('artifact', ?, 'ARTIFACT_QUARANTINED', '{}', 'PENDING', ?, ?)`,
+			fmt.Sprintf("legacy-%d", i), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := insertOne(t, store, "JOB_FAILED", "job", "job-1", []byte("{}"))
+	claimed, err := store.Claim(ctx, "test", time.Now().Add(time.Minute), 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 1 || claimed[0].EventID != id {
+		t.Fatalf("claimed = %+v, want only %q", claimed, id)
+	}
+}
+
 // stubHandler records every Handle call; tests inspect invocations to
 // verify the dispatcher's behavior without coupling to real-world
 // business logic.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"velox-server/internal/outbox"
 	"velox-server/internal/storecore"
 )
 
@@ -131,10 +132,9 @@ func (r *ArtifactReconcilerRepository) MarkStuckArtifactFailed(ctx context.Conte
 	return n == 1, nil
 }
 
-// QuarantineReadyArtifact atomically changes READY -> QUARANTINED and emits
-// the outbox event in the same transaction. A missing outbox table is
-// surfaced to the caller; unlike the old split implementation, the status
-// and event cannot diverge silently.
+// QuarantineReadyArtifact atomically changes READY -> QUARANTINED and records
+// the quarantine time in the same transaction. The audit row is already
+// processed because no dispatcher handler consumes quarantine events.
 func (r *ArtifactReconcilerRepository) QuarantineReadyArtifact(ctx context.Context, artifactID, reason string, now time.Time) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -164,13 +164,23 @@ func (r *ArtifactReconcilerRepository) QuarantineReadyArtifact(ctx context.Conte
 	if err != nil {
 		return fmt.Errorf("artifactsstore: quarantine payload: %w", err)
 	}
-	nowStr := now.UTC().Format(time.RFC3339)
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO outbox_events
-			(aggregate_type, aggregate_id, event_type, payload_json, status, available_at, created_at)
-		VALUES ('artifact', ?, 'ARTIFACT_QUARANTINED', ?, 'PENDING', ?, ?)`,
-		artifactID, payload, nowStr, nowStr); err != nil {
-		return fmt.Errorf("artifactsstore: quarantine outbox insert: %w", err)
+	auditStore := outbox.NewStore(r.db)
+	auditStore.NowFn = func() time.Time { return now }
+	eventID, err := auditStore.Insert(ctx, tx, outbox.InsertParams{
+		AggregateType: "artifact",
+		AggregateID:   artifactID,
+		EventType:     "ARTIFACT_QUARANTINED",
+		Payload:       payload,
+		AvailableAt:   now,
+	})
+	if err != nil {
+		return fmt.Errorf("artifactsstore: quarantine audit insert: %w", err)
+	}
+	// This row records the durable quarantine time for retention. There is no
+	// dispatcher handler for it, so it must not enter the command queue.
+	if _, err := tx.ExecContext(ctx, `UPDATE outbox_events SET status='PROCESSED', processed_at=? WHERE event_id=?`,
+		now.UTC().Format(time.RFC3339Nano), eventID); err != nil {
+		return fmt.Errorf("artifactsstore: quarantine audit status: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("artifactsstore: quarantine commit: %w", err)

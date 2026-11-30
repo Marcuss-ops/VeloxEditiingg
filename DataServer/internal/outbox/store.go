@@ -161,7 +161,8 @@ SET status = 'PROCESSING',
     attempt_count = attempt_count + 1
 WHERE event_id IN (
     SELECT event_id FROM outbox_events
-    WHERE status IN ('PENDING','PROCESSING')
+    WHERE event_id IS NOT NULL
+      AND status IN ('PENDING','PROCESSING')
       AND available_at <= ?
       AND (
           status = 'PENDING'

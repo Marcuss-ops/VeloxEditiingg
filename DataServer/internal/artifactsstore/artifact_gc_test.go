@@ -50,6 +50,39 @@ func TestLeaseArtifactGCCandidatesIncludesOrphanedArtifact(t *testing.T) {
 	}
 }
 
+func TestQuarantineRecordsNonDispatchableEventWithID(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`CREATE TABLE artifacts (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+		CREATE TABLE outbox_events (
+			event_id TEXT PRIMARY KEY, aggregate_type TEXT NOT NULL, aggregate_id TEXT NOT NULL,
+			event_type TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL,
+			available_at TEXT NOT NULL, created_at TEXT NOT NULL, processed_at TEXT
+		);
+		INSERT INTO artifacts (id, status) VALUES ('artifact-1', 'READY');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	if err := NewArtifactReconcilerRepository(db).QuarantineReadyArtifact(context.Background(), "artifact-1", "missing_blob", now); err != nil {
+		t.Fatal(err)
+	}
+	var id, status, createdAt, artifactStatus string
+	if err := db.QueryRow(`SELECT event_id, status, created_at FROM outbox_events WHERE aggregate_id='artifact-1'`).Scan(&id, &status, &createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT status FROM artifacts WHERE id='artifact-1'`).Scan(&artifactStatus); err != nil {
+		t.Fatal(err)
+	}
+	if id == "" || status != "PROCESSED" || createdAt != now.Format(time.RFC3339Nano) || artifactStatus != "QUARANTINED" {
+		t.Fatalf("quarantine event = (%q, %q, %q), artifact = %q", id, status, createdAt, artifactStatus)
+	}
+}
+
 func TestEnqueueReadyArtifactsForRetention(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
