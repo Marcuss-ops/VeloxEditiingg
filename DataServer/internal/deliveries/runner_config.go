@@ -5,8 +5,10 @@ package deliveries
 // in runner.go and per-lease processing in runner_process.go.
 
 import (
+	"errors"
 	"time"
 
+	"velox-server/internal/deliverystore"
 	platformretry "velox-server/internal/platform/retry"
 )
 
@@ -57,4 +59,24 @@ func DefaultRunnerConfig() *RunnerConfig {
 // length, the last entry is used.
 func (cfg *RunnerConfig) backoffForAttempt(attempt int) time.Duration {
 	return (platformretry.ScheduleBackoff{Schedule: cfg.BackoffSchedule}).Delay(attempt)
+}
+
+// deliveryRetryAt applies the same budget and provider delay to both delivery paths.
+func (cfg *RunnerConfig) deliveryRetryAt(lease deliverystore.DeliveryLease, class ErrorClass, err error, now time.Time) (time.Time, bool) {
+	if class != ErrorClassTransient && class != ErrorClassRateLimit {
+		return time.Time{}, false
+	}
+	maxAttempts := lease.MaxAttempts
+	// Zero permits the initial claim only. A negative value indicates an unstamped lease.
+	if maxAttempts < 0 {
+		maxAttempts = cfg.MaxAttempts
+	}
+	if lease.AttemptNumber >= maxAttempts {
+		return time.Time{}, false
+	}
+	var providerErr *ProviderError
+	if errors.As(err, &providerErr) && providerErr.RetryAfter.After(now) {
+		return providerErr.RetryAfter, true
+	}
+	return now.Add(cfg.backoffForAttempt(lease.AttemptNumber)), true
 }

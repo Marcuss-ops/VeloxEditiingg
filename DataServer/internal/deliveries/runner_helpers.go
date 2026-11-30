@@ -1,7 +1,7 @@
 package deliveries
 
 // runner_helpers.go: small pure helpers for the DeliveryRunner —
-// RetryAfter resolution, provider result validation, error-code
+// Provider result validation, error-code
 // classification and the destination/artifact hydrators. Split out
 // of runner.go.
 
@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"velox-server/internal/publicationstate"
 	"velox-server/internal/repository"
@@ -25,16 +24,6 @@ func (r *DeliveryRunner) validatePublishedEvidence(ctx context.Context, publicat
 	}
 	operation := phaseOperation(publicationstate.Verifying, nil, destination, state.SubmittedRemoteID)
 	return r.store.ValidatePublishedAfterReconciliation(ctx, publicationID, operation)
-}
-
-// resolveRetryAfter extracts the RetryAfter time from a ProviderError.
-// Returns a zero time if the error does not carry RetryAfter.
-func (r *DeliveryRunner) resolveRetryAfter(err error) time.Time {
-	var pe *ProviderError
-	if errors.As(err, &pe) && !pe.RetryAfter.IsZero() {
-		return pe.RetryAfter
-	}
-	return time.Time{}
 }
 
 // validateProviderResult checks that a successful provider result carries

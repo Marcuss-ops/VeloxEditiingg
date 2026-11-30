@@ -379,25 +379,10 @@ func (r *DeliveryRunner) phaseFailure(ctx context.Context, lease deliverystore.D
 			persistenceErrors = append(persistenceErrors, deliveryStatePersistenceError("complete failed publication phase effect", err))
 		}
 	}
-	retryable := ClassifyError(runErr) == ErrorClassTransient || ClassifyError(runErr) == ErrorClassRateLimit
-	maxAttempts := 0
-	if r.cfg != nil {
-		maxAttempts = r.cfg.MaxAttempts
-	}
-	// DeliveryLease.MaxAttempts is stamped by ClaimDeliveries. A value of
-	// zero is meaningful: it allows the initial claim but no retry after it.
-	// The claim path and this phase path must apply the same budget so a
-	// resumable publication cannot outlive the delivery lease policy.
-	if lease.MaxAttempts >= 0 {
-		maxAttempts = lease.MaxAttempts
-	}
-	if retryable && lease.AttemptNumber < maxAttempts {
+	class := ClassifyError(runErr)
+	if next, retry := r.cfg.deliveryRetryAt(lease, class, runErr, time.Now().UTC()); retry {
 		if _, err := r.store.TransitionPublicationState(ctx, publicationID, publicationstate.RetryWait, code); err != nil {
 			persistenceErrors = append(persistenceErrors, deliveryStatePersistenceError("transition publication to retry wait", err))
-		}
-		next := time.Now().UTC().Add(r.cfg.backoffForAttempt(lease.AttemptNumber))
-		if retryAfter := r.resolveRetryAfter(runErr); !retryAfter.IsZero() && retryAfter.After(time.Now().UTC()) {
-			next = retryAfter
 		}
 		if err := r.deliveryStore.MarkDeliveryRetry(ctx, lease.DeliveryID, lease.RunnerID, lease.LeaseID, code, runErr.Error(), next); err != nil {
 			persistenceErrors = append(persistenceErrors, deliveryStatePersistenceError("mark delivery retry", err))
@@ -416,7 +401,7 @@ func (r *DeliveryRunner) phaseFailure(ctx context.Context, lease deliverystore.D
 			persistenceErrors = append(persistenceErrors, deliveryStatePersistenceError("transition publication to partial", err))
 		}
 	}
-	if ClassifyError(runErr) == ErrorClassAuth {
+	if class == ErrorClassAuth {
 		if err := r.deliveryStore.MarkDeliveryBlockedAuth(ctx, lease.DeliveryID, lease.RunnerID, lease.LeaseID, code, runErr.Error()); err != nil {
 			persistenceErrors = append(persistenceErrors, deliveryStatePersistenceError("mark delivery blocked auth", err))
 		}

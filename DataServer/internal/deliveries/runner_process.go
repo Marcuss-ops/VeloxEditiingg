@@ -74,15 +74,6 @@ func (r *DeliveryRunner) processLease(ctx context.Context, lease deliverystore.D
 		}
 	}()
 
-	// Phase 5.5: per-delivery retry_budget override. The lease
-	// carries MaxAttempts from job_deliveries.max_attempts (set
-	// from job_delivery_plans.retry_budget at INSERT time). Zero is
-	// an explicit no-retry budget; migrated rows use the schema default
-	// rather than zero.
-	maxAttempts := r.cfg.MaxAttempts
-	if lease.MaxAttempts >= 0 {
-		maxAttempts = lease.MaxAttempts
-	}
 	provider, err := r.registry.Resolve(providerName)
 	if err != nil {
 		// Provider not configured → permanent failure.
@@ -327,6 +318,9 @@ func (r *DeliveryRunner) processLease(ctx context.Context, lease deliverystore.D
 	}
 
 	// ── Failure: classify + dispatch ──
+	if runErr == nil {
+		runErr = fmt.Errorf("%w: provider returned an unsuccessful result without an error", ErrProviderTransient)
+	}
 	errClass := ClassifyError(runErr)
 	errCode := classifyErrorCode(runErr)
 	if r.telemetry != nil {
@@ -335,10 +329,7 @@ func (r *DeliveryRunner) processLease(ctx context.Context, lease deliverystore.D
 			r.telemetry.RecordDeliveryTimeout(providerName)
 		}
 	}
-	errMsg := ""
-	if runErr != nil {
-		errMsg = runErr.Error()
-	}
+	errMsg := runErr.Error()
 
 	switch errClass {
 	case ErrorClassPermanent:
@@ -355,42 +346,19 @@ func (r *DeliveryRunner) processLease(ctx context.Context, lease deliverystore.D
 		}
 		return runErr
 
-	case ErrorClassRateLimit:
-		retryAfter := r.resolveRetryAfter(runErr)
-		if lease.AttemptNumber >= maxAttempts {
-			if err := r.deliveryStore.MarkDeliveryFailed(ctx, lease.DeliveryID, lease.RunnerID, lease.LeaseID, errCode, "max attempts reached: "+errMsg); err != nil {
+	default: // Transient or rate-limited.
+		nextAttempt, retry := r.cfg.deliveryRetryAt(lease, errClass, runErr, time.Now().UTC())
+		if !retry {
+			exhausted := fmt.Errorf("max attempts reached: %w", runErr)
+			if err := r.deliveryStore.MarkDeliveryFailed(ctx, lease.DeliveryID, lease.RunnerID, lease.LeaseID, errCode, exhausted.Error()); err != nil {
 				r.logError(ctx, logging.CodeDeliveryMarkFailed, logging.F("delivery", lease.DeliveryID, "err", err))
-				return joinDeliveryErrors(fmt.Errorf("max attempts reached: %w", runErr), deliveryStatePersistenceError("mark rate-limit exhaustion", err))
+				return joinDeliveryErrors(exhausted, deliveryStatePersistenceError("mark retry exhaustion", err))
 			}
-			return fmt.Errorf("max attempts reached: %w", runErr)
+			return exhausted
 		}
-		backoff := retryAfter.Sub(time.Now().UTC())
-		if backoff <= 0 {
-			backoff = r.cfg.backoffForAttempt(lease.AttemptNumber)
-		}
-		nextAttempt := time.Now().UTC().Add(backoff)
 		if err := r.deliveryStore.MarkDeliveryRetry(ctx, lease.DeliveryID, lease.RunnerID, lease.LeaseID, errCode, errMsg, nextAttempt); err != nil {
 			r.logError(ctx, logging.CodeDeliveryMarkRetry, logging.F("delivery", lease.DeliveryID, "err", err))
-			return deliveryStatePersistenceError("mark rate-limit retry", err)
-		}
-		if r.telemetry != nil {
-			r.telemetry.RecordDeliveryRetry(providerName)
-		}
-		return nil
-
-	default: // ErrorClassTransient
-		if lease.AttemptNumber >= maxAttempts {
-			if err := r.deliveryStore.MarkDeliveryFailed(ctx, lease.DeliveryID, lease.RunnerID, lease.LeaseID, errCode, "max attempts reached: "+errMsg); err != nil {
-				r.logError(ctx, logging.CodeDeliveryMarkFailed, logging.F("delivery", lease.DeliveryID, "err", err))
-				return joinDeliveryErrors(fmt.Errorf("max attempts reached: %w", runErr), deliveryStatePersistenceError("mark transient exhaustion", err))
-			}
-			return fmt.Errorf("max attempts reached: %w", runErr)
-		}
-		backoff := r.cfg.backoffForAttempt(lease.AttemptNumber)
-		nextAttempt := time.Now().UTC().Add(backoff)
-		if err := r.deliveryStore.MarkDeliveryRetry(ctx, lease.DeliveryID, lease.RunnerID, lease.LeaseID, errCode, errMsg, nextAttempt); err != nil {
-			r.logError(ctx, logging.CodeDeliveryMarkRetry, logging.F("delivery", lease.DeliveryID, "err", err))
-			return deliveryStatePersistenceError("mark transient retry", err)
+			return deliveryStatePersistenceError("mark delivery retry", err)
 		}
 		if r.telemetry != nil {
 			r.telemetry.RecordDeliveryRetry(providerName)
