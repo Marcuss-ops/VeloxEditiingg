@@ -10,15 +10,8 @@ import (
 
 // resolveStockPoolRuntimeAssets is the one V2 folder-resolution boundary.
 // It lists metadata only; media bytes remain worker-owned transfers.
-func (h *Handlers) resolveStockPoolRuntimeAssets(ctx context.Context, req *SubmitJobRequest) error {
-	if req == nil || req.CompiledRenderPlanJSON == "" {
-		return nil
-	}
-	plan, err := contract.DecodeCompiledRenderPlanV2([]byte(req.CompiledRenderPlanJSON))
-	if err != nil {
-		return nil // Canonical plan validation returns the structured V2 error later.
-	}
-	if plan.StockPool == nil {
+func (h *Handlers) resolveStockPoolRuntimeAssets(ctx context.Context, req *SubmitJobRequest, plan *contract.CompiledRenderPlanV2) error {
+	if req == nil || plan == nil || plan.StockPool == nil {
 		return nil
 	}
 	if h.stockFolderLister == nil {

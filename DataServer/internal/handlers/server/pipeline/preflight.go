@@ -9,6 +9,7 @@ import (
 
 	"velox-server/internal/credentials"
 	"velox-server/internal/publicationcap"
+	"velox-shared/contract"
 
 	"github.com/gin-gonic/gin"
 )
@@ -34,7 +35,11 @@ func (h *Handlers) ValidateJob() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": vErr.Code, "message": vErr.Message, "details": vErr.Details})
 			return
 		}
-		if err := h.validatePreflightPublication(req); err != nil {
+		if _, err := preflightCompiledPlan(req); err != nil {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "INVALID_COMPILED_PLAN", "error": err.Error()})
+			return
+		}
+		if err := h.validatePreflightPublication(c.Request.Context(), req); err != nil {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "PUBLICATION_NOT_REALIZABLE", "error": err.Error()})
 			return
 		}
@@ -58,11 +63,22 @@ func (h *Handlers) EstimateJob() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": vErr.Code, "details": vErr.Details})
 			return
 		}
-		var duration float64
-		for _, scene := range req.Scenes {
-			duration += scene.DurationSeconds
+		plan, err := preflightCompiledPlan(req)
+		if err != nil {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "INVALID_COMPILED_PLAN", "error": err.Error()})
+			return
 		}
-		c.JSON(http.StatusOK, gin.H{"ok": true, "estimated_output_duration_seconds": duration, "estimated_render_seconds": duration * 2.5, "estimated_cpu_seconds": duration * 8, "estimated_download_bytes": int64(len(req.Scenes)) * 10 * 1024 * 1024, "estimated_temp_bytes": int64(len(req.Scenes)) * 50 * 1024 * 1024, "estimated_output_bytes": int64(duration * 2 * 1024 * 1024), "warnings": []string{}, "generated_at": time.Now().UTC()})
+		duration := float64(plan.DurationUS) / 1_000_000
+		var downloadBytes int64
+		warnings := []string{}
+		for _, asset := range plan.Assets {
+			downloadBytes += asset.SizeBytes
+			if asset.SizeBytes == 0 {
+				warnings = append(warnings, "asset size is unknown: "+asset.AssetID)
+			}
+		}
+		outputBytes := int64(duration * 2 * 1024 * 1024)
+		c.JSON(http.StatusOK, gin.H{"ok": true, "estimated_output_duration_seconds": duration, "estimated_render_seconds": duration * 2.5, "estimated_cpu_seconds": duration * 8, "estimated_download_bytes": downloadBytes, "estimated_temp_bytes": downloadBytes + outputBytes, "estimated_output_bytes": outputBytes, "warnings": warnings, "generated_at": time.Now().UTC()})
 	}
 }
 
@@ -83,12 +99,23 @@ func (h *Handlers) PreviewPublication() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": vErr.Code, "details": vErr.Details})
 			return
 		}
+		if _, err := preflightCompiledPlan(req); err != nil {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "INVALID_COMPILED_PLAN", "error": err.Error()})
+			return
+		}
 		items := make([]gin.H, 0, len(req.Publications))
 		for _, pub := range req.Publications {
 			items = append(items, gin.H{"publication_id": pub.PublicationID, "title": pub.Metadata.Title, "description": pub.Metadata.Description, "language": pub.Language, "publish_at": pub.Metadata.PublishAt, "destinations": pub.Destinations, "artifact": pub.OutputRef, "credential_ref": "opaque_ref_required_at_publication"})
 		}
 		c.JSON(http.StatusOK, gin.H{"ok": true, "preview": items, "upload_performed": false})
 	}
+}
+
+func preflightCompiledPlan(req SubmitJobRequest) (*contract.CompiledRenderPlanV2, error) {
+	return contract.DecodeCompiledRenderPlanV2Payload(map[string]interface{}{
+		contract.PayloadKeyCompiledRenderPlanJSON: req.CompiledRenderPlanJSON,
+		contract.PayloadKeyCompiledRenderPlanSHA:  req.CompiledRenderPlanSHA256,
+	})
 }
 
 func publicationsHaveOutputRefs(publications []SubmitPublication) bool {
@@ -123,7 +150,7 @@ func validatePublicationCapabilities(req SubmitJobRequest) error {
 	return nil
 }
 
-func (h *Handlers) validatePreflightPublication(req SubmitJobRequest) error {
+func (h *Handlers) validatePreflightPublication(ctx context.Context, req SubmitJobRequest) error {
 	if err := validatePublicationCapabilities(req); err != nil {
 		return err
 	}
@@ -139,7 +166,7 @@ func (h *Handlers) validatePreflightPublication(req SubmitJobRequest) error {
 			if h.credentialVault == nil {
 				return fmt.Errorf("credential_vault_unavailable")
 			}
-			if err := h.credentialVault.ValidateReference(context.Background(), ref); err != nil {
+			if err := h.credentialVault.ValidateReference(ctx, ref); err != nil {
 				return fmt.Errorf("credential_invalid: %w", err)
 			}
 		}
