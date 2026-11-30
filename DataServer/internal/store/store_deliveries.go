@@ -17,6 +17,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"velox-server/internal/deliverystore"
 )
@@ -64,7 +65,7 @@ func finalizeParentJobIfDeliveriesDone(ctx context.Context, tx *sql.Tx, delivery
 	err := tx.QueryRowContext(ctx, `
 		SELECT a.job_id FROM job_deliveries d JOIN artifacts a ON a.id=d.artifact_id
 		WHERE d.delivery_id=?`, deliveryID).Scan(&jobID)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
