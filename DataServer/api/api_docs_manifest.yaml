@@ -231,6 +231,42 @@ routes:
       "500":
         $ref: "#/components/schemas/ErrorEnvelope"
 
+  - path: /api/v1/jobs/{job_id}/artifact
+    method: get
+    operationId: downloadSubmittedJobArtifact
+    security: bearerM2MToken
+    tag: jobs
+    summary: "Download the final artifact of a job owned by this M2M client."
+    parameters:
+      - AuthorizationHeader
+      - PathJobID
+    requestBody: null
+    responses:
+      "200": null
+      "206": null
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "416": null
+
+  - path: /api/v1/jobs/{job_id}/artifact
+    method: head
+    operationId: headSubmittedJobArtifact
+    security: bearerM2MToken
+    tag: jobs
+    summary: "Inspect the size and digest of a job artifact before downloading."
+    parameters:
+      - AuthorizationHeader
+      - PathJobID
+    requestBody: null
+    responses:
+      "200": null
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
   - path: /api/v1/admin/jobs/{job_id}
     method: get
     operationId: inspectAdminJob

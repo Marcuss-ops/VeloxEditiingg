@@ -210,6 +210,14 @@ GET /api/v1/admin/jobs/{job_id}
 Authorization: Bearer <VELOX_ADMIN_TOKEN>
 ```
 
+After an owned job reaches `SUCCEEDED`, its owner can download the final video
+from `GET /api/v1/jobs/{job_id}/artifact` with the same `jobs.submit` M2M
+credential. The endpoint supports `HEAD`, `Range` and `If-Range`, and returns
+`Content-Length`, `X-Content-SHA256`, and a stable SHA-256 `ETag`. A client can
+resume an interrupted transfer with byte ranges and must verify the completed
+file against the SHA-256 before using or publishing it. Unknown and
+cross-client job IDs return the same `404 job_not_found` response.
+
 Terminal states: `SUCCEEDED`, `FAILED`, `CANCELLED`. The canonical polling loop in `scripts/api/jobs_smoke.sh` does an exponential backoff (1s → 2s → 4s → 8s → 16s, total cap 60s) and exits 0 on terminal success, 6 on the `SUCCEEDED`-but-audit-row-only path (rare; smoke fires after the worker reports back), 7 on terminal failure, 8 on timeout.
 
 ### 404 envelope
@@ -243,7 +251,7 @@ The full set is centralised under `ErrorCode` in `openapi.yaml` (validator enfor
 | `ssrf_rejected` | 422 | External URL egress policy denied (loopback / private / non-allowlisted host). |
 | `job_not_found` | 404 | `GET /api/v1/jobs/:id` lookup miss. |
 
-Cross-client authorisation is **STRICT**: every M2M polling read and action resolves the requested job through `creator_forwardings` and requires `external_client_id == m2m_client_id`. This covers `GET /api/v1/jobs/:id` and `GET /api/v1/jobs/:id/asset-progress`. A job that does not exist AND a job owned by another client return the identical `404 job_not_found` envelope (`ok:false`, `error:"job_not_found"`, same `message`) — the boundary reveals no existence oracle. Artifact URLs, delivery rows, timeline events and asset-progress are surfaced only after the ownership-scoped lookup succeeds; the same rule applies to the artifact / delivery projections nested in the status response. Admin callers (operator `VELOX_ADMIN_TOKEN`) bypass the M2M boundary by design and keep the unscoped admin surface.
+Cross-client authorisation is **STRICT**: every M2M polling read, action, and artifact download resolves the requested job through `creator_forwardings` and requires `external_client_id == m2m_client_id`. This covers `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/artifact`, and `GET /api/v1/jobs/:id/asset-progress`. A job that does not exist AND a job owned by another client return the identical `404 job_not_found` envelope (`ok:false`, `error:"job_not_found"`, same `message`) — the boundary reveals no existence oracle. Artifact URLs, delivery rows, timeline events and asset-progress are surfaced only after the ownership-scoped lookup succeeds; the same rule applies to the artifact / delivery projections nested in the status response. Admin callers (operator `VELOX_ADMIN_TOKEN`) bypass the M2M boundary by design and keep the unscoped admin surface.
 
 ## Source-of-truth ladder
 

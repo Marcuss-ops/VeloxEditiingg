@@ -109,6 +109,12 @@ Il client M2M di polling dispone dello scope:
 jobs.submit
 ```
 
+Lo stesso scope consente di scaricare l'output del job proprietario da
+`GET /api/v1/jobs/{job_id}/artifact` e di interrogare gli header con `HEAD`.
+Il Master supporta `Range`/`If-Range` e restituisce digest SHA-256, ETag e
+dimensione; il client deve verificare l'hash prima di riutilizzare o pubblicare
+il file.
+
 ## Invio di un job
 
 Il contratto canonico attualmente attivo per `POST /api/v1/jobs` è

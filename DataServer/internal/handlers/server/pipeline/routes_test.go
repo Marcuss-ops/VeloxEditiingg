@@ -34,6 +34,8 @@ func TestRegisterRoutesRetiresLegacyPipelineSurfaces(t *testing.T) {
 	for _, canonical := range []string{
 		http.MethodPost + " /api/v1/jobs",
 		http.MethodPost + " /api/v1/jobs/batch",
+		http.MethodGet + " /api/v1/jobs/:id/artifact",
+		http.MethodHead + " /api/v1/jobs/:id/artifact",
 	} {
 		if !registered[canonical] {
 			t.Errorf("canonical route is not registered: %s", canonical)

@@ -1288,12 +1288,68 @@ components:
                     description: Echoed from the URL path.
                     example: job_a1b2c3d4
                     type: string
+                ok:
+                    description: Always `true` on a successful 200.
+                    enum:
+                        - true
+                    example: true
+                    type: boolean
                 queue_telemetry:
                     description: |
                         Durable queue/prefetch/lease breakdown and per-asset
                         transfer evidence. Missing timestamps remain null;
                         queue_reason is derived only from recorded lifecycle state.
                     properties:
+                        assets:
+                            items:
+                                properties:
+                                    asset_id:
+                                        type: string
+                                    cache_hit:
+                                        type: boolean
+                                    download_ms:
+                                        type: integer
+                                    error:
+                                        additionalProperties: true
+                                        type: object
+                                    kind:
+                                        type: string
+                                    sha256:
+                                        type: string
+                                    source:
+                                        enum:
+                                            - drive
+                                            - https
+                                            - objectstore
+                                            - unknown
+                                        type: string
+                                    state:
+                                        type: string
+                                    verify_ms:
+                                        type: integer
+                                type: object
+                            type: array
+                        assets_bytes:
+                            format: int64
+                            type: integer
+                        assets_failed:
+                            type: integer
+                        assets_ready:
+                            type: integer
+                        assets_total:
+                            type: integer
+                        lease_accepted_at:
+                            format: date-time
+                            nullable: true
+                            type: string
+                        lease_offered_at:
+                            format: date-time
+                            nullable: true
+                            type: string
+                        prefetch_completed_at:
+                            format: date-time
+                            nullable: true
+                            type: string
                         prefetch_enqueued_at:
                             format: date-time
                             nullable: true
@@ -1302,27 +1358,6 @@ components:
                             format: date-time
                             nullable: true
                             type: string
-                        prefetch_completed_at:
-                            format: date-time
-                            nullable: true
-                            type: string
-                        lease_offered_at:
-                            format: date-time
-                            nullable: true
-                            type: string
-                        lease_accepted_at:
-                            format: date-time
-                            nullable: true
-                            type: string
-                        assets_total:
-                            type: integer
-                        assets_ready:
-                            type: integer
-                        assets_failed:
-                            type: integer
-                        assets_bytes:
-                            format: int64
-                            type: integer
                         queue_reason:
                             enum:
                                 - prefetch_wait
@@ -1332,42 +1367,7 @@ components:
                                 - unknown
                                 - none
                             type: string
-                        assets:
-                            items:
-                                properties:
-                                    asset_id:
-                                        type: string
-                                    kind:
-                                        type: string
-                                    source:
-                                        enum:
-                                            - drive
-                                            - https
-                                            - objectstore
-                                            - unknown
-                                        type: string
-                                    sha256:
-                                        type: string
-                                    cache_hit:
-                                        type: boolean
-                                    state:
-                                        type: string
-                                    download_ms:
-                                        type: integer
-                                    verify_ms:
-                                        type: integer
-                                    error:
-                                        additionalProperties: true
-                                        type: object
-                                type: object
-                            type: array
                     type: object
-                ok:
-                    description: Always `true` on a successful 200.
-                    enum:
-                        - true
-                    example: true
-                    type: boolean
                 status:
                     description: |
                         jobs.Status (canonical render state) when the jobs row
@@ -1853,6 +1853,61 @@ paths:
             security:
                 - bearerM2MToken: []
             summary: Poll the status of a previously submitted job.
+            tags:
+                - jobs
+    /api/v1/jobs/{job_id}/artifact:
+        get:
+            operationId: downloadSubmittedJobArtifact
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/PathJobID'
+            responses:
+                "200":
+                    description: OK.
+                "206":
+                    description: Response.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "416":
+                    description: Response.
+            security:
+                - bearerM2MToken: []
+            summary: Download the final artifact of a job owned by this M2M client.
+            tags:
+                - jobs
+        head:
+            operationId: headSubmittedJobArtifact
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/PathJobID'
+            responses:
+                "200":
+                    description: OK.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+            security:
+                - bearerM2MToken: []
+            summary: Inspect the size and digest of a job artifact before downloading.
             tags:
                 - jobs
     /api/v1/jobs/{job_id}/finalize:

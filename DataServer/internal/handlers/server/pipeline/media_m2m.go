@@ -9,7 +9,8 @@ package pipeline
 // under /api/v1/media with the shapes the remote smoke (chronon.py verify)
 // expects, and serves the bytes for local assets. It never mutates anything.
 //
-// Routes (all behind M2M scope media.read):
+// Media catalogue routes use M2M scope media.read. Job output uses
+// jobs.submit and is restricted to the submitting client:
 //
 //	GET  /api/v1/media/facets
 //	GET  /api/v1/media/assets
@@ -20,7 +21,10 @@ package pipeline
 
 import (
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,6 +32,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"velox-server/internal/forwardingstore"
 )
 
 const mediaDefaultLimit = 50
@@ -330,8 +336,10 @@ func (h *Handlers) MediaSearch() gin.HandlerFunc {
 	}
 }
 
-// JobArtifact streams the final artifact of a job with the digest header the
-// remote smoke verifies.
+// JobArtifact streams the final artifact of a job owned by the authenticated
+// M2M client. The jobs.submit scope is the job workflow's read/write
+// credential; ownership keeps it from exposing another client's output.
+// ServeContent provides byte ranges so large downloads can resume safely.
 func (h *Handlers) JobArtifact() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		jobID := strings.TrimSpace(c.Param("id"))
@@ -342,43 +350,77 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "job_id_required"})
 			return
 		}
-		artifacts, err := h.store.GetArtifactsByJob(jobID, 20)
+		clientID := strings.TrimSpace(ClientIDFromContext(c))
+		if clientID == "" {
+			writeJobArtifactNotFound(c)
+			return
+		}
+		ctx := c.Request.Context()
+		_, err := h.store.Forwarding().GetCreatorForwardingByTargetJobID(ctx, jobID, clientID)
+		if err != nil {
+			if errors.Is(err, forwardingstore.ErrCreatorForwardingNoRow) {
+				writeJobArtifactNotFound(c)
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "artifact_query_failed"})
+			return
+		}
+		artifacts, err := h.store.GetArtifactsByJobForClient(ctx, jobID, clientID, 20)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "artifact_query_failed"})
 			return
 		}
-		path, sha, mime := "", "", ""
-		for _, artifact := range artifacts {
-			candidate := strings.TrimSpace(artifact.LocalPath)
-			if candidate == "" && artifact.StorageProvider == "local" {
-				candidate = strings.TrimSpace(artifact.StorageKey)
-			}
-			if candidate == "" {
-				continue
-			}
-			if _, statErr := os.Stat(candidate); statErr != nil {
-				continue
-			}
-			path, sha, mime = candidate, artifact.SHA256, artifact.MimeType
-			if strings.Contains(strings.ToLower(artifact.Type), "final") ||
-				strings.HasPrefix(mime, "video/") {
-				break
-			}
-		}
-		if path == "" {
+		artifact := selectPrimaryReadyArtifact(artifacts)
+		if artifact == nil {
 			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "artifact_not_found", "job_id": jobID})
 			return
 		}
-		if mime == "" {
-			mime = "application/octet-stream"
+		path := strings.TrimSpace(artifact.LocalPath)
+		if path == "" && artifact.StorageProvider == "local" {
+			path = strings.TrimSpace(artifact.StorageKey)
 		}
-		c.Header("Content-Type", mime)
-		if sha != "" {
+		if path == "" {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "artifact_not_servable", "job_id": jobID})
+			return
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "artifact_not_found", "job_id": jobID})
+			return
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() {
+			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "artifact_not_found", "job_id": jobID})
+			return
+		}
+		contentType := strings.TrimSpace(artifact.MimeType)
+		if contentType == "" && strings.HasPrefix(artifact.Type, "video/") {
+			contentType = artifact.Type
+		}
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		c.Header("Content-Type", contentType)
+		c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
+		if sha := strings.ToLower(strings.TrimSpace(artifact.SHA256)); validArtifactSHA256(sha) {
 			c.Header("X-Content-SHA256", sha)
+			c.Header("ETag", `"sha256-`+sha+`"`)
 		}
-		c.Header("Content-Disposition", "attachment; filename=\""+filepath.Base(path)+"\"")
-		c.File(path)
+		http.ServeContent(c.Writer, c.Request, filepath.Base(path), st.ModTime(), f)
 	}
+}
+
+func writeJobArtifactNotFound(c *gin.Context) {
+	c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "job_not_found", "message": "job_id does not match any known creator forwarding"})
+}
+
+func validArtifactSHA256(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }
 
 type mediaScanner interface {

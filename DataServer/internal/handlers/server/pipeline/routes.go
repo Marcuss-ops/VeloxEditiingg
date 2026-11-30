@@ -64,6 +64,8 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	jobs.POST("/validate", h.ValidateJob())
 	jobs.POST("/estimate", h.EstimateJob())
 	jobs.GET("/:id", h.GetSubmittedJob())
+	jobs.GET("/:id/artifact", h.JobArtifact())
+	jobs.HEAD("/:id/artifact", h.JobArtifact())
 	jobs.DELETE("/:id", h.CancelSubmittedJob())
 	jobs.POST("/:id/cancel", h.CancelSubmittedJob())
 	jobs.POST("/:id/finalize", h.FinalizeJob())
@@ -79,7 +81,8 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 
 	// Read-only media catalogue (M2M scope media.read): the Master is the
 	// system of record for produced assets, so listing, inspecting and serving
-	// them belongs here rather than on a second service.
+	// them belongs here rather than on a second service. Job output downloads
+	// stay under /api/v1/jobs and use jobs.submit plus per-job ownership checks.
 	mediaAuth := NewM2MJwScopeAuthMiddleware(h.cfg, h.store, nil, "media.read")
 	media := r.Group("/api/v1/media", mediaAuth)
 	media.GET("/facets", h.MediaFacets())
@@ -87,8 +90,6 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	media.GET("/assets/:asset_id", h.MediaAsset())
 	media.GET("/assets/:asset_id/download", h.MediaAssetDownload())
 	media.POST("/search", h.MediaSearch())
-	r.GET("/api/v1/jobs/:id/artifact", mediaAuth, h.JobArtifact())
-
 	publications := r.Group("/api/v1/publications")
 	publications.Use(m2mJobsAuth)
 	publications.POST("/preview", h.PreviewPublication())

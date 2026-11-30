@@ -125,6 +125,7 @@ const (
 	m2mCtxKeyClientID  = "m2m_client_id"
 	m2mCtxKeyM2MKey    = "m2m_key_row"
 	m2mCtxKeyStartedAt = "m2m_started_at"
+	m2mCtxKeyScope     = "m2m_required_scope"
 )
 
 // ClientIDFromContext extracts the resolved client_id from a context
@@ -190,6 +191,7 @@ func NewM2MJwScopeAuthMiddleware(cfg *config.Config, st *store.SQLiteStore, limi
 	}
 
 	return func(c *gin.Context) {
+		c.Set(m2mCtxKeyScope, requiredScope)
 		// Dev-mode loopback bypass: SSH forwards / curl from the
 		// host hit loopback and historically presented
 		// VELOX_ADMIN_TOKEN. M2M auth is a different surface

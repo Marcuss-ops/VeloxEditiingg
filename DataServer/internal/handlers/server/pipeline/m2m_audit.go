@@ -74,7 +74,7 @@ func auditM2MReject(c *gin.Context, st *store.SQLiteStore, clientID, reason stri
 		Method:               c.Request.Method,
 		Path:                 c.Request.URL.Path,
 		StatusCode:           status,
-		Scope:                "jobs.submit",
+		Scope:                m2mScopeFromContext(c),
 		SceneCount:           0,
 		TotalDurationSeconds: 0,
 		IPAddress:            c.ClientIP(),
@@ -111,7 +111,7 @@ func auditM2MSuccess(c *gin.Context, st *store.SQLiteStore, clientID string, sta
 		Method:               c.Request.Method,
 		Path:                 c.Request.URL.Path,
 		StatusCode:           statusCode,
-		Scope:                "jobs.submit",
+		Scope:                m2mScopeFromContext(c),
 		SceneCount:           scenes,
 		TotalDurationSeconds: totalDur,
 		IPAddress:            c.ClientIP(),
@@ -120,6 +120,17 @@ func auditM2MSuccess(c *gin.Context, st *store.SQLiteStore, clientID string, sta
 		entry.RejectReason = sqlNullString("handler_rejected")
 	}
 	_ = m2mkeys.AppendM2MAuditLog(c.Request.Context(), st.DB(), entry)
+}
+
+func m2mScopeFromContext(c *gin.Context) string {
+	if c != nil {
+		if value, ok := c.Get(m2mCtxKeyScope); ok {
+			if scope, ok := value.(string); ok && strings.TrimSpace(scope) != "" {
+				return strings.TrimSpace(scope)
+			}
+		}
+	}
+	return "jobs.submit"
 }
 
 // usageFromContext extracts scene count + total duration the
