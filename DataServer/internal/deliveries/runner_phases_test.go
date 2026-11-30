@@ -448,3 +448,57 @@ func TestDeliveryRunnerResumesMetadataWithoutSecondUpload(t *testing.T) {
 		t.Fatalf("publication audit incomplete: %+v", events)
 	}
 }
+
+func TestDeliveryRunnerResumesVerificationAfterRemoteResultCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "publication-replay.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	must(db.InsertArtifact(&store.Artifact{ID: "a", JobID: "j", Type: "video", StorageProvider: "local", StorageKey: "video.mp4", SHA256: "asset-sha", SizeBytes: 1, Status: "READY", VerifiedAt: now, CreatedAt: now}))
+	must(db.Delivery().InsertDeliveryDestination(&deliverystore.DeliveryDestination{DestinationID: "dest", Provider: "phase-test", ExternalDestinationID: "external", Enabled: true, ConfigurationJSON: "{}"}))
+	must(db.Delivery().InsertJobDelivery(&deliverystore.JobDelivery{DeliveryID: "d", ArtifactID: "a", DestinationID: "dest", Status: "PENDING", IdempotencyKey: "d", MaxAttempts: 3, CreatedAt: now, UpdatedAt: now}))
+	must(db.CreatePublicationState(ctx, "p"))
+	for _, next := range []publicationstate.State{publicationstate.WaitingForRender, publicationstate.ArtifactBound, publicationstate.Ready, publicationstate.Uploading} {
+		_, err = db.TransitionPublicationState(ctx, "p", next, "")
+		must(err)
+	}
+	_, err = db.PersistPublicationVideoCreated(ctx, "p", "a", "submitted-id", "")
+	must(err)
+	for _, next := range []publicationstate.State{publicationstate.MetadataApplying, publicationstate.Verifying} {
+		_, err = db.TransitionPublicationState(ctx, "p", next, "")
+		must(err)
+	}
+	destination := &Destination{DestinationID: "dest"}
+	op := phaseOperation(publicationstate.Verifying, nil, destination, "submitted-id")
+	_, _, err = db.BeginPublicationPhaseEffect(ctx, "p", publicationstate.Verifying, op)
+	must(err)
+	state, err := db.GetPublicationState(ctx, "p")
+	must(err)
+	must(db.RecordPublicationRemoteResult(ctx, "p", state.Revision, "submitted-id", "remote-video-final-1", ""))
+	leases, err := db.Delivery().ClaimDeliveries(ctx, "runner", time.Minute, 1)
+	must(err)
+	if len(leases) != 1 {
+		t.Fatalf("leases=%d", len(leases))
+	}
+	provider := &crashResumePhaseProvider{}
+	registry := NewRegistry()
+	registry.Register(provider)
+	runner := NewDeliveryRunner(&RunnerConfig{LeaseDuration: time.Minute, MaxAttempts: 3}, registry, db.Delivery(), db, "runner")
+	err = runner.runPublicationPhases(ctx, publicationPhaseContext{lease: leases[0], publicationID: "p", destination: destination}, provider)
+	state, lookupErr := db.GetPublicationState(ctx, "p")
+	must(lookupErr)
+	delivery, lookupErr := db.Delivery().GetJobDelivery(ctx, "d")
+	must(lookupErr)
+	if err != nil || state.State != publicationstate.Published || delivery.Status != "SUCCEEDED" {
+		t.Fatalf("replay error=%v publication=%s delivery=%s", err, state.State, delivery.Status)
+	}
+}

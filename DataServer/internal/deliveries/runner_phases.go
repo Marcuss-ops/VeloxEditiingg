@@ -120,11 +120,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 				if !ok {
 					return r.phaseFailure(ctx, input.lease, input.publicationID, phase, operation, fmt.Errorf("%w: verification requires DeliveryReconciler authority", ErrProviderPermanent))
 				}
-				submittedRemoteID := state.SubmittedRemoteID
-				if submittedRemoteID == "" {
-					submittedRemoteID = state.RemoteID
-				}
-				result, err = reconciler.Reconcile(deliverCtx, input.lease.DeliveryID, submittedRemoteID)
+				result, err = reconciler.Reconcile(deliverCtx, input.lease.DeliveryID, remoteIDForOperation)
 			} else {
 				result, err = executor.ExecutePhase(deliverCtx, phase, &PublicationPhaseContext{
 					Artifact: input.artifact, Destination: input.destination,
@@ -167,8 +163,10 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 			// phase call. The legacy adapter's Reconcile implementation is
 			// the only safe source of this result; a provider must not mark
 			// verification successful with SUBMITTED/processing semantics.
+			// RemoteID may already contain the final media ID after a crash
+			// between the remote-result checkpoint and the effect commit.
 			if phase == publicationstate.Verifying && (result == nil || result.Status != ResultStatusPublished ||
-				strings.TrimSpace(result.RemoteID) == "" || (!verificationReplay && strings.TrimSpace(result.RemoteID) == strings.TrimSpace(state.RemoteID))) {
+				strings.TrimSpace(result.RemoteID) == "" || strings.TrimSpace(result.RemoteID) == strings.TrimSpace(remoteIDForOperation)) {
 				return r.phaseFailure(ctx, input.lease, input.publicationID, phase, operation,
 					fmt.Errorf("%w: verification requires PUBLISHED with a final media ID distinct from the submitted operation ID", ErrProviderPermanent))
 			}
