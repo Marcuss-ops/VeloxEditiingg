@@ -140,6 +140,7 @@ bool VideoTimelineCursor::readCurrent(std::string& error) {
         auto& segment = segments_[segment_index_];
         if (tail_extension_active_) {
             if (emitTailPacket(error)) return true;
+            if (!error.empty()) return false;
             ++segment_index_;
             if (segment_index_ < segments_.size() && !loadNextSegment(error)) return false;
             continue;
@@ -156,6 +157,7 @@ bool VideoTimelineCursor::readCurrent(std::string& error) {
             PacketRewriteDecision decision = PacketRewriteDecision::BeforeWindow;
             if (fill(pending_, scratch_, segment, state_, &last_video_packet_, &have_last_video_packet_, &decision, error)) return true;
             av_packet_unref(&scratch_);
+            if (!error.empty()) return false;
             // B-frame-safe early stop: both clocks past the window end means
             // no later packet can present inside it, so stop demuxing this
             // segment instead of scanning to EOF.
@@ -175,6 +177,7 @@ bool VideoTimelineCursor::readCurrent(std::string& error) {
                 tail_extension_next_us_ = next;
                 tail_extension_end_us_ = end;
                 if (emitTailPacket(error)) return true;
+                if (!error.empty()) return false;
             }
         }
         ++segment_index_;
