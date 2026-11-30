@@ -4,7 +4,6 @@
 6 DataServer/internal/artifactsstore/artifact_uploads_chunks.go
 8 DataServer/internal/artifactsstore/artifact_uploads_sessions.go
 14 DataServer/internal/artifactsstore/artifacts_reconciler.go
-7 DataServer/internal/artifactsstore/artifacts_repository.go
 4 DataServer/internal/artifactsstore/finalization.go
 35 DataServer/internal/artifactsstore/finalization_finalize.go
 26 DataServer/internal/artifactsstore/media_probe.go
@@ -27,7 +26,6 @@
 18 DataServer/internal/forwardingstore/forwardingstore_transitions.go
 2 DataServer/internal/forwardingstore/forwardingstore_write.go
 1 DataServer/internal/handlers/server/api/admin_m2m_keys.go
-4 DataServer/internal/handlers/server/api/workers_handler_current_task.go
 2 DataServer/internal/handlers/server/api/workers_metrics_handler.go
 7 DataServer/internal/handlers/server/api/workers_read_adapters.go
 1 DataServer/internal/handlers/server/pipeline/m2m_audit.go
