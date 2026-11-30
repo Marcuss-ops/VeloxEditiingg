@@ -15,6 +15,7 @@ import (
 	"velox-server/internal/publicationstate"
 	"velox-server/internal/repository"
 	"velox-server/internal/store"
+	"velox-server/internal/storecore"
 )
 
 var errDeliveryRetryScheduled = errors.New("delivery retry scheduled")
@@ -30,6 +31,7 @@ type publicationPhaseContext struct {
 }
 
 func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publicationPhaseContext, executor PublicationPhaseExecutor) error {
+	writer := r.store.PublicationWriterForDelivery(input.lease)
 	state, err := r.store.GetPublicationState(ctx, input.publicationID)
 	if err != nil {
 		return deliveryStatePersistenceError("PUBLICATION_STATE_NOT_FOUND", err)
@@ -49,14 +51,13 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 		capabilities = map[publicationstate.State]bool{}
 	}
 
-	deliverCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
 	heartbeatDone := make(chan struct{})
-	go r.renewDeliveryLeaseLoop(deliverCtx, heartbeatDone, input.lease, func(error) { cancel() })
-	defer func() { cancel(); <-heartbeatDone }()
+	go r.renewDeliveryLeaseLoop(ctx, heartbeatDone, input.lease, cancel)
+	defer func() { cancel(nil); <-heartbeatDone }()
 
 	var finalRemoteID, finalRemoteURL string
-	phase, err := r.preparePublicationState(ctx, input.publicationID, state)
+	phase, err := r.preparePublicationState(ctx, writer, input.publicationID, state)
 	if err != nil {
 		return r.phaseFailure(ctx, input.lease, input.publicationID, publicationstate.Uploading, "STATE_TRANSITION", err)
 	}
@@ -75,7 +76,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 			continue
 		}
 
-		if err := r.enterPublicationPhase(ctx, input.publicationID, phase); err != nil {
+		if err := r.enterPublicationPhase(ctx, writer, input.publicationID, phase); err != nil {
 			return r.phaseFailure(ctx, input.lease, input.publicationID, phase, "STATE_TRANSITION", err)
 		}
 		remoteIDForOperation := state.RemoteID
@@ -84,7 +85,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 		}
 		operation := phaseOperation(phase, input.artifact, input.destination, remoteIDForOperation)
 
-		key, _, err := r.store.BeginPublicationPhaseEffect(ctx, input.publicationID, phase, operation)
+		key, _, err := writer.BeginPublicationPhaseEffect(ctx, input.publicationID, phase, operation)
 		if err != nil {
 			return r.phaseFailure(ctx, input.lease, input.publicationID, phase, "PHASE_RESERVATION", err)
 		}
@@ -93,7 +94,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 			return r.phaseFailure(ctx, input.lease, input.publicationID, phase, "PHASE_STATUS", err)
 		}
 		if status == "FAILED" {
-			if err := r.store.RetryPublicationPhaseEffect(ctx, input.publicationID, phase, operation); err != nil {
+			if err := writer.RetryPublicationPhaseEffect(ctx, input.publicationID, phase, operation); err != nil {
 				return r.phaseFailure(ctx, input.lease, input.publicationID, phase, "PHASE_REOPEN", err)
 			}
 			status = "RUNNING"
@@ -120,14 +121,17 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 				if !ok {
 					return r.phaseFailure(ctx, input.lease, input.publicationID, phase, operation, fmt.Errorf("%w: verification requires DeliveryReconciler authority", ErrProviderPermanent))
 				}
-				result, err = reconciler.Reconcile(deliverCtx, input.lease.DeliveryID, remoteIDForOperation)
+				result, err = reconciler.Reconcile(ctx, input.lease.DeliveryID, remoteIDForOperation)
 			} else {
-				result, err = executor.ExecutePhase(deliverCtx, phase, &PublicationPhaseContext{
+				result, err = executor.ExecutePhase(ctx, phase, &PublicationPhaseContext{
 					Artifact: input.artifact, Destination: input.destination,
 					CredentialLease: input.credentialLease, PublicationID: input.publicationID,
 					DeliveryID: input.lease.DeliveryID, RemoteID: state.RemoteID, RemoteURL: state.RemoteURL,
 					SideEffectKey: key,
 				})
+			}
+			if cause := context.Cause(ctx); cause != nil {
+				return cause
 			}
 			if err != nil {
 				return r.phaseFailure(ctx, input.lease, input.publicationID, phase, operation, err)
@@ -154,7 +158,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 			if result == nil || strings.TrimSpace(result.RemoteID) == "" {
 				return r.phaseFailure(ctx, input.lease, input.publicationID, phase, operation, fmt.Errorf("%w: upload did not return remote_id", ErrProviderPermanent))
 			}
-			state, err = r.store.PersistPublicationVideoCreated(ctx, input.publicationID, input.artifact.ID, result.RemoteID, result.RemoteURL)
+			state, err = writer.PersistPublicationVideoCreated(ctx, input.publicationID, input.artifact.ID, result.RemoteID, result.RemoteURL)
 			if err != nil {
 				return r.phaseFailure(ctx, input.lease, input.publicationID, phase, operation, err)
 			}
@@ -188,7 +192,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 			// replay cannot promote the submission/operation ID as the
 			// published media ID.
 			if phase == publicationstate.Verifying && finalRemoteID != "" && finalRemoteID != state.RemoteID {
-				if err := r.store.RecordPublicationRemoteResult(ctx, input.publicationID, state.Revision, state.RemoteID, finalRemoteID, finalRemoteURL); err != nil {
+				if err := writer.RecordPublicationRemoteResult(ctx, input.publicationID, state.Revision, state.RemoteID, finalRemoteID, finalRemoteURL); err != nil {
 					return deliveryStatePersistenceError("record final publication result", err)
 				}
 				state.RemoteID = finalRemoteID
@@ -200,17 +204,17 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 		var phaseCommitErr error
 		if phase == publicationstate.Verifying {
 			if !verificationReplay {
-				phaseCommitErr = r.store.CompletePublicationReconciliationEffect(ctx, input.publicationID, operation)
+				phaseCommitErr = writer.CompletePublicationReconciliationEffect(ctx, input.publicationID, operation)
 			}
 		} else {
-			phaseCommitErr = r.store.CompletePublicationPhaseEffect(ctx, input.publicationID, phase, operation, true, "")
+			phaseCommitErr = writer.CompletePublicationPhaseEffect(ctx, input.publicationID, phase, operation, true, "")
 		}
 		if phaseCommitErr != nil {
 			return deliveryStatePersistenceError("PHASE_COMMIT", phaseCommitErr)
 		}
 
 		completedPhase := phase
-		nextPhase, transitionErr := r.nextPublicationPhase(ctx, input.publicationID, completedPhase, operation)
+		nextPhase, transitionErr := r.nextPublicationPhase(ctx, writer, input.publicationID, completedPhase, operation)
 		if transitionErr != nil {
 			return r.phaseFailure(ctx, input.lease, input.publicationID, completedPhase, operation, transitionErr)
 		}
@@ -236,7 +240,7 @@ func (r *DeliveryRunner) runPublicationPhases(ctx context.Context, input publica
 	return nil
 }
 
-func (r *DeliveryRunner) preparePublicationState(ctx context.Context, publicationID string, state *store.PublicationState) (publicationstate.State, error) {
+func (r *DeliveryRunner) preparePublicationState(ctx context.Context, writer store.PublicationWriter, publicationID string, state *store.PublicationState) (publicationstate.State, error) {
 	if state == nil {
 		return "", fmt.Errorf("publication state is nil")
 	}
@@ -247,19 +251,19 @@ func (r *DeliveryRunner) preparePublicationState(ctx context.Context, publicatio
 		return state.RetryFrom, nil
 	}
 	if state.State == publicationstate.Pending {
-		if _, err := r.store.TransitionPublicationState(ctx, publicationID, publicationstate.WaitingForRender, ""); err != nil {
+		if _, err := writer.TransitionPublicationState(ctx, publicationID, publicationstate.WaitingForRender, ""); err != nil {
 			return "", err
 		}
 		state.State = publicationstate.WaitingForRender
 	}
 	if state.State == publicationstate.WaitingForRender {
-		if _, err := r.store.TransitionPublicationState(ctx, publicationID, publicationstate.ArtifactBound, ""); err != nil {
+		if _, err := writer.TransitionPublicationState(ctx, publicationID, publicationstate.ArtifactBound, ""); err != nil {
 			return "", err
 		}
 		state.State = publicationstate.ArtifactBound
 	}
 	if state.State == publicationstate.ArtifactBound {
-		if _, err := r.store.TransitionPublicationState(ctx, publicationID, publicationstate.Ready, ""); err != nil {
+		if _, err := writer.TransitionPublicationState(ctx, publicationID, publicationstate.Ready, ""); err != nil {
 			return "", err
 		}
 		state.State = publicationstate.Ready
@@ -276,7 +280,7 @@ func (r *DeliveryRunner) preparePublicationState(ctx context.Context, publicatio
 	}
 }
 
-func (r *DeliveryRunner) enterPublicationPhase(ctx context.Context, publicationID string, phase publicationstate.State) error {
+func (r *DeliveryRunner) enterPublicationPhase(ctx context.Context, writer store.PublicationWriter, publicationID string, phase publicationstate.State) error {
 	state, err := r.store.GetPublicationState(ctx, publicationID)
 	if err != nil {
 		return err
@@ -285,19 +289,19 @@ func (r *DeliveryRunner) enterPublicationPhase(ctx context.Context, publicationI
 		return nil
 	}
 	if state.State == publicationstate.RetryWait || state.State == publicationstate.Partial {
-		_, err = r.store.TransitionPublicationState(ctx, publicationID, phase, "")
+		_, err = writer.TransitionPublicationState(ctx, publicationID, phase, "")
 		return err
 	}
 	if phase == publicationstate.Uploading && (state.State == publicationstate.Ready || state.State == publicationstate.Scheduled) {
-		_, err = r.store.TransitionPublicationState(ctx, publicationID, phase, "")
+		_, err = writer.TransitionPublicationState(ctx, publicationID, phase, "")
 		return err
 	}
 	if phase == publicationstate.MetadataApplying && state.State == publicationstate.VideoCreated {
-		_, err = r.store.TransitionPublicationState(ctx, publicationID, phase, "")
+		_, err = writer.TransitionPublicationState(ctx, publicationID, phase, "")
 		return err
 	}
 	if phase == publicationstate.Verifying && (state.State == publicationstate.MetadataApplying || state.State == publicationstate.LocalizationsApplying) {
-		_, err = r.store.TransitionPublicationState(ctx, publicationID, phase, "")
+		_, err = writer.TransitionPublicationState(ctx, publicationID, phase, "")
 		return err
 	}
 	return fmt.Errorf("%w: cannot enter %s from %s", ErrProviderPermanent, phase, state.State)
@@ -321,20 +325,20 @@ func (r *DeliveryRunner) advanceSkippedPhase(ctx context.Context, publicationID 
 	}
 }
 
-func (r *DeliveryRunner) nextPublicationPhase(ctx context.Context, publicationID string, phase publicationstate.State, verificationOperation string) (publicationstate.State, error) {
+func (r *DeliveryRunner) nextPublicationPhase(ctx context.Context, writer store.PublicationWriter, publicationID string, phase publicationstate.State, verificationOperation string) (publicationstate.State, error) {
 	switch phase {
 	case publicationstate.Uploading:
-		if _, err := r.store.TransitionPublicationState(ctx, publicationID, publicationstate.MetadataApplying, ""); err != nil {
+		if _, err := writer.TransitionPublicationState(ctx, publicationID, publicationstate.MetadataApplying, ""); err != nil {
 			return "", err
 		}
 		return publicationstate.MetadataApplying, nil
 	case publicationstate.MetadataApplying:
-		if _, err := r.store.TransitionPublicationState(ctx, publicationID, publicationstate.Verifying, ""); err != nil {
+		if _, err := writer.TransitionPublicationState(ctx, publicationID, publicationstate.Verifying, ""); err != nil {
 			return "", err
 		}
 		return publicationstate.Verifying, nil
 	case publicationstate.Verifying:
-		if _, err := r.store.CompletePublicationAfterReconciliation(ctx, publicationID, verificationOperation); err != nil {
+		if _, err := writer.CompletePublicationAfterReconciliation(ctx, publicationID, verificationOperation); err != nil {
 			return "", err
 		}
 		return "", nil
@@ -372,16 +376,29 @@ func phaseOperation(phase publicationstate.State, artifact *repository.Artifact,
 }
 
 func (r *DeliveryRunner) phaseFailure(ctx context.Context, lease deliverystore.DeliveryLease, publicationID string, phase publicationstate.State, operation string, runErr error) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	if errors.Is(runErr, storecore.ErrLeaseLost) {
+		return runErr
+	}
+	writer := r.store.PublicationWriterForDelivery(lease)
 	code := classifyErrorCode(runErr)
 	var persistenceErrors []error
 	if operation != "STATE_TRANSITION" && operation != "PUBLICATION_STATE_NOT_FOUND" {
-		if err := r.store.CompletePublicationPhaseEffect(ctx, publicationID, phase, operation, false, code); err != nil {
+		if err := writer.CompletePublicationPhaseEffect(ctx, publicationID, phase, operation, false, code); err != nil {
+			if errors.Is(err, storecore.ErrLeaseLost) {
+				return err
+			}
 			persistenceErrors = append(persistenceErrors, deliveryStatePersistenceError("complete failed publication phase effect", err))
 		}
 	}
 	class := ClassifyError(runErr)
 	if next, retry := r.cfg.deliveryRetryAt(lease, class, runErr, time.Now().UTC()); retry {
-		if _, err := r.store.TransitionPublicationState(ctx, publicationID, publicationstate.RetryWait, code); err != nil {
+		if _, err := writer.TransitionPublicationState(ctx, publicationID, publicationstate.RetryWait, code); err != nil {
+			if errors.Is(err, storecore.ErrLeaseLost) {
+				return err
+			}
 			persistenceErrors = append(persistenceErrors, deliveryStatePersistenceError("transition publication to retry wait", err))
 		}
 		if err := r.deliveryStore.MarkDeliveryRetry(ctx, lease.DeliveryID, lease.RunnerID, lease.LeaseID, code, runErr.Error(), next); err != nil {
@@ -393,11 +410,17 @@ func (r *DeliveryRunner) phaseFailure(ctx context.Context, lease deliverystore.D
 		return errDeliveryRetryScheduled
 	}
 	if phase == publicationstate.Uploading {
-		if _, err := r.store.TransitionPublicationState(ctx, publicationID, publicationstate.Failed, code); err != nil {
+		if _, err := writer.TransitionPublicationState(ctx, publicationID, publicationstate.Failed, code); err != nil {
+			if errors.Is(err, storecore.ErrLeaseLost) {
+				return err
+			}
 			persistenceErrors = append(persistenceErrors, deliveryStatePersistenceError("transition publication to failed", err))
 		}
 	} else {
-		if _, err := r.store.TransitionPublicationPartial(ctx, publicationID, phase, code); err != nil {
+		if _, err := writer.TransitionPublicationPartial(ctx, publicationID, phase, code); err != nil {
+			if errors.Is(err, storecore.ErrLeaseLost) {
+				return err
+			}
 			persistenceErrors = append(persistenceErrors, deliveryStatePersistenceError("transition publication to partial", err))
 		}
 	}

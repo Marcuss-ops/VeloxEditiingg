@@ -10,6 +10,7 @@ import (
 
 	"velox-server/internal/publicationstate"
 	"velox-server/internal/store"
+	"velox-server/internal/storecore"
 	"velox-server/internal/supervisor"
 )
 
@@ -466,33 +467,45 @@ func TestDeliveryRunnerResumesVerificationAfterRemoteResultCheckpoint(t *testing
 	must(db.InsertArtifact(&store.Artifact{ID: "a", JobID: "j", Type: "video", StorageProvider: "local", StorageKey: "video.mp4", SHA256: "asset-sha", SizeBytes: 1, Status: "READY", VerifiedAt: now, CreatedAt: now}))
 	must(db.Delivery().InsertDeliveryDestination(&deliverystore.DeliveryDestination{DestinationID: "dest", Provider: "phase-test", ExternalDestinationID: "external", Enabled: true, ConfigurationJSON: "{}"}))
 	must(db.Delivery().InsertJobDelivery(&deliverystore.JobDelivery{DeliveryID: "d", ArtifactID: "a", DestinationID: "dest", Status: "PENDING", IdempotencyKey: "d", MaxAttempts: 3, CreatedAt: now, UpdatedAt: now}))
-	must(db.CreatePublicationState(ctx, "p"))
-	for _, next := range []publicationstate.State{publicationstate.WaitingForRender, publicationstate.ArtifactBound, publicationstate.Ready, publicationstate.Uploading} {
-		_, err = db.TransitionPublicationState(ctx, "p", next, "")
-		must(err)
-	}
-	_, err = db.PersistPublicationVideoCreated(ctx, "p", "a", "submitted-id", "")
-	must(err)
-	for _, next := range []publicationstate.State{publicationstate.MetadataApplying, publicationstate.Verifying} {
-		_, err = db.TransitionPublicationState(ctx, "p", next, "")
-		must(err)
-	}
-	destination := &Destination{DestinationID: "dest"}
-	op := phaseOperation(publicationstate.Verifying, nil, destination, "submitted-id")
-	_, _, err = db.BeginPublicationPhaseEffect(ctx, "p", publicationstate.Verifying, op)
-	must(err)
-	state, err := db.GetPublicationState(ctx, "p")
-	must(err)
-	must(db.RecordPublicationRemoteResult(ctx, "p", state.Revision, "submitted-id", "remote-video-final-1", ""))
 	leases, err := db.Delivery().ClaimDeliveries(ctx, "runner", time.Minute, 1)
 	must(err)
 	if len(leases) != 1 {
 		t.Fatalf("leases=%d", len(leases))
 	}
+	writer := db.PublicationWriterForDelivery(leases[0])
+	must(db.CreatePublicationState(ctx, "p"))
+	for _, next := range []publicationstate.State{publicationstate.WaitingForRender, publicationstate.ArtifactBound, publicationstate.Ready, publicationstate.Uploading} {
+		_, err = writer.TransitionPublicationState(ctx, "p", next, "")
+		must(err)
+	}
+	_, err = writer.PersistPublicationVideoCreated(ctx, "p", "a", "submitted-id", "")
+	must(err)
+	for _, next := range []publicationstate.State{publicationstate.MetadataApplying, publicationstate.Verifying} {
+		_, err = writer.TransitionPublicationState(ctx, "p", next, "")
+		must(err)
+	}
+	destination := &Destination{DestinationID: "dest"}
+	op := phaseOperation(publicationstate.Verifying, nil, destination, "submitted-id")
+	_, _, err = writer.BeginPublicationPhaseEffect(ctx, "p", publicationstate.Verifying, op)
+	must(err)
+	state, err := db.GetPublicationState(ctx, "p")
+	must(err)
+	must(writer.RecordPublicationRemoteResult(ctx, "p", state.Revision, "submitted-id", "remote-video-final-1", ""))
+	previous := leases[0]
+	must(db.Delivery().RenewDeliveryLease(ctx, previous.DeliveryID, previous.RunnerID, previous.LeaseID, time.Now().Add(-time.Minute)))
+	leases, err = db.Delivery().ClaimDeliveries(ctx, "replacement-runner", time.Minute, 1)
+	must(err)
+	if len(leases) != 1 {
+		t.Fatalf("replacement leases=%d", len(leases))
+	}
+	if err := writer.CompletePublicationReconciliationEffect(ctx, "p", op); !errors.Is(err, storecore.ErrLeaseLost) {
+		t.Fatalf("previous runner finalized the verification checkpoint: %v", err)
+	}
+
 	provider := &crashResumePhaseProvider{}
 	registry := NewRegistry()
 	registry.Register(provider)
-	runner := NewDeliveryRunner(&RunnerConfig{LeaseDuration: time.Minute, MaxAttempts: 3}, registry, db.Delivery(), db, "runner")
+	runner := NewDeliveryRunner(&RunnerConfig{LeaseDuration: time.Minute, MaxAttempts: 3}, registry, db.Delivery(), db, "replacement-runner")
 	err = runner.runPublicationPhases(ctx, publicationPhaseContext{lease: leases[0], publicationID: "p", destination: destination}, provider)
 	state, lookupErr := db.GetPublicationState(ctx, "p")
 	must(lookupErr)

@@ -22,7 +22,7 @@ import (
 // replay of the same target state is a no-op; a stale writer cannot overwrite
 // a newer phase or retry checkpoint. PUBLISHED has a dedicated method below
 // because it requires reconciliation evidence and an exact VERIFYING effect.
-func (s *SQLiteStore) TransitionPublicationState(ctx context.Context, publicationID string, to publicationstate.State, errorCode string) (*PublicationState, error) {
+func (s PublicationWriter) TransitionPublicationState(ctx context.Context, publicationID string, to publicationstate.State, errorCode string) (*PublicationState, error) {
 	if to == publicationstate.Published {
 		return nil, fmt.Errorf("%w: use CompletePublicationAfterReconciliation", ErrPublicationPhaseConflict)
 	}
@@ -33,13 +33,13 @@ func (s *SQLiteStore) TransitionPublicationState(ctx context.Context, publicatio
 // that can promote VERIFYING to PUBLISHED. The operation key must match the
 // canonical VERIFYING operation recorded for this publication, and the
 // reconciliation evidence must be positive and atomic.
-func (s *SQLiteStore) CompletePublicationAfterReconciliation(ctx context.Context, publicationID, verificationOperation string) (*PublicationState, error) {
+func (s PublicationWriter) CompletePublicationAfterReconciliation(ctx context.Context, publicationID, verificationOperation string) (*PublicationState, error) {
 	publicationID = strings.TrimSpace(publicationID)
 	verificationOperation = strings.TrimSpace(verificationOperation)
 	if publicationID == "" || verificationOperation == "" {
 		return nil, fmt.Errorf("%w: publication and verification operation are required", ErrPublicationPhaseConflict)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx, publicationID)
 	if err != nil {
 		return nil, wrapDBInfrastructure("CompletePublicationAfterReconciliation begin", err)
 	}
@@ -90,16 +90,16 @@ func (s *SQLiteStore) CompletePublicationAfterReconciliation(ctx context.Context
 	return current, nil
 }
 
-func (s *SQLiteStore) TransitionPublicationPartial(ctx context.Context, publicationID string, retryFrom publicationstate.State, errorCode string) (*PublicationState, error) {
+func (s PublicationWriter) TransitionPublicationPartial(ctx context.Context, publicationID string, retryFrom publicationstate.State, errorCode string) (*PublicationState, error) {
 	return s.transitionPublicationState(ctx, publicationID, publicationstate.Partial, retryFrom, errorCode)
 }
 
-func (s *SQLiteStore) transitionPublicationState(ctx context.Context, publicationID string, to, partialRetryFrom publicationstate.State, errorCode string) (*PublicationState, error) {
+func (s PublicationWriter) transitionPublicationState(ctx context.Context, publicationID string, to, partialRetryFrom publicationstate.State, errorCode string) (*PublicationState, error) {
 	publicationID = strings.TrimSpace(publicationID)
 	if publicationID == "" {
 		return nil, fmt.Errorf("publication_id is required")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx, publicationID)
 	if err != nil {
 		return nil, wrapDBInfrastructure("transitionPublicationState begin", err)
 	}

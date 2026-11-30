@@ -14,14 +14,14 @@ import (
 // ledger: the idempotent BEGIN/RUNNING→SUCCEEDED/FAILED lifecycle, the
 // reconciliation evidence recording, and the read/validation surfaces.
 
-func (s *SQLiteStore) BeginPublicationPhaseEffect(ctx context.Context, publicationID string, phase publicationstate.State, operation string) (key string, already bool, err error) {
+func (s PublicationWriter) BeginPublicationPhaseEffect(ctx context.Context, publicationID string, phase publicationstate.State, operation string) (key string, already bool, err error) {
 	publicationID = strings.TrimSpace(publicationID)
 	operation = strings.TrimSpace(operation)
 	if publicationID == "" || phase == "" || operation == "" {
 		return "", false, fmt.Errorf("publication phase effect: publication, phase and operation are required")
 	}
 	key = publicationstate.SideEffectKey(publicationID, phase, operation)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx, publicationID)
 	if err != nil {
 		return "", false, wrapDBInfrastructure("BeginPublicationPhaseEffect begin", err)
 	}
@@ -68,10 +68,10 @@ func (s *SQLiteStore) BeginPublicationPhaseEffect(ctx context.Context, publicati
 // CompletePublicationReconciliationEffect atomically records the positive
 // reconciliation evidence and the succeeded VERIFYING effect. No caller can
 // expose reconciliation_verified=1 without the matching SUCCEEDED effect.
-func (s *SQLiteStore) CompletePublicationReconciliationEffect(ctx context.Context, publicationID, operation string) error {
+func (s PublicationWriter) CompletePublicationReconciliationEffect(ctx context.Context, publicationID, operation string) error {
 	publicationID = strings.TrimSpace(publicationID)
 	operation = strings.TrimSpace(operation)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx, publicationID)
 	if err != nil {
 		return wrapDBInfrastructure("CompletePublicationReconciliationEffect begin", err)
 	}
@@ -105,12 +105,18 @@ func (s *SQLiteStore) CompletePublicationReconciliationEffect(ctx context.Contex
 	return nil
 }
 
-func (s *SQLiteStore) CompletePublicationPhaseEffect(ctx context.Context, publicationID string, phase publicationstate.State, operation string, success bool, errorCode string) error {
+func (s PublicationWriter) CompletePublicationPhaseEffect(ctx context.Context, publicationID string, phase publicationstate.State, operation string, success bool, errorCode string) error {
 	status := "FAILED"
 	if success {
 		status = "SUCCEEDED"
 	}
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.begin(ctx, strings.TrimSpace(publicationID))
+	if err != nil {
+		return wrapDBInfrastructure("CompletePublicationPhaseEffect begin", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
 		UPDATE publication_phase_effects
 		SET status = ?, error_code = NULLIF(?, ''), updated_at = ?
 		WHERE publication_id = ? AND phase = ? AND operation = ?`,
@@ -126,11 +132,20 @@ func (s *SQLiteStore) CompletePublicationPhaseEffect(ctx context.Context, public
 	if affected != 1 {
 		return ErrPublicationPhaseConflict
 	}
+	if err := tx.Commit(); err != nil {
+		return wrapDBInfrastructure("CompletePublicationPhaseEffect commit", err)
+	}
 	return nil
 }
 
-func (s *SQLiteStore) RetryPublicationPhaseEffect(ctx context.Context, publicationID string, phase publicationstate.State, operation string) error {
-	result, err := s.db.ExecContext(ctx, `
+func (s PublicationWriter) RetryPublicationPhaseEffect(ctx context.Context, publicationID string, phase publicationstate.State, operation string) error {
+	tx, err := s.begin(ctx, strings.TrimSpace(publicationID))
+	if err != nil {
+		return wrapDBInfrastructure("RetryPublicationPhaseEffect begin", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
 		UPDATE publication_phase_effects
 		SET status = 'RUNNING', error_code = NULL, updated_at = ?
 		WHERE publication_id = ? AND phase = ? AND operation = ? AND status = 'FAILED'`,
@@ -144,6 +159,9 @@ func (s *SQLiteStore) RetryPublicationPhaseEffect(ctx context.Context, publicati
 	}
 	if affected > 1 {
 		return ErrPublicationPhaseConflict
+	}
+	if err := tx.Commit(); err != nil {
+		return wrapDBInfrastructure("RetryPublicationPhaseEffect commit", err)
 	}
 	return nil
 }

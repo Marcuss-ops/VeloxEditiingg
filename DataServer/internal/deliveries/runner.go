@@ -45,6 +45,8 @@ import (
 	"velox-server/internal/credentials"
 	"velox-server/internal/deliverystore"
 	"velox-server/internal/logging"
+	"velox-server/internal/publicationstate"
+	"velox-server/internal/repository"
 	"velox-server/internal/store"
 	"velox-server/internal/supervisor"
 	"velox-server/internal/wake"
@@ -77,8 +79,7 @@ func joinDeliveryErrors(primary error, persistence ...error) error {
 // *deliverystore.SQLiteDeliveryStore (wired explicitly as a constructor port at
 // the composition root, not re-derived from the store inside the runner). The
 // runner never touches the internal/store facade for delivery persistence;
-// publication-state and artifact reads (which belong to other domains) go
-// through the separate *store.SQLiteStore field.
+// publication-state and artifact operations go through a separate port.
 type DeliveryStore interface {
 	ClaimDeliveries(ctx context.Context, runnerID string, lease time.Duration, batch int) ([]deliverystore.DeliveryLease, error)
 	RenewDeliveryLease(ctx context.Context, deliveryID, runnerID, leaseID string, newExpiry time.Time) error
@@ -92,6 +93,16 @@ type DeliveryStore interface {
 	ApplyReconciledDelivery(ctx context.Context, deliveryID, status, remoteID, remoteURL, errorCode, errorMessage string) error
 }
 
+type deliveryWorkflowStore interface {
+	GetArtifact(id string) (*repository.Artifact, error)
+	GetJob(ctx context.Context, jobID string) (map[string]any, error)
+	GetPublicationIDForArtifact(ctx context.Context, artifactID string) (string, error)
+	GetPublicationState(ctx context.Context, publicationID string) (*store.PublicationState, error)
+	GetPublicationPhaseEffectStatus(ctx context.Context, publicationID string, phase publicationstate.State, operation string) (string, error)
+	ValidatePublishedAfterReconciliation(ctx context.Context, publicationID, verificationOperation string) error
+	PublicationWriterForDelivery(lease deliverystore.DeliveryLease) store.PublicationWriter
+}
+
 type deliveryTimingWriter interface {
 	MarkDeliverySucceededWithTiming(ctx context.Context, deliveryID, runnerID, leaseID, remoteID, remoteURL string, uploadNetworkMS, uploadLocalBufferMS int64) error
 }
@@ -101,7 +112,7 @@ type DeliveryRunner struct {
 	cfg           *RunnerConfig
 	registry      *Registry
 	deliveryStore DeliveryStore
-	store         *store.SQLiteStore
+	store         deliveryWorkflowStore
 	vault         *credentials.Vault
 
 	sem chan struct{} // bounded concurrency
@@ -159,16 +170,9 @@ func (r *DeliveryRunner) logError(ctx context.Context, code string, fields map[s
 	}
 }
 
-// NewDeliveryRunner wires a runner from two explicit persistence ports:
-// deliveryStore is the deliverystore leaf (claim/lease/marks/plan-metadata/
-// destination/reconciliation), and store is the *store.SQLiteStore used for
-// the publication-state and artifact reads that belong to other domains. The
-// composition root supplies both ports (SQLiteStore.Delivery() + the store
-// itself); the runner no longer re-derives the leaf internally. Both ports
-// are nil-safe: a nil deliveryStore leaves the DeliveryStore field nil (Run
-// fails closed), and a nil store disables publication/artifact reads.
-// registry supplies provider resolution.
-func NewDeliveryRunner(cfg *RunnerConfig, registry *Registry, deliveryStore *deliverystore.SQLiteDeliveryStore, store *store.SQLiteStore, identity string) *DeliveryRunner {
+// NewDeliveryRunner wires the delivery and workflow persistence ports at the
+// composition root. Run requires both ports before claiming work.
+func NewDeliveryRunner(cfg *RunnerConfig, registry *Registry, deliveryStore *deliverystore.SQLiteDeliveryStore, workflowStore *store.SQLiteStore, identity string) *DeliveryRunner {
 	if cfg == nil {
 		cfg = DefaultRunnerConfig()
 	}
@@ -185,11 +189,15 @@ func NewDeliveryRunner(cfg *RunnerConfig, registry *Registry, deliveryStore *del
 	if deliveryStore != nil {
 		delivery = deliveryStore
 	}
+	var workflow deliveryWorkflowStore
+	if workflowStore != nil {
+		workflow = workflowStore
+	}
 	return &DeliveryRunner{
 		cfg:           cfg,
 		registry:      registry,
 		deliveryStore: delivery,
-		store:         store,
+		store:         workflow,
 		identity:      identity,
 		logger:        logging.NewLogger("deliveries.runner"),
 		sem:           make(chan struct{}, cfg.Concurrency),
@@ -218,7 +226,7 @@ func (r *DeliveryRunner) Run(ctx context.Context) error {
 		return errors.New("deliveries: nil runner")
 	}
 	defer close(r.stoppedCh)
-	if r.deliveryStore == nil {
+	if r.deliveryStore == nil || r.store == nil {
 		return errors.New("deliveries: runner store is not configured")
 	}
 

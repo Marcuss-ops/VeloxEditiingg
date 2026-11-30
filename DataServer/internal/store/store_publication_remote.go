@@ -14,14 +14,20 @@ import (
 // checkpoints: recording the final remote media identity and the
 // video-created checkpoint that advances UPLOADING → VIDEO_CREATED.
 
-func (s *SQLiteStore) RecordPublicationRemoteResult(ctx context.Context, publicationID string, expectedRevision uint64, expectedRemoteID, remoteID, remoteURL string) error {
+func (s PublicationWriter) RecordPublicationRemoteResult(ctx context.Context, publicationID string, expectedRevision uint64, expectedRemoteID, remoteID, remoteURL string) error {
 	publicationID = strings.TrimSpace(publicationID)
 	expectedRemoteID = strings.TrimSpace(expectedRemoteID)
 	remoteID = strings.TrimSpace(remoteID)
 	if publicationID == "" || expectedRemoteID == "" || remoteID == "" {
 		return fmt.Errorf("store: final publication result requires publication_id, expected remote_id, and remote_id")
 	}
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.begin(ctx, strings.TrimSpace(publicationID))
+	if err != nil {
+		return wrapDBInfrastructure("RecordPublicationRemoteResult begin", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
 		UPDATE publication_states SET remote_id = ?, remote_url = COALESCE(NULLIF(?, ''), remote_url), revision = revision + 1, updated_at = ?
 		WHERE publication_id = ? AND state = 'VERIFYING' AND revision = ? AND remote_id = ?`,
 		remoteID, strings.TrimSpace(remoteURL), nowRFC3339Nano(), publicationID, expectedRevision, expectedRemoteID)
@@ -35,15 +41,18 @@ func (s *SQLiteStore) RecordPublicationRemoteResult(ctx context.Context, publica
 	if affected != 1 {
 		return ErrPublicationPhaseConflict
 	}
+	if err := tx.Commit(); err != nil {
+		return wrapDBInfrastructure("RecordPublicationRemoteResult commit", err)
+	}
 	return nil
 }
 
-func (s *SQLiteStore) PersistPublicationVideoCreated(ctx context.Context, publicationID, artifactID, remoteID, remoteURL string) (*PublicationState, error) {
+func (s PublicationWriter) PersistPublicationVideoCreated(ctx context.Context, publicationID, artifactID, remoteID, remoteURL string) (*PublicationState, error) {
 	publicationID = strings.TrimSpace(publicationID)
 	if publicationID == "" || strings.TrimSpace(remoteID) == "" {
 		return nil, fmt.Errorf("store: publication video checkpoint requires publication_id and remote_id")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx, publicationID)
 	if err != nil {
 		return nil, wrapDBInfrastructure("PersistPublicationVideoCreated begin", err)
 	}
