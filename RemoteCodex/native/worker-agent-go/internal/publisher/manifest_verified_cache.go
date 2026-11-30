@@ -10,16 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
-
-// verifiedManifestCache is the canonical metadata cache for assets whose
-// bytes were already SHA-256 verified by the downloader/cache promotion
-// boundary. It deliberately caches media metadata only; it never weakens the
-// output-artifact manifest path, where ComputeLocalManifest still performs a
-// fresh SHA pass before publication.
-var verifiedManifestCache sync.Map // map[string]verifiedManifestCacheEntry
 
 type verifiedManifestCacheEntry struct {
 	SchemaVersion int    `json:"schema_version"`
@@ -39,7 +31,6 @@ type verifiedManifestCacheEntry struct {
 	AudioTrackCount int     `json:"audio_track_count,omitempty"`
 	FfprobeOK       bool    `json:"ffprobe_ok"`
 	FfprobeValid    bool    `json:"ffprobe_valid"`
-	FfprobeErr      string  `json:"ffprobe_error,omitempty"`
 }
 
 const verifiedManifestCacheSchema = 1
@@ -51,13 +42,16 @@ const verifiedManifestCacheSchema = 1
 // the returned manifest because the caller supplied the already-verified
 // content identity.
 //
-// Media metadata is cached both in-process and in a small durable sidecar next
-// to the content-addressed cache. A cache entry is accepted only when SHA,
-// size and file mtime still match the verified blob. On any ambiguity the
+// Successful probes are cached in a small sidecar next to the content-addressed
+// cache. A cache entry is accepted only when SHA, size and file mtime still
+// match the verified blob. On any ambiguity the
 // metadata is probed again; when no verified SHA is available the function
 // falls back to ComputeLocalManifest and therefore preserves the strict
 // integrity contract.
 func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 string, expectedSize int64) (*OutputManifest, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil, fmt.Errorf("%w: path is empty", ErrFileMissing)
@@ -83,13 +77,7 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 		return ComputeLocalManifest(ctx, path)
 	}
 
-	cacheKey := verifiedManifestMemoryKey(path, expectedSHA256, st.Size(), st.ModTime().UnixNano())
-	if cached, ok := verifiedManifestCache.Load(cacheKey); ok {
-		entry := cached.(verifiedManifestCacheEntry)
-		return entry.output(path), nil
-	}
 	if entry, ok := loadVerifiedManifestSidecar(path, expectedSHA256, st); ok {
-		verifiedManifestCache.Store(cacheKey, entry)
 		return entry.output(path), nil
 	}
 
@@ -117,6 +105,9 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 	probeStarted := time.Now()
 	probe, probeErr := ProbeMediaDetails(ctx, path)
 	m.Timings.FfprobeMS = time.Since(probeStarted).Milliseconds()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if probeErr != nil {
 		m.FfprobeErr = probeErr.Error()
 	} else {
@@ -132,9 +123,11 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 		m.FfprobeValid = probe.HasVideo && probe.HasAudio && probe.VideoCodec != "" && probe.Width > 0 && probe.Height > 0
 	}
 	m.Timings.TotalMS = time.Since(started).Milliseconds()
+	if probeErr != nil {
+		return m, nil
+	}
 
 	entry := entryFromOutputManifest(m, st.ModTime().UnixNano())
-	verifiedManifestCache.Store(cacheKey, entry)
 	// Metadata acceleration is opportunistic. A read-only cache mount must not
 	// turn a valid prepared asset into a failed job merely because the sidecar
 	// cannot be persisted.
@@ -151,10 +144,6 @@ func normalizeVerifiedSHA(value string) string {
 		return ""
 	}
 	return value
-}
-
-func verifiedManifestMemoryKey(path, sha string, size, mtime int64) string {
-	return fmt.Sprintf("%s|%s|%d|%d", path, sha, size, mtime)
 }
 
 func verifiedManifestSidecarPath(path, sha string) string {
@@ -175,7 +164,8 @@ func loadVerifiedManifestSidecar(path, sha string, st os.FileInfo) (verifiedMani
 	if err := json.Unmarshal(data, &entry); err != nil {
 		return verifiedManifestCacheEntry{}, false
 	}
-	if entry.SchemaVersion != verifiedManifestCacheSchema || entry.SHA256Hex != sha || entry.SizeBytes != st.Size() || entry.ModTimeNS != st.ModTime().UnixNano() {
+	if !entry.FfprobeOK || entry.SchemaVersion != verifiedManifestCacheSchema ||
+		entry.SHA256Hex != sha || entry.SizeBytes != st.Size() || entry.ModTimeNS != st.ModTime().UnixNano() {
 		return verifiedManifestCacheEntry{}, false
 	}
 	return entry, true
@@ -232,7 +222,6 @@ func entryFromOutputManifest(m *OutputManifest, modTimeNS int64) verifiedManifes
 		AudioTrackCount: m.AudioTrackCount,
 		FfprobeOK:       m.FfprobeOK,
 		FfprobeValid:    m.FfprobeValid,
-		FfprobeErr:      m.FfprobeErr,
 	}
 }
 
@@ -253,6 +242,5 @@ func (e verifiedManifestCacheEntry) output(path string) *OutputManifest {
 		AudioTrackCount: e.AudioTrackCount,
 		FfprobeOK:       e.FfprobeOK,
 		FfprobeValid:    e.FfprobeValid,
-		FfprobeErr:      e.FfprobeErr,
 	}
 }
