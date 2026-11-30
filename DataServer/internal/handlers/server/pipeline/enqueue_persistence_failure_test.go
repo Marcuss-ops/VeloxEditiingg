@@ -15,6 +15,42 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestGetSubmittedJob_DoesNotMaskJobStoreFailureAsForwardingStatus(t *testing.T) {
+	db, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "velox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	if _, err := db.Forwarding().InsertCreatorForwarding(ctx, &forwardingcontract.CreatorForwarding{
+		ForwardingID: "cf-store-failure", ExternalClientID: "client-owner",
+		SourceProvider: ExternalAPISourceProvider, SourceJobID: "idem-store-failure",
+		TargetExecutorID: JobSubmitTargetExecutorID, TargetJobID: "job-store-failure",
+		Status: string(forwardingcontract.CFStatusForwarded),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().ExecContext(ctx, `DROP TABLE jobs`); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handlers{store: db}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/api/v1/jobs/:id", func(c *gin.Context) {
+		c.Set(m2mCtxKeyClientID, "client-owner")
+		h.GetSubmittedJob()(c)
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/jobs/job-store-failure", nil))
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusInternalServerError || body["error"] != "store_failure" {
+		t.Fatalf("status=%d body=%v, want store_failure", w.Code, body)
+	}
+}
+
 // TestGetSubmittedJob_FailureSurfacedToOwner pins the additive failure
 // contract: when the job is FAILED and the latest task attempt carries the
 // worker-reported error, the polling response includes attempt_status /

@@ -15,6 +15,7 @@ package pipeline
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -85,8 +86,8 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 			return
 		}
 		// Prefer jobs.Status (canonical render state). Fall back to
-		// forwarding.Status when the jobs row has not materialized
-		// (resolver race in pre-FORWARDING). Tripping the fallback
+		// forwarding.Status only when the jobs row has not materialized.
+		// Tripping the fallback
 		// produces PENDING / POLLING / etc. — these can be more
 		// granular than the public jobs.Status enum, but the 4-field
 		// contract here passes them through verbatim; clients
@@ -100,6 +101,17 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		var createdAt, completedAt, jobErrorMessage string
 		if h.store != nil {
 			job, gErr := h.store.GetJobForClient(ctx, jobID, clientID)
+			if gErr == nil && job == nil {
+				gErr = errors.New("job lookup returned no result")
+			}
+			if gErr != nil && !errors.Is(gErr, sql.ErrNoRows) {
+				c.JSON(http.StatusInternalServerError, gin.H{
+					"ok":      false,
+					"error":   "store_failure",
+					"message": gErr.Error(),
+				})
+				return
+			}
 			if gErr == nil && job != nil {
 				if s, ok := job["status"].(string); ok {
 					status = s
