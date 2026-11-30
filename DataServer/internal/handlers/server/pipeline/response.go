@@ -1,45 +1,4 @@
-// Package pipeline: HTTP handlers for the remote pipeline-run API.
-//
-// File: response.go
-// -----------------------------------------------------------------------------
-// PR-DI-pipeline — Step 7 of the pipeline.go split.
-//
-// What lives here
-//   - buildCreateResponse            — 202 envelope for idempotent duplicates
-//     (POST /api/v1/pipeline-runs).
-//   - buildCreateResponseFromSyncForward
-//     — 202 envelope when the remote engine
-//     returned a complete result that was
-//     synchronously forwarded to the Velox
-//     worker queue (POST /api/v1/pipeline-runs).
-//   - buildPipelineRunProjection    — receiver method on *Handlers that
-//     builds the full status projection
-//     from a pipeline_runs row, enriching
-//     with worker/artifact/delivery state
-//     when a velox_job_id is set
-//     (GET /api/v1/pipeline-runs/:id).
-//   - forwardingStatus              — derives a top-level pipeline-run
-//     status string from the legacy
-//     creator_forwardings row (used by
-//     the same GET endpoint).
-//
-// All four are pure data-shapers: they take an existing row + a few flags
-// and return a `gin.H` map for the JSON response. They do not mutate
-// state, do not call the store, and do not issue side effects.
-//
-// They were previously scattered:
-//   - buildCreateResponse + buildCreateResponseFromSyncForward → pipeline_create.go
-//   - buildPipelineRunProjection + forwardingStatus → pipeline_run_status.go
-//
-// They are now consolidated here so that all response-shape logic lives
-// in a single file, which makes it easy to keep the wire format
-// consistent across the create / status / sync-forward / legacy
-// endpoints.
-//
-// No signature changes, no body changes, no behaviour changes. All
-// call sites are in the same `package pipeline`, so no callers need
-// to change: same-package symbols resolve by name without import.
-// -----------------------------------------------------------------------------
+// Package pipeline contains response shapers for the remote pipeline-run API.
 package pipeline
 
 import (
@@ -52,34 +11,6 @@ import (
 	"velox-server/internal/pipelineruns"
 	"velox-server/internal/repository"
 )
-
-// buildCreateResponse builds the 202 response for an idempotent duplicate
-// (a request whose idempotency_key already existed). The isDuplicate
-// flag is included so the client can distinguish a fresh run from a
-// replayed one.
-func buildCreateResponse(pr *pipelineruns.PipelineRun, isDuplicate bool) gin.H {
-	resp := gin.H{
-		"ok":              true,
-		"pipeline_run_id": pr.ID,
-		"request_id":      pr.RequestID,
-		"status":          string(pr.Status),
-		"status_url":      "/api/v1/pipeline-runs/" + pr.ID,
-		"is_duplicate":    isDuplicate,
-	}
-	if pr.RemoteJobID != "" {
-		resp["remote_job_id"] = pr.RemoteJobID
-	}
-	if pr.ForwardingID != "" {
-		resp["forwarding_id"] = pr.ForwardingID
-	}
-	return resp
-}
-
-// buildCreateResponseFromSyncForward builds the 202 response when the
-// remote engine returned a complete result that was synchronously
-// forwarded to the Velox worker queue. `forwarded` is the worker
-// response map returned by forwardPipelineResultToWorker (which wraps
-// Resolver.Resolve's ResolveOutput.Response).
 
 // buildPipelineRunProjection builds the full status projection from a
 // pipeline_runs row. When the row has a velox_job_id, it enriches the

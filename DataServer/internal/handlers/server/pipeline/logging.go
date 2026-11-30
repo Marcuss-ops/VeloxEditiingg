@@ -37,7 +37,7 @@
 //	forwarding.go      — forwardPipelineResultToWorker + firstStringResolver.
 //	logging.go (this)  — package doc + package-internal [PIPELINE]
 //	                     logger (pipelineLog).
-//	pipeline_create.go     — CreatePipelineRun handler + buildRemotePayload
+//	pipeline_create.go     — CreatePipelineRun handler
 //	                         (request-shape mapper).
 //	pipeline_run_status.go — PipelineRunStatus handler.
 //	pipeline_run_actions.go    — lookupPipelineRun + CancelPipelineRun +

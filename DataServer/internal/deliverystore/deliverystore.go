@@ -89,13 +89,6 @@ func nowRFC3339() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-// nowRFC3339Nano returns the current UTC time formatted at nanosecond
-// precision (RFC3339Nano), used by columns that must preserve lease/fence
-// ordering boundaries.
-func nowRFC3339Nano() string {
-	return time.Now().UTC().Format(time.RFC3339Nano)
-}
-
 // nullIfEmpty returns nil for empty strings, otherwise the string itself.
 func nullIfEmpty(s string) interface{} {
 	if s == "" {

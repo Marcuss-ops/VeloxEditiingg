@@ -1,8 +1,7 @@
 package pipeline
 
-// pipeline_create_payload.go owns the typed API contract and the
-// remote payload builder for POST /api/v1/pipeline-runs. The handler
-// itself lives in pipeline_create.go.
+// pipeline_create_payload.go owns the typed API contract for
+// POST /api/v1/pipeline-runs. The handler itself lives in pipeline_create.go.
 
 // CreatePipelineRunRequest is the typed, versioned API contract for
 // POST /api/v1/pipeline-runs. It is the canonical entry point for a
@@ -56,88 +55,4 @@ type DeliveryPlanItem struct {
 	ChannelID   string `json:"channel_id"`
 	PublishAt   string `json:"publish_at"`
 	Destination string `json:"destination"`
-}
-
-// buildRemotePayload converts the typed CreatePipelineRunRequest into
-// the map[string]interface{} shape the remote engine's
-// /api/script/generate-with-images endpoint expects. The remote engine
-// still consumes the legacy flat shape; this mapping isolates the
-// versioned API contract from the remote engine's wire format.
-func buildRemotePayload(req *CreatePipelineRunRequest) map[string]interface{} {
-	payload := map[string]interface{}{}
-
-	if req.Generation != nil {
-		if req.Generation.Topic != "" {
-			payload["topic"] = req.Generation.Topic
-		}
-		if req.Generation.SourceText != "" {
-			payload["source_text"] = req.Generation.SourceText
-		}
-		if req.Generation.Language != "" {
-			payload["language"] = req.Generation.Language
-		}
-		if req.Generation.Style != "" {
-			payload["style"] = req.Generation.Style
-		}
-		if req.Generation.SceneCount > 0 {
-			payload["scene_count"] = req.Generation.SceneCount
-		}
-	}
-
-	if req.Output != nil {
-		if req.Output.Format != "" {
-			payload["format"] = req.Output.Format
-		}
-		if req.Output.Width > 0 {
-			payload["width"] = req.Output.Width
-		}
-		if req.Output.Height > 0 {
-			payload["height"] = req.Output.Height
-		}
-		if req.Output.FPS > 0 {
-			payload["fps"] = req.Output.FPS
-		}
-	}
-
-	if req.VideoMetadata != nil {
-		meta := map[string]interface{}{}
-		if req.VideoMetadata.Title != "" {
-			meta["title"] = req.VideoMetadata.Title
-		}
-		if req.VideoMetadata.Description != "" {
-			meta["description"] = req.VideoMetadata.Description
-		}
-		if len(req.VideoMetadata.Tags) > 0 {
-			meta["tags"] = req.VideoMetadata.Tags
-		}
-		if req.VideoMetadata.PrivacyStatus != "" {
-			meta["privacy_status"] = req.VideoMetadata.PrivacyStatus
-		}
-		if len(meta) > 0 {
-			payload["video_metadata"] = meta
-		}
-	}
-
-	if len(req.DeliveryPlan) > 0 {
-		plan := make([]interface{}, 0, len(req.DeliveryPlan))
-		for _, d := range req.DeliveryPlan {
-			item := map[string]interface{}{}
-			if d.Provider != "" {
-				item["provider"] = d.Provider
-			}
-			if d.ChannelID != "" {
-				item["channel_id"] = d.ChannelID
-			}
-			if d.PublishAt != "" {
-				item["publish_at"] = d.PublishAt
-			}
-			if d.Destination != "" {
-				item["destination_id"] = d.Destination
-			}
-			plan = append(plan, item)
-		}
-		payload["delivery_plan"] = plan
-	}
-
-	return payload
 }
