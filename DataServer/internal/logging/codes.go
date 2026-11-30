@@ -191,7 +191,6 @@ const (
 
 // Delivery runner (replaces log.Printf in deliveries/runner*.go)
 const (
-	CodeDeliveryReconcileSweepFail   = "DELIVERY_RECONCILE_SWEEP_FAILED"
 	CodeDeliveryLeaseAbandoned       = "DELIVERY_LEASE_ABANDONED"
 	CodeDeliveryProcessFailed        = "DELIVERY_PROCESS_FAILED"
 	CodeDeliveryMarkFailed           = "DELIVERY_MARK_FAILED"
@@ -450,7 +449,6 @@ var codeDescriptions = map[string]string{
 	CodeForwardingMetricsRefreshFail:  "Forwarding metrics refresh failed",
 
 	// Delivery runner.
-	CodeDeliveryReconcileSweepFail:   "Delivery reconciliation sweep failed",
 	CodeDeliveryLeaseAbandoned:       "Delivery lease abandoned (runner shutting down)",
 	CodeDeliveryProcessFailed:        "Delivery processing failed",
 	CodeDeliveryMarkFailed:           "Failed to mark delivery failed",

@@ -19,6 +19,7 @@ legitimately write or read this capability from outside that owner.
 | Configuration (env / file) | `internal/config` (loader + validator) | Sparse `os.Getenv` calls in handlers |
 | Worker allowlist | `ValidateProductionWorkers` in `internal/config/workers_validator.go` | Re-implemented ID checks in bootstrap, ansible, or HTTP middlewares |
 | Delivery providers | `internal/deliveries.Runner` (plan resolver) | Per-handler router uploads or media forks |
+| Publication verification and provider reconciliation | `internal/deliveries.DeliveryRunner` verifies provider evidence in the `VERIFYING` phase. The SQLite publication writer checks the active delivery lease inside the mutation transaction. | Reconciliation writes directly to delivery rows or publication writes from an expired or superseded lease |
 | Outbox event writers | `internal/outbox.Store` | Side-channel INSERTs into `outbox_events` from job/service packages |
 | Outbox dispatcher registry | `internal/outbox.Registry` (registered in `cmd/server/bootstrap.go`) | Direct handler invocation from a worker goroutine |
 | Worker command acknowledgement | `internal/workers.CommandManager` (registered in `cmd/server/bootstrap.go`) | HTTP fallback routes parallel to gRPC |

@@ -89,8 +89,6 @@ type DeliveryStore interface {
 	MarkDeliveryBlockedAuth(ctx context.Context, deliveryID, runnerID, leaseID, errorCode, errorMsg string) error
 	GetDeliveryPlanMetadata(ctx context.Context, artifactID, publicationID, destinationID string) (string, error)
 	GetDeliveryDestination(ctx context.Context, destID string) (*deliverystore.DeliveryDestination, error)
-	ListDeliveryReconciliationCandidates(ctx context.Context, limit int) ([]deliverystore.JobDelivery, error)
-	ApplyReconciledDelivery(ctx context.Context, deliveryID, status, remoteID, remoteURL, errorCode, errorMessage string) error
 }
 
 type deliveryWorkflowStore interface {
@@ -288,9 +286,6 @@ func (r *DeliveryRunner) Stop() {
 // heartbeat so it cannot expire before it starts; once a slot is acquired,
 // processLease takes over with its own renewal loop.
 func (r *DeliveryRunner) tick(ctx context.Context) error {
-	if err := r.reconcileRecent(ctx); err != nil {
-		r.logWarn(ctx, logging.CodeDeliveryReconcileSweepFail, logging.F("err", err))
-	}
 	leases, err := r.deliveryStore.ClaimDeliveries(ctx, r.identity, r.cfg.LeaseDuration, r.cfg.ClaimBatch)
 	if err != nil {
 		return fmt.Errorf("claim deliveries: %w", err)
