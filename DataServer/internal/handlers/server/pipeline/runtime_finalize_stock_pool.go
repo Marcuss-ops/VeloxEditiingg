@@ -40,7 +40,7 @@ func snapshotRuntimeStockPool(
 		if previous := memberBindings[driveID]; previous != nil {
 			previousCandidate := memberMetadata[driveID]
 			if previousCandidate.SizeBytes != candidate.SizeBytes || previousCandidate.DurationMS != candidate.DurationMS ||
-				stockPoolBindingSHA(previous) != stockPoolBindingSHA(binding) {
+				runtimeBindingSHA(previous) != runtimeBindingSHA(binding) {
 				return nil, nil, fmt.Errorf("stock pool Drive member %q has conflicting identities", driveID)
 			}
 			previousAssetID := strings.TrimSpace(previousCandidate.AssetID)
@@ -66,7 +66,7 @@ func snapshotRuntimeStockPool(
 		selectedBindings = append(selectedBindings, binding)
 		selectedMembers = append(selectedMembers, map[string]interface{}{
 			"asset_id": candidate.AssetID, "drive_file_id": candidate.DriveFileID,
-			"source_sha256": stockPoolBindingSHA(binding),
+			"source_sha256": runtimeBindingSHA(binding),
 			"size_bytes":    candidate.SizeBytes, "duration_ms": candidate.DurationMS,
 			"stock_pool_member": true,
 		})
@@ -188,15 +188,6 @@ func expandRuntimeStockPoolPlanFromSnapshot(
 func stockPoolBindingMember(binding map[string]interface{}) bool {
 	member, _ := binding["stock_pool_member"].(bool)
 	return member
-}
-
-func stockPoolBindingSHA(binding map[string]interface{}) string {
-	for _, key := range []string{"source_sha256", "sha256", "asset_sha256"} {
-		if value, ok := binding[key].(string); ok && strings.TrimSpace(value) != "" {
-			return strings.ToLower(strings.TrimSpace(value))
-		}
-	}
-	return ""
 }
 
 func stockPoolCandidateDigest(candidate contract.StockPoolCandidateV2) string {

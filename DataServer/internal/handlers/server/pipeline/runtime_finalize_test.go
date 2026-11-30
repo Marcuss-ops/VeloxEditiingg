@@ -162,6 +162,33 @@ func TestBindSourceCertificateIdentitiesUsesTypedBindingProjection(t *testing.T)
 	}
 }
 
+func TestRuntimeSourceBindingIndexPreservesFirstMatchingBinding(t *testing.T) {
+	bindings := []map[string]interface{}{
+		{"id": "alias", "drive_file_id": "drive-1"},
+		{"asset_id": "asset-1"},
+	}
+	index := indexRuntimeSourceBindings(bindings)
+	matches := index.forSource(bindings, contract.AssetRefV2{AssetID: "asset-1", DriveFileID: "drive-1"})
+	if len(matches) != 1 || matches[0]["id"] != "alias" {
+		t.Fatalf("first matching binding changed: %#v", matches)
+	}
+}
+
+func TestBindSourceCertificateIdentitiesRejectsConflictingEvidence(t *testing.T) {
+	tasks := map[string]contract.VideoSourceCertificationTaskV1{
+		"by-asset": {AssetIDs: []string{"asset-1"}},
+		"by-drive": {Request: contract.VideoSourceCertificationV1{Source: contract.AssetRefV2{DriveFileID: "drive-1"}}},
+	}
+	certificates := map[string]contract.VideoSourceCertificateV1{
+		"by-asset": {SHA256: strings.Repeat("a", 64), SizeBytes: 120},
+		"by-drive": {SHA256: strings.Repeat("b", 64), SizeBytes: 120},
+	}
+	bindings := []map[string]interface{}{{"asset_id": "asset-1", "drive_file_id": "drive-1"}}
+	if _, err := bindSourceCertificateIdentities(bindings, tasks, certificates); err == nil {
+		t.Fatal("conflicting source evidence was accepted")
+	}
+}
+
 type runtimeFinalizeTestNotifier struct{ jobs []string }
 
 func (n *runtimeFinalizeTestNotifier) NotifyTaskUpdated(_ context.Context, jobID string) {
