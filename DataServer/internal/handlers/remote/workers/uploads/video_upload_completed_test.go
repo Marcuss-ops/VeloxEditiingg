@@ -78,7 +78,7 @@ func TestUploadCompletedVideo_ArtifactsPipeline(t *testing.T) {
 		// (RW-PROD-008 A4). Test wiring uses the same SQLite
 		// implementation production uses.
 		artifactsstore.NewSQLiteJobDeliveryCounter(db),
-	)
+	).WithMediaProbeQueue(artifactsstore.NewSQLiteMediaProbeRepository(db))
 
 	now := time.Now().UTC().Format(time.RFC3339)
 
@@ -183,31 +183,41 @@ func TestUploadCompletedVideo_ArtifactsPipeline(t *testing.T) {
 	if !resp["ok"].(bool) {
 		t.Fatalf("expected ok=true, got resp=%#v", resp)
 	}
-	if resp["status"] != "SUCCEEDED" {
-		t.Fatalf("expected status=SUCCEEDED, got %v", resp["status"])
+	if resp["status"] != "VERIFYING" {
+		t.Fatalf("expected status=VERIFYING, got %v", resp["status"])
+	}
+	if resp["status_url"] != "/api/v1/jobs/"+jobID {
+		t.Fatalf("unexpected status_url: %v", resp["status_url"])
 	}
 	if resp["artifact_id"] == nil || resp["artifact_id"] == "" {
 		t.Fatalf("expected artifact_id, got resp=%#v", resp)
 	}
 
-	// Verify job is SUCCEEDED in DB
+	// The media probe must complete before the Job can succeed.
 	var jobStatus string
 	err = db.QueryRow(`SELECT status FROM jobs WHERE job_id = ?`, jobID).Scan(&jobStatus)
 	if err != nil {
 		t.Fatalf("query job status: %v", err)
 	}
-	if jobStatus != "SUCCEEDED" {
-		t.Fatalf("job status = %s, want SUCCEEDED", jobStatus)
+	if jobStatus != "AWAITING_ARTIFACT" {
+		t.Fatalf("job status = %s, want AWAITING_ARTIFACT", jobStatus)
 	}
 
-	// Verify artifact is READY in DB
+	// The artifact remains unpublishable until the probe verifies it.
 	var artStatus string
 	err = db.QueryRow(`SELECT status FROM artifacts WHERE job_id = ?`, jobID).Scan(&artStatus)
 	if err != nil {
 		t.Fatalf("query artifact status: %v", err)
 	}
-	if artStatus != "READY" {
-		t.Fatalf("artifact status = %s, want READY", artStatus)
+	if artStatus != "VERIFYING" {
+		t.Fatalf("artifact status = %s, want VERIFYING", artStatus)
+	}
+	var probeStatus string
+	if err := db.QueryRow(`SELECT status FROM media_probe_jobs WHERE artifact_id = ?`, resp["artifact_id"]).Scan(&probeStatus); err != nil {
+		t.Fatalf("query media probe: %v", err)
+	}
+	if probeStatus != "PENDING" {
+		t.Fatalf("media probe status = %s, want PENDING", probeStatus)
 	}
 
 	// Verify SHA-256 is correct

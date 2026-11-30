@@ -18,7 +18,7 @@ import (
 // PR 3.5-c rewrite: the HTTP upload handler now goes through the canonical
 // artifacts.Service pipeline (BeginUpload → Receive → Finalize) — the same
 // path used by the gRPC ArtifactUploaded handler. This is the SINGLE
-// authoritative path for promoting a job to SUCCEEDED.
+// authoritative path for accepting an artifact for verification.
 //
 // Flow:
 //  1. Parse multipart form fields (job_id, worker_id, lease_id, attempt)
@@ -27,8 +27,8 @@ import (
 //  3. artifacts.Service.Receive — streams bytes to staging, master-computes
 //     SHA-256, post-write verification
 //  4. artifacts.Service.Finalize — CAS RECEIVED→FINALIZING, then
-//     FinalizeVerified (jobs SUCCEEDED + artifacts READY + outbox events +
-//     delivery inserts) all in one atomic SQL transaction
+//     FinalizeVerified (artifact VERIFYING with a durable probe in production,
+//     or jobs SUCCEEDED + artifacts READY in synchronous wiring)
 func UploadCompletedVideo(cfg *config.Config, artifactSvc *artifacts.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		file, header, err := c.Request.FormFile("video")
@@ -126,15 +126,21 @@ func UploadCompletedVideo(cfg *config.Config, artifactSvc *artifacts.Service) gi
 			return
 		}
 
-		log.Printf("[UPLOAD] Artifact pipeline complete: job=%s artifact=%s upload=%s sha256=%s size=%d",
-			jobID, art.ID, session.UploadID, recv.ReceivedSHA256[:16]+"...", recv.ReceivedSizeBytes)
+		log.Printf("[UPLOAD] Artifact upload finalized: job=%s artifact=%s upload=%s status=%s sha256=%s size=%d",
+			jobID, art.ID, session.UploadID, art.Status, recv.ReceivedSHA256[:16]+"...", recv.ReceivedSizeBytes)
+
+		status := art.Status
+		if status == string(artifacts.ArtifactReady) {
+			status = "SUCCEEDED"
+		}
 
 		c.JSON(http.StatusOK, gin.H{
 			"ok":          true,
 			"job_id":      jobID,
 			"artifact_id": art.ID,
 			"upload_id":   session.UploadID,
-			"status":      "SUCCEEDED",
+			"status":      status,
+			"status_url":  "/api/v1/jobs/" + jobID,
 			"size":        recv.ReceivedSizeBytes,
 			"sha256":      recv.ReceivedSHA256,
 		})
