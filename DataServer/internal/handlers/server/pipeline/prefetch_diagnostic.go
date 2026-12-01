@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"velox-server/internal/jobs"
 	"velox-server/internal/store"
 )
 
@@ -396,12 +397,14 @@ func (j *prefetchJob) queueSeconds() int64 {
 }
 
 func terminalJobStatus(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "SUCCEEDED", "FAILED", "CANCELLED", "CANCELED", "REJECTED":
+	status = strings.ToUpper(strings.TrimSpace(status))
+	if jobs.JobStatus(status).IsTerminal() {
 		return true
-	default:
-		return false
 	}
+	// Historical rows and old API projections used these two spellings.
+	// Keep their compatibility at this storage boundary; the current domain
+	// status owner remains jobs.JobStatus.
+	return status == "CANCELED" || status == "REJECTED"
 }
 
 func firstNonEmpty(values ...string) string {

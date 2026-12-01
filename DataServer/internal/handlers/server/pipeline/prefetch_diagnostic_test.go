@@ -24,3 +24,16 @@ func TestPrefetchAssetStatesDoesNotCallFailedAssetReady(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalJobStatusUsesCanonicalJobLifecycle(t *testing.T) {
+	for _, status := range []string{"SUCCEEDED", "FAILED", "CANCELLED", " canceled ", "REJECTED"} {
+		if !terminalJobStatus(status) {
+			t.Errorf("terminalJobStatus(%q) = false, want true", status)
+		}
+	}
+	for _, status := range []string{"PENDING", "RUNNING", "AWAITING_ARTIFACT", "unknown"} {
+		if terminalJobStatus(status) {
+			t.Errorf("terminalJobStatus(%q) = true, want false", status)
+		}
+	}
+}
