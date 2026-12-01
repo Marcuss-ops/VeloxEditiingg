@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,6 +67,16 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("insert artifact: %v", err)
 	}
+	// These newer sidecars exceed the old polling candidate cap. The public
+	// output must still be the same artifact that the download endpoint serves.
+	for i := 0; i < 60; i++ {
+		if err := db.InsertArtifact(&store.Artifact{
+			ID: fmt.Sprintf("sidecar-%02d", i), JobID: jobID, Type: "engine_progress_sidecar",
+			Status: "READY", CreatedAt: fmt.Sprintf("2099-12-01T00:%02d:00Z", i),
+		}); err != nil {
+			t.Fatalf("insert sidecar %d: %v", i, err)
+		}
+	}
 
 	ownerSecret := store.GenerateM2MSecret()
 	otherSecret := store.GenerateM2MSecret()
@@ -77,7 +89,9 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 		}
 	}
 
-	h := &Handlers{cfg: &config.Config{}, store: db, artifactBlobStore: blobStore}
+	cfg := &config.Config{}
+	cfg.ControlPlane.RESTPublic = "https://master.example"
+	h := &Handlers{cfg: cfg, store: db, artifactBlobStore: blobStore}
 	r := gin.New()
 	h.RegisterRoutes(r, func(c *gin.Context) { c.Next() }, NewM2MJwAuthMiddleware(&config.Config{}, db, newM2MRateLimiter()))
 	request := func(method, clientSecret, rangeHeader string) *httptest.ResponseRecorder {
@@ -90,6 +104,23 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		return w
+	}
+	pollReq := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+jobID, nil)
+	pollReq.Header.Set("Authorization", "Bearer "+ownerSecret)
+	pollResponse := httptest.NewRecorder()
+	r.ServeHTTP(pollResponse, pollReq)
+	if pollResponse.Code != http.StatusOK {
+		t.Fatalf("poll status=%d body=%q, want 200", pollResponse.Code, pollResponse.Body.String())
+	}
+	var pollBody map[string]any
+	if err := json.Unmarshal(pollResponse.Body.Bytes(), &pollBody); err != nil {
+		t.Fatalf("decode poll response: %v", err)
+	}
+	if got := pollBody["sha256"]; got != sha {
+		t.Fatalf("poll sha256=%v, want selected artifact digest %q", got, sha)
+	}
+	if got, want := pollBody["artifact_url"], "https://master.example/api/v1/jobs/"+jobID+"/artifact"; got != want {
+		t.Fatalf("poll artifact_url=%v, want %q", got, want)
 	}
 
 	partial := request(http.MethodGet, ownerSecret, "bytes=5-11")
