@@ -27,6 +27,7 @@ extern "C" {
 
 #include <cstdint>
 #include <condition_variable>
+#include <deque>
 #include <filesystem>
 #include <mutex>
 #include <memory>
@@ -153,7 +154,7 @@ public:
     // Starts bounded background opens and returns without waiting for the
     // batch. resolve() waits only for the requested path. This is the
     // open-ahead half of the streaming open->mux pipeline.
-    bool preopenAsync(const OpenRequest& request);
+    bool preopenAsync(OpenRequest request);
 
 private:
     struct OpenState {
@@ -164,12 +165,23 @@ private:
         std::string error;
     };
 
+    struct OpenTask {
+        OpenRequest request;
+        InputSession* session{nullptr};
+        std::shared_ptr<OpenState> state;
+    };
+
     InputSession* waitForPending(const std::string& key,
                                  std::string& error);
+    void openWorker();
     void joinOpenWorkers();
 
     std::map<std::string, std::unique_ptr<InputSession>> sessions_;
     std::map<std::string, std::shared_ptr<OpenState>> pending_opens_;
+    std::mutex open_mutex_;
+    std::condition_variable open_ready_;
+    std::deque<OpenTask> open_tasks_;
+    bool open_stopping_{false};
     std::vector<std::thread> open_workers_;
 };
 

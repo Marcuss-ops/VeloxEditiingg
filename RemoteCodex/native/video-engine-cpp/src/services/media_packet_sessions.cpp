@@ -127,10 +127,44 @@ InputSession* InputSessionRegistry::waitForPending(const std::string& key,
 }
 
 void InputSessionRegistry::joinOpenWorkers() {
+    {
+        std::lock_guard<std::mutex> lock(open_mutex_);
+        open_stopping_ = true;
+    }
+    open_ready_.notify_all();
     for (auto& worker : open_workers_) {
         if (worker.joinable()) worker.join();
     }
     open_workers_.clear();
+}
+
+void InputSessionRegistry::openWorker() {
+    while (true) {
+        OpenTask task;
+        {
+            std::unique_lock<std::mutex> lock(open_mutex_);
+            open_ready_.wait(lock, [this]() {
+                return open_stopping_ || !open_tasks_.empty();
+            });
+            if (open_tasks_.empty()) {
+                if (open_stopping_) return;
+                continue;
+            }
+            task = std::move(open_tasks_.front());
+            open_tasks_.pop_front();
+        }
+
+        std::string task_error;
+        const bool success = task.session->open(
+            task.request.path, task_error, task.request.metadata_certified);
+        {
+            std::lock_guard<std::mutex> lock(task.state->mutex);
+            task.state->success = success;
+            task.state->error = std::move(task_error);
+            task.state->done = true;
+        }
+        task.state->ready.notify_all();
+    }
 }
 
 InputSessionRegistry::~InputSessionRegistry() {
@@ -298,16 +332,19 @@ bool InputSession::sourceWindowStartsOnKeyframe(int input_stream_index,
     return found;
 }
 
-bool InputSessionRegistry::preopenAsync(const OpenRequest& request) {
-    constexpr std::size_t k_max_concurrent_opens = 8;
+bool InputSessionRegistry::preopenAsync(OpenRequest request) {
+    constexpr std::size_t k_open_workers = 2;
     const std::string key = request.path.lexically_normal().string();
     if (pending_opens_.find(key) != pending_opens_.end() ||
         sessions_.find(key) != sessions_.end()) return true;
-    // Cursor look-ahead normally adds one short-lived worker at a time. Keep
-    // completed joinable workers bounded too; this permits video and audio
-    // look-ahead to overlap without ever growing an unbounded thread pool.
-    if (open_workers_.size() + 1 > k_max_concurrent_opens) {
-        joinOpenWorkers();
+    // Reuse a tiny attempt-scoped pool: look-ahead can overlap video and
+    // audio opens without creating a thread per path or joining at a segment
+    // boundary. The registry drains queued opens before the pool is destroyed.
+    if (open_workers_.empty()) {
+        open_workers_.reserve(k_open_workers);
+        for (std::size_t i = 0; i < k_open_workers; ++i) {
+            open_workers_.emplace_back([this]() { openWorker(); });
+        }
     }
 
     auto session = std::make_unique<InputSession>();
@@ -315,18 +352,11 @@ bool InputSessionRegistry::preopenAsync(const OpenRequest& request) {
     sessions_.emplace(key, std::move(session));
     auto state = std::make_shared<OpenState>();
     pending_opens_.emplace(key, state);
-    open_workers_.emplace_back([request, session_ptr, state]() {
-        std::string task_error;
-        const bool success = session_ptr->open(
-            request.path, task_error, request.metadata_certified);
-        {
-            std::lock_guard<std::mutex> lock(state->mutex);
-            state->success = success;
-            state->error = std::move(task_error);
-            state->done = true;
-        }
-        state->ready.notify_all();
-    });
+    {
+        std::lock_guard<std::mutex> lock(open_mutex_);
+        open_tasks_.push_back(OpenTask{std::move(request), session_ptr, std::move(state)});
+    }
+    open_ready_.notify_one();
     return true;
 }
 
