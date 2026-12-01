@@ -67,15 +67,16 @@ type byteRange struct {
 }
 
 type rangeReader struct {
-	integrity  *contract.VideoSourceChunksV1
-	chunkFile  *os.File
-	verified   map[int64]bool
-	ctx        context.Context
-	client     *http.Client
-	url        string
-	size       int64
-	downloaded int64
-	limit      int64
+	integrity   *contract.VideoSourceChunksV1
+	chunkFile   *os.File
+	blockBuffer []byte
+	verified    map[int64]bool
+	ctx         context.Context
+	client      *http.Client
+	url         string
+	size        int64
+	downloaded  int64
+	limit       int64
 }
 
 func (r *rangeReader) readRemoteAt(offset int64, buf []byte) (int, error) {
@@ -108,19 +109,25 @@ func (r *rangeReader) readRemoteAt(offset int64, buf []byte) (int, error) {
 	if err := validateContentRange(resp.Header.Get("Content-Range"), offset, want, r.size); err != nil {
 		return 0, err
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, want+1))
-	if err != nil {
+	n, err := io.ReadFull(resp.Body, buf[:want])
+	if int64(n) != want {
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			return 0, err
+		}
+		return 0, fmt.Errorf("mediarange: short range response: got %d want %d", n, want)
+	}
+	var extra [1]byte
+	n, err = io.ReadFull(resp.Body, extra[:])
+	if n != 0 {
+		return 0, fmt.Errorf("mediarange: long range response: got at least %d want %d", want+int64(n), want)
+	} else if err != io.EOF {
 		return 0, err
 	}
-	if int64(len(body)) != want {
-		return 0, fmt.Errorf("mediarange: short range response: got %d want %d", len(body), want)
-	}
-	r.downloaded += int64(len(body))
+	r.downloaded += want
 	if r.limit > 0 && r.downloaded > r.limit {
 		return 0, fmt.Errorf("mediarange: sparse fetch exceeded %d bytes", r.limit)
 	}
-	copy(buf, body)
-	return len(body), nil
+	return int(want), nil
 }
 
 func validateContentRange(header string, offset, want, total int64) error {

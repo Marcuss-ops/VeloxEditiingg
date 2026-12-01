@@ -54,7 +54,7 @@ func (r *rangeReader) ensureVerifiedRange(offset, length int64) error {
 		if size > r.size-start {
 			size = r.size - start
 		}
-		data := make([]byte, size)
+		data := r.blockBuffer[:size]
 		n, err := r.readRemoteAt(start, data)
 		if err != nil {
 			return err
@@ -98,6 +98,7 @@ func (r *rangeReader) enableIntegrity(proof *contract.VideoSourceChunksV1, direc
 	}
 	r.integrity = proof
 	r.chunkFile = cache
+	r.blockBuffer = make([]byte, contract.VideoSourceChunkSize)
 	r.verified = make(map[int64]bool)
 	return func() { cache.Close(); os.Remove(cache.Name()) }, nil
 }
