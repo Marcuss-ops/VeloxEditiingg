@@ -204,6 +204,21 @@ func TestReadiness_CapabilityExposuresHaveFailClosedGates(t *testing.T) {
 	}
 }
 
+func TestReadiness_MisconfiguredExposedCapabilityFailsClosed(t *testing.T) {
+	components := readinessTestComponents(t, nil)
+	components.smokeCapability = fleet.MisconfiguredSmokeCapability("asset resolver is missing")
+
+	registerReadinessChecks(components, &transportBundle{})
+	w := serveReady(components)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/ready = %d, want 503 for MISCONFIGURED exposed capability: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"level-d-smoke":"MISCONFIGURED"`) ||
+		!strings.Contains(w.Body.String(), "level-d-smoke-capability") {
+		t.Fatalf("/ready must expose the same MISCONFIGURED state and failing capability gate: %s", w.Body.String())
+	}
+}
+
 func TestReadiness_UpdateCapabilityDisabledWithoutFleetDep(t *testing.T) {
 	// A boot without fleet wiring (test / partial composition) exposes the
 	// update capability as explicit DISABLED and must not register a failing
