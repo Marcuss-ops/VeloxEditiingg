@@ -1,6 +1,7 @@
 # Audit tecnico e prestazionale — stato follow-up
 
-Aggiornamento: 2026-12-01, fino al commit `95af0ac4`.
+Aggiornamento: 2026-12-01, incluse le verifiche di rollout del worker image
+`sha256:5d16df0da819e14c0c1758fb99dc83db006a87b1ce367fbc1b09ecb8fe99c80f`.
 Ticket: [#44](https://github.com/Marcuss-ops/VeloxEditiingg/issues/44).
 
 Questo report registra lo stato verificato dei follow-up e separa i fix
