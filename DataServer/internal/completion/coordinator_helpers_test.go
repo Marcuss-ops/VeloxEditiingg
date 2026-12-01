@@ -23,6 +23,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 
+	"velox-server/internal/deliveries"
 	"velox-server/internal/store"
 	"velox-server/internal/store/migrations"
 	"velox-shared/identity"
@@ -39,11 +40,15 @@ var testHMACKey = func() []byte {
 	return h[:]
 }()
 
+func newTestCompletionStore(db *sql.DB) *store.SQLiteCompletionStore {
+	return store.NewSQLiteCompletionStore(db, deliveries.NewSQLiteDeliveryPlanResolver(db))
+}
+
 // newTestCoordinator builds the canonical Coordinator with the test
 // HMAC key for this package. NewCoordinator's >=32-byte guard passes
 // (testHMACKey is exactly 32 bytes).
 func newTestCoordinator(db *sql.DB) Coordinator {
-	c, err := NewCoordinator(CoordinatorConfig{Store: store.NewSQLiteCompletionStore(db), HMACKey: testHMACKey})
+	c, err := NewCoordinator(CoordinatorConfig{Store: newTestCompletionStore(db), HMACKey: testHMACKey})
 	if err != nil {
 		panic(err) // test-only; cannot reasonably happen
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"velox-server/internal/deliverycontract"
 	"velox-server/internal/jobs"
 	"velox-server/internal/repository"
 	"velox-shared/contract"
@@ -417,44 +418,52 @@ func (r *sqliteCompletionTx) MarkCompletionJobSucceededIfTasksDone(ctx context.C
 }
 
 func (r *sqliteCompletionTx) InsertCompletionDeliveries(ctx context.Context, jobID, now string) error {
-	rows, err := r.tx.QueryContext(ctx, `
-		SELECT a.id, p.destination_id, COALESCE(p.publication_id, ''), p.retry_budget
-		FROM artifacts a CROSS JOIN job_delivery_plans p
-		WHERE a.job_id=? AND p.job_id=? AND a.status='READY' AND p.enabled=1
-		  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.job_id=a.job_id AND t.status!='SUCCEEDED')
-		  AND (
-			(COALESCE(json_extract(p.metadata_json, '$.output_variant_id'),'') <> ''
-			 AND a.output_kind = json_extract(p.metadata_json, '$.output_variant_id'))
-			OR
-			(COALESCE(json_extract(p.metadata_json, '$.output_artifact_role'),'') <> ''
-			 AND a.output_kind = json_extract(p.metadata_json, '$.output_artifact_role'))
-			OR
-			(COALESCE(json_extract(p.metadata_json, '$.output_variant_id'),'') = ''
-				 AND COALESCE(json_extract(p.metadata_json, '$.output_artifact_role'),'') = ''
-				AND (a.output_kind IN ('final_video','video') OR (a.output_kind='' AND a.type IN ('video','final_video'))))
-		  )`, jobID, jobID)
-	if err != nil {
-		return fmt.Errorf("store: completion delivery query: %w", err)
+	if r.resolver == nil {
+		return deliverycontract.ErrResolverNotConfigured
 	}
-	defer rows.Close()
-	type key struct{ a, p, d string }
-	seen := map[key]bool{}
+	rows, err := r.tx.QueryContext(ctx, `
+		SELECT a.id FROM artifacts a
+		WHERE a.job_id=? AND a.status='READY'
+		  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.job_id=a.job_id AND t.status!='SUCCEEDED')
+		ORDER BY a.id`, jobID)
+	if err != nil {
+		return fmt.Errorf("store: completion ready artifacts query: %w", err)
+	}
+	var artifactIDs []string
 	for rows.Next() {
-		var a, d, publicationID string
-		var retryBudget int
-		if err := rows.Scan(&a, &d, &publicationID, &retryBudget); err != nil {
-			return fmt.Errorf("store: completion delivery scan: %w", err)
+		var artifactID string
+		if err := rows.Scan(&artifactID); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: completion ready artifact scan: %w", err)
 		}
-		if a == "" || d == "" || seen[key{a, publicationID, d}] {
+		artifactIDs = append(artifactIDs, artifactID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("store: completion ready artifacts iterate: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("store: completion ready artifacts close: %w", err)
+	}
+	for _, artifactID := range artifactIDs {
+		destinations, err := r.resolver.ResolveDestinationsTx(ctx, r.tx, jobID, artifactID)
+		if errors.Is(err, deliverycontract.ErrNoExplicitPlan) {
 			continue
 		}
-		seen[key{a, publicationID, d}] = true
-		deliveryKey := a + "_" + publicationID + "_" + d
-		if _, err := r.tx.ExecContext(ctx, `INSERT INTO job_deliveries (delivery_id,artifact_id,publication_id,destination_id,status,max_attempts,idempotency_key,created_at,updated_at) VALUES (?,?,?,?,'PENDING',?,?,?,?) ON CONFLICT(artifact_id,publication_id,destination_id) DO NOTHING`, `jbd_comp_`+deliveryKey, a, publicationID, d, retryBudget, deliveryKey, now, now); err != nil {
-			return fmt.Errorf("store: completion delivery insert: %w", err)
+		if err != nil {
+			return fmt.Errorf("store: completion delivery resolver: %w", err)
+		}
+		for _, destination := range destinations {
+			if artifactID == "" || destination.DestinationID == "" {
+				continue
+			}
+			deliveryKey := artifactID + "_" + destination.PublicationID + "_" + destination.DestinationID
+			if _, err := r.tx.ExecContext(ctx, `INSERT INTO job_deliveries (delivery_id,artifact_id,publication_id,destination_id,status,max_attempts,idempotency_key,created_at,updated_at) VALUES (?,?,?,?,'PENDING',?,?,?,?) ON CONFLICT(artifact_id,publication_id,destination_id) DO NOTHING`, `jbd_comp_`+deliveryKey, artifactID, destination.PublicationID, destination.DestinationID, destination.MaxAttempts, deliveryKey, now, now); err != nil {
+				return fmt.Errorf("store: completion delivery insert: %w", err)
+			}
 		}
 	}
-	return rows.Err()
+	return nil
 }
 
 func (r *sqliteCompletionTx) InsertCompletionOutbox(ctx context.Context, eventID, aggregateType, aggregateID, eventType, payloadJSON, now string) error {

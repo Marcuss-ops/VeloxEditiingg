@@ -100,6 +100,7 @@ import (
 
 	"velox-server/internal/completion"
 	"velox-server/internal/config"
+	"velox-server/internal/deliveries"
 	"velox-server/internal/store"
 	"velox-server/internal/store/completionstore"
 	"velox-shared/identity"
@@ -212,7 +213,8 @@ func recoverOutput(ctx context.Context, opts *cliOptions) (int, error) {
 	// var); without it DeclareOutputs cannot derive a
 	// commit_token, and the master will refuse to start (Verdetto
 	// P0 #6).
-	completionStore := completionstore.NewSQLiteCompletionStore(sqliteStore.DB())
+	completionStore := completionstore.NewSQLiteCompletionStore(
+		sqliteStore.DB(), deliveries.NewSQLiteDeliveryPlanResolver(sqliteStore.DB()))
 	coord, err := completion.NewCoordinator(completion.CoordinatorConfig{
 		Store:   completionStore,
 		HMACKey: []byte(opts.HMACKey),

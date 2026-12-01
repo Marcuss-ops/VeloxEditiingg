@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"time"
 
+	"velox-server/internal/deliverycontract"
 	"velox-server/internal/repository"
 	"velox-server/internal/sqliteerr"
 )
@@ -52,17 +53,21 @@ var (
 // SQLiteCompletionStore implements CompletionStore against a *sql.DB.
 type SQLiteCompletionStore struct {
 	db            *sql.DB
+	resolver      deliverycontract.DeliveryPlanResolver
 	retryObserver interface{ RecordDBRetry() }
 }
 
 const completionBusyRetries = 4
 
 // NewSQLiteCompletionStore wraps an existing *sql.DB as a CompletionStore.
-func NewSQLiteCompletionStore(db *sql.DB) *SQLiteCompletionStore {
+func NewSQLiteCompletionStore(db *sql.DB, resolver deliverycontract.DeliveryPlanResolver) *SQLiteCompletionStore {
 	if db == nil {
 		panic("store: NewSQLiteCompletionStore requires a non-nil database")
 	}
-	return &SQLiteCompletionStore{db: db}
+	if resolver == nil {
+		panic("store: NewSQLiteCompletionStore requires a delivery plan resolver")
+	}
+	return &SQLiteCompletionStore{db: db, resolver: resolver}
 }
 
 // SetDBRetryObserver wires the shared operational telemetry without making
@@ -91,7 +96,7 @@ func (s *SQLiteCompletionStore) Run(ctx context.Context, fn func(CompletionTx) e
 			}
 			return fmt.Errorf("store: completion begin: %w", err)
 		}
-		ct := &sqliteCompletionTx{tx: tx}
+		ct := &sqliteCompletionTx{tx: tx, resolver: s.resolver}
 		if err := fn(ct); err != nil {
 			_ = tx.Rollback()
 			if sqliteerr.IsBusy(err) && attempt < completionBusyRetries {
@@ -133,7 +138,10 @@ func waitCompletionRetry(ctx context.Context, attempt int) error {
 	}
 }
 
-type sqliteCompletionTx struct{ tx *sql.Tx }
+type sqliteCompletionTx struct {
+	tx       *sql.Tx
+	resolver deliverycontract.DeliveryPlanResolver
+}
 
 var _ CompletionStore = (*SQLiteCompletionStore)(nil)
 

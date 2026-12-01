@@ -155,14 +155,14 @@ func resolvePlan(ctx context.Context, queryer planQueryer, jobID, artifactID str
 		JOIN artifacts a ON a.id = ?
 		WHERE p.job_id = ? AND p.enabled = 1
 		  AND (
-			(json_extract(p.metadata_json, '$.output_variant_id') IS NOT NULL
+			(COALESCE(json_extract(p.metadata_json, '$.output_variant_id'),'') <> ''
 			 AND a.output_kind = json_extract(p.metadata_json, '$.output_variant_id'))
 			OR
-			(json_extract(p.metadata_json, '$.output_artifact_role') IS NOT NULL
+			(COALESCE(json_extract(p.metadata_json, '$.output_artifact_role'),'') <> ''
 			 AND a.output_kind = json_extract(p.metadata_json, '$.output_artifact_role'))
 			OR
-			(json_extract(p.metadata_json, '$.output_variant_id') IS NULL
-			 AND json_extract(p.metadata_json, '$.output_artifact_role') IS NULL
+			(COALESCE(json_extract(p.metadata_json, '$.output_variant_id'),'') = ''
+			 AND COALESCE(json_extract(p.metadata_json, '$.output_artifact_role'),'') = ''
 			 AND (a.output_kind IN ('final_video','video') OR (a.output_kind='' AND a.type IN ('video','final_video'))))
 		  )`
 		args = []any{artifactID, jobID}

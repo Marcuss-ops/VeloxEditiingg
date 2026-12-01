@@ -7,12 +7,23 @@ import (
 	"path/filepath"
 	"testing"
 
+	"velox-server/internal/deliverycontract"
 	"velox-server/internal/repository"
 	"velox-server/internal/store/completionstore"
 	"velox-server/internal/store/migrations"
 
 	_ "github.com/mattn/go-sqlite3"
 )
+
+type noCompletionDeliveryPlan struct{}
+
+func (noCompletionDeliveryPlan) ResolveDestinations(context.Context, string, string) ([]deliverycontract.DeliveryDestination, error) {
+	return nil, deliverycontract.ErrNoExplicitPlan
+}
+
+func (noCompletionDeliveryPlan) ResolveDestinationsTx(context.Context, *sql.Tx, string, string) ([]deliverycontract.DeliveryDestination, error) {
+	return nil, deliverycontract.ErrNoExplicitPlan
+}
 
 func openCompletionRepositoryTestDB(t *testing.T) (*completionstore.SQLiteCompletionStore, *sql.DB) {
 	t.Helper()
@@ -25,7 +36,7 @@ func openCompletionRepositoryTestDB(t *testing.T) (*completionstore.SQLiteComple
 	if err := migrations.RunMigrations(db, migrations.SQLiteMigrationsFS(), "sqlite"); err != nil {
 		t.Fatal(err)
 	}
-	return completionstore.NewSQLiteCompletionStore(db), db
+	return completionstore.NewSQLiteCompletionStore(db, noCompletionDeliveryPlan{}), db
 }
 
 func completionDeclareParams(commitID string) repository.CompletionDeclareParams {

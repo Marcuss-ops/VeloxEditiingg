@@ -2,9 +2,12 @@ package deliveries
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
+
+	_ "github.com/mattn/go-sqlite3"
 
 	"velox-server/internal/deliverycontract"
 	"velox-server/internal/store"
@@ -29,6 +32,38 @@ func TestDestinationsFromPlanRejectsNegativeRetryBudget(t *testing.T) {
 	}}}, nil)
 	if err == nil {
 		t.Fatal("negative persisted retry budget must fail closed")
+	}
+}
+
+func TestResolvePlanTreatsEmptyArtifactSelectorsAsAbsent(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`
+		CREATE TABLE artifacts (id TEXT PRIMARY KEY, type TEXT, output_kind TEXT);
+		CREATE TABLE job_delivery_plans (
+			job_id TEXT, destination_id TEXT, publication_id TEXT, priority INTEGER,
+			retry_budget INTEGER, metadata_json TEXT, enabled INTEGER
+		);
+		INSERT INTO artifacts VALUES ('artifact-1', 'final_video', 'final_video');
+		INSERT INTO job_delivery_plans VALUES
+			('job-1', 'destination-1', 'publication-1', 0, 0,
+			 '{"output_variant_id":"","output_artifact_role":""}', 1);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := NewSQLiteDeliveryPlanResolver(db).ResolvePlan(
+		context.Background(), "job-1", "artifact-1")
+	if err != nil {
+		t.Fatalf("ResolvePlan with empty selectors: %v", err)
+	}
+	if plan == nil || len(plan.Destinations) != 1 ||
+		plan.Destinations[0].DestinationID != "destination-1" ||
+		plan.Destinations[0].RetryBudget != 0 {
+		t.Fatalf("resolved plan = %#v, want explicit destination with retry budget 0", plan)
 	}
 }
 
