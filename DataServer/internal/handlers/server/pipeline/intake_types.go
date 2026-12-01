@@ -324,7 +324,7 @@ type SubmitPublishingTarget struct {
 //   - RetryBudget is a POINTER so that an explicit client-supplied value
 //     of 0 round-trips distinctly from "field omitted". A nil pointer
 //     means "client did not specify" — submitRequestToRawPayload
-//     substitutes the OpenAPI default (DefaultRetryBudget = 3) at
+//     substitutes the OpenAPI default (DefaultRetryBudget) at
 //     normalization time. A pointer-to-0 means "client explicitly
 //     wants 0 retries" — preserved verbatim into the worker payload.
 //     Without the *int pointer, the Go default for int (0) would

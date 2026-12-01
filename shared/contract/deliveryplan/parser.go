@@ -154,7 +154,7 @@ func Parse(payload map[string]interface{}) ([]Entry, error) {
 			entries = append(entries, Entry{
 				DestinationID: id,
 				Priority:      i,
-				RetryBudget:   DefaultDeliveryRetryBudget,
+				RetryBudget:   LegacyDestinationIDsRetryBudget,
 				Enabled:       true,
 			})
 		}
@@ -246,6 +246,9 @@ func parsePlanned(raw interface{}) ([]Entry, error) {
 // retry_budget slip through).
 func entryFromMap(m map[string]interface{}, index int) (Entry, error) {
 	s := shapeFromMap(m)
+	if _, supplied := m["retry_budget"]; !supplied {
+		s.RetryBudget = DefaultDeliveryRetryBudget
+	}
 	if !s.Enabled {
 		return s, NewValidationError(
 			fmt.Sprintf("delivery_plan.%d", index),

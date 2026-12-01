@@ -41,9 +41,13 @@ import (
 	"velox-shared/contract/domain"
 )
 
-// DefaultDeliveryRetryBudget is the canonical fallback budget stamped on a
-// delivery-plan entry when the caller does not supply one.
-const DefaultDeliveryRetryBudget = 5
+// DefaultDeliveryRetryBudget is the canonical retry budget for a current
+// delivery-plan entry when the caller omits retry_budget.
+const DefaultDeliveryRetryBudget = 3
+
+// LegacyDestinationIDsRetryBudget preserves the historical policy for the
+// retired delivery_destination_ids / destination_ids wire aliases.
+const LegacyDestinationIDsRetryBudget = 5
 
 // ErrDeliveryTargetRequired identifies a delivery request that omitted
 // every explicit destination. Render-only jobs do not invoke Parse; once

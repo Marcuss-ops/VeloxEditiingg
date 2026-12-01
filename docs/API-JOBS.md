@@ -130,7 +130,7 @@ Body:
 | `layers[]` | no | independent compositing layers |
 | `scenes[].subtitles` | no | Per-scene SRT/VTT/ASS asset object; follows the scene timeline |
 | `delivery_plan[].destination_id` | yes | non-empty |
-| `delivery_plan[].retry_budget` | no | integer; explicit `0` round-trips distinct from omitted (handled via `*int`) |
+| `delivery_plan[].retry_budget` | no | integer; defaults to `3`; explicit `0` round-trips distinct from omitted (handled via `*int`) |
 
 The HTTP contract is the source of truth, but Go-side validation runs the same constraints (env-constant mirror: `MaxVideoNameBytes=300`, `MinSceneDurationSeconds=0.1`, `MaxSceneDurationSeconds=86400`, `MaxScenes=10000`, `DefaultRetryBudget=3`). On drift, `validate_openapi.py` catches schema vs. specified-ranges mismatches; Go-side constants drift only on a deliberate bump.
 

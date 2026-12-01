@@ -260,6 +260,28 @@ func TestParse_HappyPaths(t *testing.T) {
 	}
 }
 
+func TestParseDefaultsOmittedRetryBudgetToCurrentContractValue(t *testing.T) {
+	entries, err := Parse(map[string]interface{}{
+		"delivery_plan": []interface{}{map[string]interface{}{"destination_id": "drive-main"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].RetryBudget != DefaultDeliveryRetryBudget {
+		t.Fatalf("parsed retry budget = %#v, want %d", entries, DefaultDeliveryRetryBudget)
+	}
+}
+
+func TestParsePreservesLegacyDestinationIDsRetryBudget(t *testing.T) {
+	entries, err := Parse(map[string]interface{}{"destination_ids": []string{"drive-main"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].RetryBudget != LegacyDestinationIDsRetryBudget {
+		t.Fatalf("legacy retry budget = %#v, want %d", entries, LegacyDestinationIDsRetryBudget)
+	}
+}
+
 // =====================================================================
 // Parse — every documented rejection mode.
 // =====================================================================

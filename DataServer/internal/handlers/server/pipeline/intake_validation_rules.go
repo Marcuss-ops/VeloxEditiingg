@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"velox-shared/assetref"
+	"velox-shared/contract/deliveryplan"
 )
 
 // MaxVideoNameBytes is the byte-length cap on SubmitJobRequest.video_name.
@@ -53,16 +54,9 @@ const MinSceneDurationSeconds = 0.1
 // budgets (a 1e10-second scene never finishes a paint cycle).
 const MaxSceneDurationSeconds = 86400.0
 
-// DefaultRetryBudget is the value stamped on a delivery_plan entry
-// whose pointer is nil — i.e., the client did not declare a
-// retry_budget and accepts the OpenAPI default. Mirrors
-// openapi.yaml:SubmitDeliveryPlanEntry.retry_budget.default.
-//
-// MUST change in lockstep with the spec — if openapi.yaml's default
-// changes, this constant changes. A divergence silently breaks
-// the omitted-RetryBudget round-trip contract (clients that omit
-// retry_budget get a different value than the spec advertises).
-const DefaultRetryBudget = 3
+// DefaultRetryBudget preserves the package-local name while the shared
+// delivery-plan contract owns the value.
+const DefaultRetryBudget = deliveryplan.DefaultDeliveryRetryBudget
 
 // isAcceptedAssetURL accepts external HTTP(S) references and canonical
 // self-sufficient asset wires. It remains only for validation of retired

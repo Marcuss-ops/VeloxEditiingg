@@ -305,6 +305,7 @@ components:
                     minimum: 0
                     type: integer
                 retry_budget:
+                    default: 3
                     minimum: 0
                     type: integer
             required:
@@ -872,6 +873,7 @@ components:
                     minimum: 0
                     type: integer
                 retry_budget:
+                    default: 3
                     minimum: 0
                     type: integer
             required:
