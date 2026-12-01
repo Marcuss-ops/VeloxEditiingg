@@ -69,7 +69,7 @@ func buildAssets(cfg *config.Config, p *persistenceDeps, j *jobsDeps) (*assetDep
 	// Production cannot silently run the gate without it; NewService
 	// panics on nil so a bootstrap miss is loud at startup.
 	deliveryCounter := artifactsstore.NewSQLiteJobDeliveryCounter(p.SQLite.DB())
-	probeRepo := artifactsstore.NewSQLiteMediaProbeRepository(p.SQLite.DB())
+	probeRepo := artifactsstore.NewSQLiteMediaProbeRepository(p.SQLite.DB(), planResolver)
 	probeWorker := artifacts.NewMediaProbeWorker(probeRepo, p.BlobStore.FinalDir(), cfg.Runtime.MediaProbeConcurrency, nil)
 	artifactSvc := artifacts.NewService(
 		uploadRepo,

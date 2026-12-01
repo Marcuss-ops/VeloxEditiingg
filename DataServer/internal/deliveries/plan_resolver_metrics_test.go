@@ -22,6 +22,16 @@ func TestResolvePlanFailsClosedWithoutDatabase(t *testing.T) {
 	}
 }
 
+func TestDestinationsFromPlanRejectsNegativeRetryBudget(t *testing.T) {
+	_, err := destinationsFromPlan(&Plan{Destinations: []PlanContext{{
+		DestinationID: "destination-1",
+		RetryBudget:   -1,
+	}}}, nil)
+	if err == nil {
+		t.Fatal("negative persisted retry budget must fail closed")
+	}
+}
+
 func TestResolvePlanRecordsExplicitPlanQueriesAndRejectsMissingPlan(t *testing.T) {
 	db, err := store.NewSQLiteStore(t.TempDir() + "/resolver-metrics.sqlite")
 	if err != nil {

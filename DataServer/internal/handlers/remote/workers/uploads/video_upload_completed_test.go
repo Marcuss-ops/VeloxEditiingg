@@ -20,6 +20,7 @@ import (
 	"velox-server/internal/artifacts"
 	"velox-server/internal/artifactsstore"
 	"velox-server/internal/config"
+	"velox-server/internal/deliveries"
 	"velox-server/internal/store"
 	"velox-server/internal/store/migrations"
 )
@@ -78,7 +79,8 @@ func TestUploadCompletedVideo_ArtifactsPipeline(t *testing.T) {
 		// (RW-PROD-008 A4). Test wiring uses the same SQLite
 		// implementation production uses.
 		artifactsstore.NewSQLiteJobDeliveryCounter(db),
-	).WithMediaProbeQueue(artifactsstore.NewSQLiteMediaProbeRepository(db))
+	).WithMediaProbeQueue(artifactsstore.NewSQLiteMediaProbeRepository(
+		db, deliveries.NewSQLiteDeliveryPlanResolver(db)))
 
 	now := time.Now().UTC().Format(time.RFC3339)
 

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"velox-server/internal/artifactsstore"
+	"velox-server/internal/deliveries"
 )
 
 func TestFinalizeWithMediaProbeQueueDoesNotWaitForSlowProbe(t *testing.T) {
@@ -27,7 +28,7 @@ func TestFinalizeWithMediaProbeQueueDoesNotWaitForSlowProbe(t *testing.T) {
 	_, err = env.svc.Receive(context.Background(), session.UploadID, uploadBytes(payload))
 	require.NoError(t, err)
 
-	probeRepo := artifactsstore.NewSQLiteMediaProbeRepository(env.db)
+	probeRepo := artifactsstore.NewSQLiteMediaProbeRepository(env.db, deliveries.NewSQLiteDeliveryPlanResolver(env.db))
 	env.svc.WithMediaProbeQueue(probeRepo)
 
 	started := time.Now()
@@ -51,7 +52,7 @@ func TestFinalizeWithMediaProbeQueueDoesNotWaitForSlowProbe(t *testing.T) {
 
 func TestMediaProbeEnqueueDeduplicatesByArtifactAndSHA(t *testing.T) {
 	env := setupTestEnv(t)
-	repo := artifactsstore.NewSQLiteMediaProbeRepository(env.db)
+	repo := artifactsstore.NewSQLiteMediaProbeRepository(env.db, deliveries.NewSQLiteDeliveryPlanResolver(env.db))
 	params := artifactsstore.MediaProbeEnqueueParams{
 		ArtifactID: "artifact-dedupe", SHA256: "sha-dedupe", StorageKey: "artifacts/sha-dedupe.mp4",
 		ExpectedAudioStreams: 1, Now: env.clock.Now(),
@@ -66,7 +67,7 @@ func TestMediaProbeEnqueueDeduplicatesByArtifactAndSHA(t *testing.T) {
 
 func TestMediaProbeWorkerUsesBoundedConcurrencyAndPublishesAfterProbe(t *testing.T) {
 	env := setupTestEnv(t)
-	repo := artifactsstore.NewSQLiteMediaProbeRepository(env.db)
+	repo := artifactsstore.NewSQLiteMediaProbeRepository(env.db, deliveries.NewSQLiteDeliveryPlanResolver(env.db))
 	for i := 0; i < 4; i++ {
 		jobID := "J-probe-pool-" + string(rune('0'+i))
 		env.seedJob(jobID, "AWAITING_ARTIFACT", testWorkerID, testLeaseID, testRevision, env.clock.Now().Add(5*time.Minute))
@@ -119,7 +120,7 @@ func TestMediaProbeWorkerUsesBoundedConcurrencyAndPublishesAfterProbe(t *testing
 
 func TestMediaProbeRetryIsIsolatedPerJob(t *testing.T) {
 	env := setupTestEnv(t)
-	repo := artifactsstore.NewSQLiteMediaProbeRepository(env.db)
+	repo := artifactsstore.NewSQLiteMediaProbeRepository(env.db, deliveries.NewSQLiteDeliveryPlanResolver(env.db))
 	for _, id := range []string{"retry-a", "retry-b"} {
 		require.NoError(t, repo.EnqueueMediaProbe(context.Background(), artifactsstore.MediaProbeEnqueueParams{ArtifactID: id, SHA256: id + "-sha", StorageKey: "artifacts/" + id, Now: env.clock.Now(), MaxAttempts: 2}))
 	}

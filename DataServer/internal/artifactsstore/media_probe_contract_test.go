@@ -7,6 +7,7 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+	"velox-server/internal/deliveries"
 )
 
 func mediaProbeContractDB(t *testing.T, requestJSON string) *sql.DB {
@@ -54,7 +55,7 @@ func mediaProbeContractDB(t *testing.T, requestJSON string) *sql.DB {
 func TestMediaProbeAcceptsRenderOnlyWithOtherRequestFields(t *testing.T) {
 	db := mediaProbeContractDB(t, `{"job_type":"video.render.v2","render_only":true}`)
 	job := MediaProbeJob{ID: 1, ArtifactID: "artifact-1", LeaseID: "lease-1"}
-	if err := NewSQLiteMediaProbeRepository(db).CompleteMediaProbe(context.Background(), job, 1, 2000, time.Now()); err != nil {
+	if err := NewSQLiteMediaProbeRepository(db, deliveries.NewSQLiteDeliveryPlanResolver(db)).CompleteMediaProbe(context.Background(), job, 1, 2000, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	var status string
@@ -74,7 +75,7 @@ func TestMediaProbePreservesExplicitZeroRetryBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := MediaProbeJob{ID: 1, ArtifactID: "artifact-1", LeaseID: "lease-1"}
-	if err := NewSQLiteMediaProbeRepository(db).CompleteMediaProbe(context.Background(), job, 1, 2000, time.Now()); err != nil {
+	if err := NewSQLiteMediaProbeRepository(db, deliveries.NewSQLiteDeliveryPlanResolver(db)).CompleteMediaProbe(context.Background(), job, 1, 2000, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	var attempts int

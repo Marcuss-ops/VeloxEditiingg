@@ -104,9 +104,7 @@ func destinationsFromPlan(plan *Plan, err error) ([]deliverycontract.DeliveryDes
 	for _, pc := range plan.Destinations {
 		budget := pc.RetryBudget
 		if budget < 0 {
-			// Negative budgets are rejected at intake. Keep the adapter
-			// fail-closed if corrupt legacy data bypasses that boundary.
-			budget = 5
+			return nil, fmt.Errorf("deliveries: negative retry budget for destination %s", pc.DestinationID)
 		}
 		out = append(out, deliverycontract.DeliveryDestination{
 			DestinationID: pc.DestinationID,
