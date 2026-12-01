@@ -363,19 +363,43 @@ func (s *SQLiteStore) GetLatestTaskAttemptForJobForClient(ctx context.Context, j
 		        COALESCE(wrs.protocol_version,''), ta.lease_id, ta.attempt_number,
 		        ta.status, ta.error_code, ta.error_message,
 		        COALESCE(ta.created_at,''), COALESCE(ta.started_at,''), COALESCE(ta.completed_at,''),
-		       CASE WHEN m.attempt_id IS NULL THEN NULL ELSE COALESCE(m.engine_asset_download_ms,0) + COALESCE(m.engine_audio_download_ms,0) END,
+		       CASE
+		            WHEN COALESCE(m.engine_asset_download_ms,0) + COALESCE(m.engine_audio_download_ms,0) > 0
+		              THEN COALESCE(m.engine_asset_download_ms,0) + COALESCE(m.engine_audio_download_ms,0)
+		            WHEN EXISTS (SELECT 1 FROM task_phase_timings p WHERE p.attempt_id=ta.id AND ((p.component='worker.asset' AND p.action='transfer') OR (p.component='engine.audio' AND p.action='download')))
+		              THEN (SELECT SUM(p.duration_ms) FROM task_phase_timings p WHERE p.attempt_id=ta.id AND ((p.component='worker.asset' AND p.action='transfer') OR (p.component='engine.audio' AND p.action='download')))
+		            ELSE NULL
+		       END,
 		       CASE WHEN EXISTS (SELECT 1 FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='engine.video' AND p.action='decode')
 		            THEN (SELECT SUM(p.duration_ms) FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='engine.video' AND p.action='decode') ELSE NULL END,
 		       CASE WHEN EXISTS (SELECT 1 FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component IN ('engine.video','engine.subtitle','engine.watermark','engine.blur') AND p.action IN ('composite','subtitle','watermark','blur','filter'))
 		            THEN (SELECT SUM(p.duration_ms) FROM task_phase_timings p
 		                  WHERE p.attempt_id=ta.id AND p.component IN ('engine.video','engine.subtitle','engine.watermark','engine.blur')
 		                    AND p.action IN ('composite','subtitle','watermark','blur','filter')) ELSE NULL END,
-		       CASE WHEN EXISTS (SELECT 1 FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id)
-		            THEN (SELECT SUM(seg.ffmpeg_encode_ms) FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id) ELSE NULL END,
-		       CASE WHEN m.attempt_id IS NULL THEN NULL ELSE COALESCE(m.engine_mux_audio_ms,0) END,
+		       CASE
+		            WHEN EXISTS (SELECT 1 FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='engine.video' AND p.action='encode')
+		              THEN (SELECT SUM(p.duration_ms) FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='engine.video' AND p.action='encode')
+		            WHEN EXISTS (SELECT 1 FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id AND seg.ffmpeg_encode_ms > 0)
+		              THEN (SELECT SUM(seg.ffmpeg_encode_ms) FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id)
+		            WHEN COALESCE(m.final_concat_stream_copy,0)=1 OR (COALESCE(m.segments_total,0)>0 AND COALESCE(m.segments_packet_copy,0)=m.segments_total)
+		              THEN 0
+		            ELSE NULL
+		       END,
+		       CASE
+		            WHEN COALESCE(m.engine_mux_audio_ms,0) > 0 THEN m.engine_mux_audio_ms
+		            WHEN EXISTS (SELECT 1 FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='engine.mux' AND p.action='audio')
+		              THEN (SELECT SUM(p.duration_ms) FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='engine.mux' AND p.action='audio')
+		            ELSE NULL
+		       END,
 		       CASE WHEN EXISTS (SELECT 1 FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='worker.upload' AND p.action='transfer')
 		            THEN (SELECT SUM(p.duration_ms) FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='worker.upload' AND p.action='transfer') ELSE NULL END,
-		       CASE WHEN m.attempt_id IS NULL THEN NULL ELSE COALESCE(m.frames_encoded,0) END
+	       CASE
+	            WHEN COALESCE(m.frames_encoded,0) > 0 THEN m.frames_encoded
+	            WHEN COALESCE(m.final_concat_stream_copy,0)=1 OR (COALESCE(m.segments_total,0)>0 AND COALESCE(m.segments_packet_copy,0)=m.segments_total) THEN 0
+	            WHEN EXISTS (SELECT 1 FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id AND seg.frames_encoded > 0)
+	              THEN (SELECT SUM(seg.frames_encoded) FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id)
+	            ELSE NULL
+	       END
 		 FROM task_attempts ta
 		 LEFT JOIN task_attempt_metrics m ON m.attempt_id=ta.id
 		 LEFT JOIN worker_runtime_snapshots wrs ON wrs.snapshot_id=ta.worker_snapshot_id

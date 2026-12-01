@@ -201,6 +201,14 @@ func TestGetSubmittedJobReportsMissingPhaseTimingsAsNull(t *testing.T) {
 	if _, err := db.DB().ExecContext(ctx, `INSERT INTO task_attempts (id,task_id,job_id,attempt_number,worker_id,status,created_at,updated_at) VALUES ('attempt-missing-timing','task-missing-timing',?,1,'worker-timing','RUNNING','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z')`, jobID); err != nil {
 		t.Fatal(err)
 	}
+	// Legacy metric rows materialize absent values as zero because the scorecard
+	// columns are NOT NULL DEFAULT 0. A row by itself is not evidence that a
+	// worker measured each phase.
+	if _, err := db.DB().ExecContext(ctx, `INSERT INTO task_attempt_metrics
+		(attempt_id,engine_asset_download_ms,engine_audio_download_ms,engine_mux_audio_ms,frames_encoded)
+		VALUES ('attempt-missing-timing',0,0,0,0)`); err != nil {
+		t.Fatal(err)
+	}
 	h := &Handlers{store: db, cfg: &config.Config{ControlPlane: config.ControlPlaneEndpoints{RESTPublic: "http://master.example"}}}
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -216,6 +224,37 @@ func TestGetSubmittedJobReportsMissingPhaseTimingsAsNull(t *testing.T) {
 	for _, field := range []string{"download_ms", "decode_ms", "compose_ms", "encode_ms", "mux_ms", "upload_ms", "frames", "encode_fps"} {
 		if value, exists := timing[field]; !exists || value != nil {
 			t.Errorf("worker_timing.%s=%v (exists=%t), want null for unmeasured phase", field, value, exists)
+		}
+	}
+
+	// An explicit zero-duration event is a measured zero. A certified stream-
+	// copy attempt also has zero encoded frames and zero encode time, even when
+	// the legacy metric columns themselves contain only their default values.
+	if _, err := db.DB().ExecContext(ctx, `INSERT INTO task_phase_timings
+		(attempt_id,phase,duration_ms,component,action)
+		VALUES ('attempt-missing-timing','decode',0,'engine.video','decode'),
+		       ('attempt-missing-timing','upload',0,'worker.upload','transfer')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().ExecContext(ctx, `UPDATE task_attempt_metrics SET final_concat_stream_copy=1, segments_total=4, segments_packet_copy=4 WHERE attempt_id='attempt-missing-timing'`); err != nil {
+		t.Fatal(err)
+	}
+	status, body = requestJSON(t, r, http.MethodGet, "/api/v1/jobs/"+jobID)
+	if status != http.StatusOK {
+		t.Fatalf("measured-zero status=%d body=%v", status, body)
+	}
+	timing, ok = body["worker_timing"].(map[string]any)
+	if !ok {
+		t.Fatalf("measured-zero worker_timing=%T, want object", body["worker_timing"])
+	}
+	for field, want := range map[string]any{"decode_ms": float64(0), "encode_ms": float64(0), "upload_ms": float64(0), "frames": float64(0)} {
+		if timing[field] != want {
+			t.Errorf("worker_timing.%s=%v, want measured zero", field, timing[field])
+		}
+	}
+	for _, field := range []string{"download_ms", "compose_ms", "mux_ms", "encode_fps"} {
+		if value, exists := timing[field]; !exists || value != nil {
+			t.Errorf("worker_timing.%s=%v (exists=%t), want null while unmeasured", field, value, exists)
 		}
 	}
 }
