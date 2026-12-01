@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/forwardingstore"
+	"velox-server/internal/jobs"
 )
 
 // CancelSubmittedJob cancels an M2M-owned render job and the task/attempts
@@ -52,6 +53,12 @@ func (h *Handlers) CancelSubmittedJob() gin.HandlerFunc {
 			return
 		}
 		if current.Status.IsTerminal() {
+			if current.Status == jobs.StatusCancelled {
+				if err := h.queueRemoteCancel(c, jobID, clientID); err != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "remote_cancel_propagation_pending", "job_id": jobID, "status": string(current.Status)})
+					return
+				}
+			}
 			c.JSON(http.StatusOK, gin.H{"ok": true, "job_id": jobID, "status": string(current.Status), "terminal": true, "status_url": "/api/v1/jobs/" + jobID})
 			return
 		}
@@ -67,6 +74,34 @@ func (h *Handlers) CancelSubmittedJob() gin.HandlerFunc {
 			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_not_cancellable"})
 			return
 		}
+		if err := h.queueRemoteCancel(c, jobID, clientID); err != nil {
+			// The cancellation is already durable. Return its state and let the
+			// owner retry this endpoint to reconcile the durable worker command.
+			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "remote_cancel_propagation_pending", "job_id": jobID, "status": "CANCELLED"})
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{"ok": true, "job_id": jobID, "status": "CANCELLED", "terminal": true, "status_url": "/api/v1/jobs/" + jobID})
 	}
+}
+
+// queueRemoteCancel reconciles a persisted job cancellation with the worker
+// that owned the latest task attempt. The durable command outbox retains the
+// request while the worker is disconnected; retries of the owner endpoint
+// repair a transient command-store failure after the job state is terminal.
+func (h *Handlers) queueRemoteCancel(c *gin.Context, jobID, clientID string) error {
+	if h == nil || h.store == nil {
+		return errors.New("cancel store is unavailable")
+	}
+	attempt, err := h.store.GetLatestTaskAttemptForJobForClient(c.Request.Context(), jobID, clientID)
+	if err != nil {
+		return err
+	}
+	if attempt == nil || strings.TrimSpace(attempt.WorkerID) == "" {
+		return nil
+	}
+	if h.jobs.CmdMgr == nil {
+		return errors.New("worker command manager is unavailable")
+	}
+	_, err = h.jobs.CmdMgr.PushCommandWithError(strings.TrimSpace(attempt.WorkerID), "cancel_job", map[string]interface{}{"job_id": jobID})
+	return err
 }

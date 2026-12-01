@@ -12,6 +12,7 @@ import (
 	"velox-server/internal/forwardingcontract"
 	"velox-server/internal/jobs"
 	"velox-server/internal/store"
+	"velox-server/internal/workers"
 
 	"github.com/gin-gonic/gin"
 )
@@ -99,5 +100,40 @@ func TestCancelSubmittedJobRereadsTerminalRace(t *testing.T) {
 	}
 	if deps.cancelCalls != 1 {
 		t.Fatalf("Cancel calls=%d, want 1", deps.cancelCalls)
+	}
+}
+
+func TestCancelSubmittedJobQueuesCancelForOwningWorker(t *testing.T) {
+	db, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "master.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const jobID, workerID = "job-cancel-worker", "worker-cert-identity"
+	_, err = db.Forwarding().InsertCreatorForwarding(context.Background(), &forwardingcontract.CreatorForwarding{
+		ForwardingID: "cf-cancel-worker", ExternalClientID: "client-a", SourceProvider: "remote_engine", SourceJobID: "remote-worker",
+		TargetExecutorID: JobSubmitTargetExecutorID, TargetJobID: jobID, Status: string(forwardingcontract.CFStatusForwarded),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.DB().Exec(`INSERT INTO task_attempts (id, task_id, job_id, attempt_number, worker_id, lease_id, status, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, 'RUNNING', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z')`, "attempt-cancel-worker", "task-cancel-worker", jobID, workerID, "lease-cancel-worker")
+	if err != nil {
+		t.Fatalf("insert owner task attempt: %v", err)
+	}
+	deps := &cancelIdempotencyJobs{job: &jobs.Job{ID: jobID, Status: jobs.StatusRunning}}
+	deps.afterCancel = func() { deps.job.Status = jobs.StatusCancelled }
+	cmds := workers.NewCommandManager(db)
+	h := &Handlers{store: db, jobs: JobsDeps{Reader: deps, Writer: deps, CmdMgr: cmds}}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/api/v1/jobs/:id/cancel", func(c *gin.Context) { c.Set(m2mCtxKeyClientID, "client-a"); h.CancelSubmittedJob()(c) })
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+jobID+"/cancel", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("cancel status=%d body=%s", w.Code, w.Body.String())
+	}
+	pending := cmds.GetPendingCommands(workerID)
+	if len(pending) != 1 || pending[0].Type != "cancel_job" || pending[0].Params["job_id"] != jobID {
+		t.Fatalf("pending worker commands = %+v, want cancel_job for %s", pending, jobID)
 	}
 }
