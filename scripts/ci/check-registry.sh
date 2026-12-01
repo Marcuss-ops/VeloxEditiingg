@@ -7,17 +7,12 @@
 #
 # Two rules with two scopes:
 #
-#   1. WHOLE-TREE: the canonical registry factories
-#      (NewRegistry, NewResolverRegistry, workersreg\.New) MUST be
-#      referenced from the assembly package `DataServer/cmd/server/`
-#      (excluding `*_test.go`). Phase-1 refactors split bootstrap.go
-#      into multiple helpers (buildWorkers, buildAssets, ...); the
-#      canonical factory MUST appear somewhere in this package, not
-#      only in the entrypoint file. Test files are excluded so
-#      package-level test setup doesn't satisfy Rule 1 on its own.
-#      NOTE: `NewProviderRegistry` was previously listed here but is a
-#      fictitious symbol -- bootstrap actually calls `deliveries.NewRegistry`
-#      and that path is already covered by the `NewRegistry` token.
+#   1. WHOLE-TREE: the production registry constructors for outbox,
+#      delivery, asset resolution, and workers MUST be called from the
+#      assembly package `DataServer/cmd/server/` (excluding `*_test.go`).
+#      Each token names the concrete constructor: a generic NewRegistry
+#      match cannot stand in for multiple registry owners. Test files are
+#      excluded so package-level setup cannot satisfy the wiring check.
 #
 #   2. PR-SCOPED: no NEW `Register` / `Lookup` methods outside the
 #      canonical registry packages. A new file with the same shape is
@@ -58,11 +53,10 @@ bootstrap_rel="${bootstrap_pkg_dir}/bootstrap.go"
 
 # Rule 1: canonical registry factories MUST appear in the assembly package.
 canonical_registries=(
-  'NewRegistry'                 # outbox + deliveries
-  'NewResolverRegistry'         # assets
-  'workersreg\.New'             # workers — bare `New`, dot escaped so the
-                                # sym match doesn't accept `workersregXNew`
-                                # as a false-positive
+  'outbox\.ProductionRegistry\('
+  'deliveries\.NewRegistry\('
+  'voiceoverassets\.NewResolverRegistry\('
+  'workersreg\.NewWithError\('
 )
 
 # Hardening: drop lines whose content is a comment-only mention of a
@@ -74,7 +68,7 @@ canonical_registries=(
 # `// ...` comment — are preserved.
 bootstrap_symbols="$(
   git grep -nE \
-    'NewRegistry|NewResolverRegistry|workersreg\.New' \
+    'outbox\.ProductionRegistry\(|deliveries\.NewRegistry\(|voiceoverassets\.NewResolverRegistry\(|workersreg\.NewWithError\(' \
     -- "$bootstrap_pkg_dir" \
     ":!${bootstrap_pkg_dir}/*_test.go" \
     2>/dev/null |
@@ -101,7 +95,7 @@ if [[ -z "$bootstrap_symbols" ]]; then
   fi
 else
   for sym in "${canonical_registries[@]}"; do
-    if ! grep -q "$sym" <<<"$bootstrap_symbols"; then
+    if ! grep -qE "$sym" <<<"$bootstrap_symbols"; then
       printf 'Canonical registry factory %s missing from %s\n' \
         "$sym" "$bootstrap_pkg_dir" >&2
       violations=$((violations + 1))
