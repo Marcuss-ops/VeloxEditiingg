@@ -519,16 +519,14 @@
   (`scripts/ci/pre-removal-verify.sh`: vet/build/test full-module)
   green, including the new `deliveryrelay` tests.
 
-### Added — intake scene-kind soft-deprecation + dry-run validation
+### Changed — reject legacy scene authoring before Drive access
 
-- Scenes declared `kind: "clip"` without a `clip` asset (compiled by the
-  worker as mute stock backgrounds — the Isabelle Caracristi
-  `job_e2adca259c034c1e` testimony regression) are now reported loudly
-  instead of rendering silently: `pipeline_intake_scene_warnings_total`
-  counter, WARN placement log, and a `warnings[]` entry
-  (`code: kind_clip_without_clip_asset`, `sunset: 2026-11-15`) in the
-  202 envelopes of `POST /api/v1/creator/jobs` and `POST /api/v1/jobs`.
-  Hard rejection lands after the sunset date.
+- CreatorPush already requires the producer-compiled V2 plan and rejects
+  legacy `scenes` input. It no longer lists Drive folders from that rejected
+  input before returning 422. Folder expansion remains available for the
+  supported V2 `stock_pool` contract.
+- Removed the unreachable accepted-payload warning path and its sunset metric;
+  the old scene-kind contract is no longer an intake compatibility surface.
 - `?dry_run=true` on both intake endpoints runs the exact parse +
   worker projection and returns the render summary (scene counts,
   clip/stock split, overlays, runtime assets/audio, final-mix vs

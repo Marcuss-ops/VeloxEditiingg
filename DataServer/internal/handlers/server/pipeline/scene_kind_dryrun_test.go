@@ -7,57 +7,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	driveapi "velox-server/internal/integrations/drive"
+
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/jobs/enqueue"
 	"velox-server/internal/routing"
 )
-
-// TestSceneKindWarningsForPayload_EnvelopeShape pins the accept-envelope
-// warning: stable code, scene identifiers, detail mentioning the worker
-// behavior, and the sunset date after which this becomes a rejection.
-func TestSceneKindWarningsForPayload_EnvelopeShape(t *testing.T) {
-	payload := map[string]interface{}{
-		"scenes": []interface{}{
-			map[string]interface{}{
-				"scene_id": "scene-0062", "kind": "clip", "text": "t",
-				"stock": map[string]interface{}{"url": "velox-drive://testimony"},
-			},
-		},
-	}
-	warnings := sceneKindWarningsForPayload(payload)
-	if len(warnings) != 1 {
-		t.Fatalf("warnings = %v, want one", warnings)
-	}
-	if warnings[0]["code"] != sceneKindWarningCode {
-		t.Fatalf("code = %v, want %q", warnings[0]["code"], sceneKindWarningCode)
-	}
-	ids, _ := warnings[0]["scene_ids"].([]string)
-	if len(ids) != 1 || ids[0] != "scene-0062" {
-		t.Fatalf("scene_ids = %v, want [scene-0062]", ids)
-	}
-	if warnings[0]["sunset"] != "2026-11-15" {
-		t.Fatalf("sunset = %v, want the contract sunset", warnings[0]["sunset"])
-	}
-	if sceneKindWarningsForPayload(map[string]interface{}{
-		"scenes": []interface{}{map[string]interface{}{"kind": "stock"}},
-	}) != nil {
-		t.Fatal("stock-only payload must produce no warnings")
-	}
-}
-
-// TestWarningPathForIntakeSource pins the bounded metric-path vocabulary.
-func TestWarningPathForIntakeSource(t *testing.T) {
-	if got := warningPathForIntakeSource("canonical"); got != "api_v1_jobs" {
-		t.Fatalf("canonical -> %q, want api_v1_jobs", got)
-	}
-	if got := warningPathForIntakeSource("batch"); got != "batch" {
-		t.Fatalf("batch -> %q, want batch", got)
-	}
-	if got := warningPathForIntakeSource(""); got != "api_v1_jobs" {
-		t.Fatalf("empty -> %q, want api_v1_jobs", got)
-	}
-}
 
 // TestSummarizeWorkerPayloadForDryRun_Coverage pins the summary counts
 // and the final-mix-vs-timeline gate preview: a short final mix must
@@ -78,8 +34,7 @@ func TestSummarizeWorkerPayloadForDryRun_Coverage(t *testing.T) {
 			"clip_audio_scene_ids":       []interface{}{"s-clip"},
 		},
 	}
-	raw := map[string]interface{}{"scenes_json": workerPayload["scenes_json"]}
-	got := SummarizeWorkerPayloadForDryRun(workerPayload, raw)
+	got := SummarizeWorkerPayloadForDryRun(workerPayload)
 	if got.Scenes != 2 || got.ClipScenes != 1 || got.StockScenes != 1 {
 		t.Fatalf("summary = %+v, want 2 scenes / 1 clip / 1 stock", got)
 	}
@@ -104,7 +59,7 @@ func TestSummarizeWorkerPayloadForDryRun_Coverage(t *testing.T) {
 			"voiceover_asset_id": "n", "voiceover_duration_seconds": 1270.84,
 		},
 	}
-	shortSummary := SummarizeWorkerPayloadForDryRun(short, short)
+	shortSummary := SummarizeWorkerPayloadForDryRun(short)
 	if shortSummary.AudioCoverage != DryRunAudioShort {
 		t.Fatalf("audio_coverage = %q, want %q", shortSummary.AudioCoverage, DryRunAudioShort)
 	}
@@ -116,7 +71,7 @@ func TestSummarizeWorkerPayloadForDryRun_Coverage(t *testing.T) {
 		"scenes_json": `[{"scene_id":"s","duration_seconds":5,
 			"stock":[{"url":"velox-drive://s","duration_ms":5000}]}]`,
 	}
-	if got := SummarizeWorkerPayloadForDryRun(silent, silent); got.AudioCoverage != DryRunAudioSilent {
+	if got := SummarizeWorkerPayloadForDryRun(silent); got.AudioCoverage != DryRunAudioSilent {
 		t.Fatalf("audio_coverage = %q, want silent", got.AudioCoverage)
 	}
 
@@ -124,7 +79,7 @@ func TestSummarizeWorkerPayloadForDryRun_Coverage(t *testing.T) {
 		"scenes_json": `[{"scene_id":"s","duration_seconds":5,
 			"clip":{"url":"velox-drive://c","duration_ms":5000}}]`,
 	}
-	mixed := SummarizeWorkerPayloadForDryRun(tracksOnly, tracksOnly)
+	mixed := SummarizeWorkerPayloadForDryRun(tracksOnly)
 	if mixed.AudioCoverage != DryRunAudioMixedTracks {
 		t.Fatalf("audio_coverage = %q, want %q", mixed.AudioCoverage, DryRunAudioMixedTracks)
 	}
@@ -133,21 +88,29 @@ func TestSummarizeWorkerPayloadForDryRun_Coverage(t *testing.T) {
 	}
 }
 
-// TestCreatorPush_KindClipWithoutClip_AcceptedWithWarnings is the intake
-// half of the Isabelle regression: a kind="clip" scene without a clip
-// asset is ACCEPTED (soft-deprecation) but the 202 envelope carries the
-// warning so the generator can migrate before the sunset hard-rejection.
+// Legacy scene authoring is rejected at intake. It must not trigger Drive
+// listing before the canonical V2 validator rejects the request.
 func TestCreatorPush_RejectsLegacyScenes(t *testing.T) {
 	h, _, _ := newCreatorPushE2EStack(t)
+	lister := &stockFolderListerStub{files: map[string][]driveapi.File{
+		"legacy-folder": {{ID: "asset", Name: "clip.mp4", MimeType: "video/mp4"}},
+	}}
+	h.WithStockFolderLister(lister)
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	h.RegisterRoutes(r, adminAuthFake, m2mJobsAuthFake)
 	body := creatorPushE2EBody(t, "creator-legacy-scene", "creator-legacy-scene-job", "video.assemble.copy.v1")
 	payload := body["payload"].(map[string]interface{})
-	payload["scenes"] = []interface{}{map[string]interface{}{"text": "retired scene"}}
+	payload["scenes"] = []interface{}{map[string]interface{}{
+		"text":  "retired scene",
+		"stock": []interface{}{map[string]interface{}{"url": "https://drive.google.com/drive/folders/legacy-folder"}},
+	}}
 	w := postCreatorPush(t, r, body)
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("legacy scenes must be rejected, got %d body=%s", w.Code, w.Body.String())
+	}
+	if len(lister.calls) != 0 {
+		t.Fatalf("rejected legacy scenes must not trigger Drive listing, got calls %v", lister.calls)
 	}
 }
 
@@ -237,9 +200,8 @@ func TestSubmitJob_DryRun_CreatesNothing(t *testing.T) {
 		OK      bool `json:"ok"`
 		DryRun  bool `json:"dry_run"`
 		Summary struct {
-			Scenes              int      `json:"scenes"`
-			KindClipWithoutClip []string `json:"kind_clip_without_clip"`
-			AudioCoverage       string   `json:"audio_coverage"`
+			Scenes        int    `json:"scenes"`
+			AudioCoverage string `json:"audio_coverage"`
 		} `json:"summary"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &decoded); err != nil {
@@ -247,9 +209,6 @@ func TestSubmitJob_DryRun_CreatesNothing(t *testing.T) {
 	}
 	if !decoded.OK || !decoded.DryRun || decoded.Summary.Scenes != 0 {
 		t.Fatalf("decoded = %+v, want successful V2 dry-run without legacy scene projection", decoded)
-	}
-	if len(decoded.Summary.KindClipWithoutClip) != 0 {
-		t.Fatalf("legacy scene warnings must not be emitted for V2 input: %v", decoded.Summary.KindClipWithoutClip)
 	}
 	jobID := expectedSubmitJobID("dry-run-jobs-001")
 	if n := countRowsByJobID(t, db, "jobs", "job_id", jobID); n != 0 {

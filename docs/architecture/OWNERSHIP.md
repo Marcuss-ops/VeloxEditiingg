@@ -197,19 +197,19 @@ test callers until the listed deadline.
 
 | Store surface | Canonical owner | Current legacy use | Removal condition |
 | --- | --- | --- | --- |
-| `completion_repository.go`: completion contracts, errors, `SQLiteCompletionStore`, constructor | `internal/repository` + `internal/completionstore` | tests and downstream compatibility | zero external/test callers; target 2026-09-30 |
-| `blobstore.go`: `BlobStore` | `internal/repository` | compatibility only | zero legacy callers; target 2026-09-30 |
-| `artifact_uploads.go`: upload contracts and row types | `internal/repository` | compatibility only | zero legacy callers; target 2026-09-30 |
-| `store_assets.go`, `store_attempts.go`: asset/task projections | `internal/repository` + `internal/assets` | compatibility and store-owned non-artifact SQL adapters | zero legacy callers; target 2026-09-30 |
-| `repository_workers.go`: `WorkersRepository` | `internal/repository` | compatibility only | zero legacy callers; target 2026-09-30 |
-| `jobs_writer_types.go`: `JobStatus` and constants | `internal/jobs` | compatibility only | zero legacy callers; target 2026-09-30 |
-| `store_deliveries.go`: delivery types/status constants | `internal/deliverystore` | compatibility only | zero legacy callers; target 2026-09-30 |
-| `store_smoke_runs.go`: smoke type/status/error | `internal/smokerunstore` | compatibility only | migrate fleet/dashboard callers; target 2026-09-30 |
-| `store_stale_execution.go`: stale reconciliation types | `internal/stalereconcile` | admin/test compatibility | zero legacy callers; target 2026-09-30 |
-| `store_m2mkeys.go`: M2M types/helpers plus forwarding methods | `internal/m2mkeys` | compatibility facade, includes writes | migrate method callers before facade removal; target 2026-09-30 |
-| `media_probe_jobs.go`: enqueue contract | `internal/repository` + `internal/artifactsstore` adapter | compatibility only | zero legacy callers; target 2026-09-30 |
-| `delivery_plan_payload.go`: validation error alias | `velox-shared/contract/deliveryplan` | compatibility/error classification | zero legacy callers; target 2026-09-30 |
-| `telemetry.go`, `sqlite.go`: `DBTelemetry`, `OutboxEmitter` | `internal/repository` | compatibility only | zero legacy callers; target 2026-09-30 |
+| `completion_repository.go`: completion contracts, errors, `SQLiteCompletionStore`, constructor | `internal/repository` + `internal/completionstore` | tests and downstream compatibility | zero external/test callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `blobstore.go`: `BlobStore` | `internal/repository` | compatibility only | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `artifact_uploads.go`: upload contracts and row types | `internal/repository` | compatibility only | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `store_assets.go`, `store_attempts.go`: asset/task projections | `internal/repository` + `internal/assets` | compatibility and store-owned non-artifact SQL adapters | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `repository_workers.go`: `WorkersRepository` | `internal/repository` | compatibility only | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `jobs_writer_types.go`: `JobStatus` and constants | `internal/jobs` | compatibility only | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `store_deliveries.go`: delivery types/status constants | `internal/deliverystore` | compatibility only | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `store_smoke_runs.go`: smoke type/status/error | `internal/smokerunstore` | compatibility only | migrate fleet/dashboard callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `store_stale_execution.go`: stale reconciliation types | `internal/stalereconcile` | admin/test compatibility | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `store_m2mkeys.go`: M2M types/helpers plus forwarding methods | `internal/m2mkeys` | compatibility facade, includes writes | migrate method callers before facade removal; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `media_probe_jobs.go`: enqueue contract | `internal/repository` + `internal/artifactsstore` adapter | compatibility only | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `delivery_plan_payload.go`: validation error alias | `velox-shared/contract/deliveryplan` | compatibility/error classification | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
+| `telemetry.go`, `sqlite.go`: `DBTelemetry`, `OutboxEmitter` | `internal/repository` | compatibility only | zero legacy callers; target 2026-12-31 (extended in 2026-09 facade-migration audit) |
 
 Every alias is type-compatible with its canonical owner; no alias may add a
 second write path. New production callers must not be added to this table's
@@ -223,7 +223,7 @@ migrate MUST carry the following block at the top of the file (Go):
 ```go
 // COMPATIBILITY:
 // Owner:        issue #NNN
-// Remove after: 2026-09-30
+// Remove after: YYYY-MM-DD
 // Read-only:    yes
 ```
 

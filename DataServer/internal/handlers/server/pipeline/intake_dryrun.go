@@ -7,7 +7,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"velox-shared/contract"
 	"velox-shared/payload"
 )
 
@@ -16,18 +15,16 @@ import (
 // projection the real intake would run, then reports what the worker
 // would compile — without creating forwardings, jobs, or tasks.
 //
-// It exists so a creator can catch declaration bugs (kind="clip" without
-// a clip asset, or audio tracks that cannot cover the timeline) in one second
-// instead of after a full render. Every number here is derived from the
-// same canonical scene parsing the resolver consumes.
+// It exists so a creator can catch audio-coverage failures before dispatch.
+// Every number here is derived from the same V2 payload projection consumed
+// by the worker.
 type IntakeDryRunSummary struct {
-	Scenes              int      `json:"scenes"`
-	DeclaredDurationS   float64  `json:"declared_duration_s"`
-	ClipScenes          int      `json:"clip_scenes"`
-	StockScenes         int      `json:"stock_scenes"`
-	VoiceoverScenes     int      `json:"voiceover_scenes"`
-	KindClipWithoutClip []string `json:"kind_clip_without_clip"`
-	ClipAudioTracks     int      `json:"clip_audio_tracks"`
+	Scenes            int     `json:"scenes"`
+	DeclaredDurationS float64 `json:"declared_duration_s"`
+	ClipScenes        int     `json:"clip_scenes"`
+	StockScenes       int     `json:"stock_scenes"`
+	VoiceoverScenes   int     `json:"voiceover_scenes"`
+	ClipAudioTracks   int     `json:"clip_audio_tracks"`
 	// ClipAudioSelected counts clip scenes listed in
 	// runtime_audio.clip_audio_scene_ids (worker mixes their original
 	// audio with the final narration).
@@ -65,12 +62,10 @@ const (
 	DryRunAudioSilent = "silent"
 )
 
-// SummarizeWorkerPayloadForDryRun builds the dry-run summary from a
-// projected worker payload (the map shape ParseRemotePipelineResult +
-// projection produce). rawPayload is the pre-projection submission map,
-// used only for the soft-deprecation scene scan so both the "scenes"
-// list form and the "scenes_json" encoded form are covered.
-func SummarizeWorkerPayloadForDryRun(workerPayload, rawPayload map[string]interface{}) IntakeDryRunSummary {
+// SummarizeWorkerPayloadForDryRun builds the dry-run summary from the
+// projected V2 worker payload (the map shape ParseRemotePipelineResult +
+// projection produce).
+func SummarizeWorkerPayloadForDryRun(workerPayload map[string]interface{}) IntakeDryRunSummary {
 	summary := IntakeDryRunSummary{
 		CopyOnly: boolField(workerPayload, "copy_only"),
 	}
@@ -88,13 +83,6 @@ func SummarizeWorkerPayloadForDryRun(workerPayload, rawPayload map[string]interf
 		if dryRunHasAsset(scene["stock"]) {
 			summary.StockScenes++
 		}
-	}
-	for _, anomaly := range contract.FindKindClipAnomaliesInPayload(rawPayload) {
-		id := strings.TrimSpace(anomaly.SceneID)
-		if id == "" {
-			id = fmt.Sprintf("index:%d", anomaly.Index)
-		}
-		summary.KindClipWithoutClip = append(summary.KindClipWithoutClip, id)
 	}
 	summary.Overlays = dryRunListLength(workerPayload["overlays"])
 	summary.RuntimeAssets = dryRunListLength(workerPayload["runtime_assets"])
@@ -144,9 +132,6 @@ func SummarizeWorkerPayloadForDryRun(workerPayload, rawPayload map[string]interf
 		})
 	default:
 		summary.AudioCoverage = DryRunAudioSilent
-	}
-	if kindWarnings := sceneKindWarningsForPayload(rawPayload); len(kindWarnings) > 0 {
-		summary.Warnings = append(summary.Warnings, kindWarnings...)
 	}
 	return summary
 }

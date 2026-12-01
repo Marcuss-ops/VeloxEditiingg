@@ -139,8 +139,8 @@ func (h *Handlers) WithAssetService(svc *voiceoverassets.AssetService) *Handlers
 	return h
 }
 
-// WithStockFolderLister wires the Drive capability used to expand a single
-// folder-backed stock reference into its video files at creator intake.
+// WithStockFolderLister wires the Drive capability used to snapshot V2
+// stock_pool members during canonical job intake.
 func (h *Handlers) WithWorkerRegistry(registry *workers.Registry) *Handlers {
 	h.workerRegistry = registry
 	return h

@@ -18,11 +18,10 @@ type renderInputDiagnostic struct {
 	Overlays                int
 	CopyOnly                bool
 	RuntimeAssetsPending    bool
-	// KindClipWithoutClip counts scenes declared kind="clip" without a
-	// clip asset. The worker compiles them as mute stock backgrounds
-	// (soft-deprecated at intake since 2026-10-02; see
-	// shared/contract/scene_kind_clip.go). Non-zero here on a legacy
-	// job means testimony audio never reached the montage.
+	// KindClipWithoutClip counts legacy persisted scenes declared
+	// kind="clip" without a clip asset. The worker compiles these historical
+	// records as mute stock backgrounds, so testimony audio never reached the
+	// montage. Current Master intake rejects legacy scene arrays.
 	KindClipWithoutClip int
 	// ClipAudioSelected counts scenes carrying a clip asset that are
 	// listed in runtime_audio.clip_audio_scene_ids: the worker mixes

@@ -136,19 +136,17 @@ The master returns `202 Accepted` after the payload has been converted and queue
 
 A syntactically valid but incomplete creator payload returns `422 Unprocessable Entity` and is not written as a Job.
 
-A syntactically valid payload carrying a soft-deprecated scene
-declaration returns `202 Accepted` **plus** a `warnings[]` entry
-(`code: "kind_clip_without_clip_asset"`, affected `scene_ids`,
-`sunset` date) — see "Scene declaration contract" below. The job is
-created normally; the warning tells the generator what to fix before
-the sunset hard-rejection.
+Legacy `scenes` authoring input is rejected with `422` and
+`legacy_scene_input_removed`. CreatorPush requires the producer-compiled
+V2 plan and does not expand or list Drive folders from rejected legacy
+scene data. The old scene-kind warning and sunset telemetry were removed
+because no accepted intake path could emit them.
 
 ## Scene declaration contract: `kind`, `clip`, `stock`, and final audio
 
-> Authority: `shared/contract/scene_kind_clip.go` (soft-deprecation +
-> sunset), worker `RemoteCodex/native/worker-agent-go/pkg/video/pipelines/clips/scene_timeline.go`
-> (render behavior). This section is the narrative; the code is the
-> source of truth.
+> Authority: worker `RemoteCodex/native/worker-agent-go/pkg/video/pipelines/clips/scene_timeline.go`
+> (render behavior). These are worker-level semantics; legacy scene arrays
+> are not accepted by the current CreatorPush intake.
 
 The worker **ignores the informational `kind` field** and renders purely
 from the `clip` / `stock` fields:
@@ -166,17 +164,10 @@ with the asset in `stock`):
    The scene compiles as a mute stock background and testimony audio
    can never reach the montage, while the transfer itself stays
    intact (the MP4 verifies fine — it faithfully contains the wrong
-   montage). Since 2026-10-02 this shape is **soft-deprecated**: the
-   intake still accepts the payload but records
-   `pipeline_intake_scene_warnings_total{path,reason="kind_clip_without_clip_asset"}`,
-   logs a WARN with the affected `scene_id`s, and echoes a `warnings[]`
-   entry (with `sunset: "2026-11-15"`) in the 202 envelope. After the
-   sunset date the same shape is rejected with 422. Background scenes
-   must use `kind: "stock"`; testimony scenes must carry
+   montage). Current Master intake rejects legacy scene arrays before
+   they can reach the worker. Background scenes must use `kind: "stock"`;
+   testimony scenes must carry
    `clip: {url, ...}` with `duration_ms` equal to the scene window.
-   Validate before submitting with `POST .../creator/jobs?dry_run=true`
-   (or `POST .../jobs?dry_run=true`): the `kind_clip_without_clip`
-   list in the summary shows exactly what would warn.
 
 2. **Testimony audio needs both the `clip` object and selection.**
    When `runtime_audio` carries the final narration mix, only scenes
