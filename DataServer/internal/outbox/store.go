@@ -68,6 +68,9 @@ func (s *Store) Insert(ctx context.Context, txn Executor, p InsertParams) (strin
 	if p.EventType == "" || p.AggregateType == "" || p.AggregateID == "" {
 		return "", ErrInvalidEvent
 	}
+	if isAuditOnlyEventType(EventType(p.EventType)) {
+		return "", fmt.Errorf("outbox: audit-only event %q must use InsertAuditTx", p.EventType)
+	}
 	if len(p.Payload) == 0 {
 		p.Payload = []byte("{}")
 	}

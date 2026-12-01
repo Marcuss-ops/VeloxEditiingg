@@ -306,6 +306,24 @@ func TestOutbox_Insert_RejectsMissingFields(t *testing.T) {
 	}
 }
 
+func TestOutbox_Insert_RejectsAuditOnlyTypes(t *testing.T) {
+	store := newTestStore(t)
+	for _, eventType := range outbox.KnownAuditEventTypes() {
+		if _, err := store.Insert(context.Background(), nil, outbox.InsertParams{
+			AggregateType: "task", AggregateID: "task-1", EventType: string(eventType),
+		}); err == nil {
+			t.Errorf("Insert(%s) accepted an audit-only type as PENDING", eventType)
+		}
+	}
+	var count int
+	if err := store.DB.QueryRow(`SELECT COUNT(*) FROM outbox_events WHERE status='PENDING'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("audit-only Insert created %d claimable rows", count)
+	}
+}
+
 // ── 4. Concurrent claim: each row claimed/dispatched exactly once ─────────
 //
 // Important cleanup note: t.Cleanup runs registrations in LIFO order, so
