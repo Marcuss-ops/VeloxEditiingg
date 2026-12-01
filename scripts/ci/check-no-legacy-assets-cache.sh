@@ -7,14 +7,13 @@
 # after the canonical VELOX_STATE_DIR cut-over. This script grep-fails
 # if the path re-appears in any non-documentd source file.
 #
-# Allowlist:
+# Allowlist (exact paths; docs are excluded as documentation):
 #   - cleanup_worker.yml + RemoteCodex/scripts/cleanup-worker.sh
 #     (transitional scrub is the only sanctioned use)
 #   - pkg/doctor/state_dir_validator.go + state_dir_test.go
 #     (the deprecation warning explicitly references the legacy path
 #     so operators can recognise it during migration)
-#   - DataServer/data/ansible/templates/velox-server.env.j2 (env docs)
-#   - docs/* (canonical-purity documentation)
+#   - docs/** (canonical-purity documentation)
 #
 # Run: ./scripts/ci/check-no-legacy-assets-cache.sh
 # Exit codes:
@@ -27,61 +26,29 @@ LEGACY="/app/RemoteCodex/assets_cache"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-ALLOWLIST=(
-  "DataServer/data/ansible/playbooks/cleanup_worker.yml"
-  "RemoteCodex/scripts/cleanup-worker.sh"
-  "RemoteCodex/native/worker-agent-go/pkg/doctor/state_dir_validator.go"
-  "RemoteCodex/native/worker-agent-go/pkg/doctor/state_dir_test.go"
-  "scripts/ci/check-no-legacy-assets-cache.sh"
-  "docs/100-percent-plan/"
-  "docs/worker_deployment.md"
-)
-
-# Build grep exclusions from the allowlist.
-EXCLUDES=()
-for entry in "${ALLOWLIST[@]}"; do
-  case "$entry" in
-    *.go|*.sh|*.yml|*.md)
-      EXCLUDES+=("--exclude=$(basename "$entry")")
-      ;;
-  esac
-  EXCLUDES+=("--exclude-dir=$(dirname "$entry")")
-done
-
-# Normalise allowlist entries into grep-friendly excludes.
-GREP_ARGS=(
-  --line-number
-  --recursive
-  --fixed-strings
-  --exclude-dir=.git
-  --exclude-dir=node_modules
-  --exclude-dir=docs
-  --exclude=cleanup_worker.yml
-  --exclude=cleanup-worker.sh
-  --exclude=state_dir_validator.go
-  --exclude=state_dir_test.go
-  --exclude=check-no-legacy-assets-cache.sh
-)
-
-found=0
 echo "[check-no-legacy-assets-cache] scanning for $LEGACY (allowlist applied)…"
 
-# Hit . (the entire repo) but exclude docs/ + the allowlist explicitly.
-matches="$(grep "${GREP_ARGS[@]}" "$LEGACY" . 2>/dev/null || true)"
+# Scan tracked inputs and exclude only the documented paths. Pathspecs keep
+# an unrelated file with the same basename inside the gate's scope.
+matches="$(git grep -nF "$LEGACY" -- \
+  . \
+  ':!docs/**' \
+  ':!DataServer/data/ansible/playbooks/cleanup_worker.yml' \
+  ':!RemoteCodex/scripts/cleanup-worker.sh' \
+  ':!RemoteCodex/native/worker-agent-go/pkg/doctor/state_dir_validator.go' \
+  ':!RemoteCodex/native/worker-agent-go/pkg/doctor/state_dir_test.go' \
+  ':!scripts/ci/check-no-legacy-assets-cache.sh' 2>/dev/null || true)"
 
 if [ -n "$matches" ]; then
-  echo "FAIL: $LEGACY referenced outside the Step 6/8 allowlist:"
+  echo "FAIL: $LEGACY referenced outside the exact-path allowlist:"
   echo
   echo "$matches"
   echo
-  echo "If this is intentional, add the file to the allowlist in"
-  echo "scripts/ci/check-no-legacy-assets-cache.sh AND justify in"
-  echo "the commit message. Otherwise, move the reference under"
+  echo "If this is intentional, add the exact path to the exclusions in"
+  echo "scripts/ci/check-no-legacy-assets-cache.sh with a justification."
+  echo "Otherwise, move the reference under"
   echo "\$VELOX_STATE_DIR (default /var/lib/velox/worker)."
-  found=1
+  exit 1
 fi
 
-if [ "$found" -eq 0 ]; then
-  echo "[check-no-legacy-assets-cache] OK"
-fi
-exit $found
+echo "[check-no-legacy-assets-cache] OK"
