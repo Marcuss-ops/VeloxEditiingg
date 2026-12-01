@@ -23,6 +23,16 @@ import (
 	"velox-worker-agent/pkg/video/plan"
 )
 
+func TestDecodeCompiledPlanV2_RejectsLegacyNonV2Envelope(t *testing.T) {
+	_, err := decodeCompiledPlanV2(executor.TaskSpec{
+		ExecutorID: VideoAssembleCopyID,
+		Payload:    map[string]interface{}{"job_id": "legacy-job"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "compiled plan JSON must be present") {
+		t.Fatalf("non-V2 envelope error = %v, want fail-closed missing-plan error", err)
+	}
+}
+
 func TestValidateBindingRequiresAuthenticatedSparseRanges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "source.mp4")
 	data := []byte("sparse-file-layout")

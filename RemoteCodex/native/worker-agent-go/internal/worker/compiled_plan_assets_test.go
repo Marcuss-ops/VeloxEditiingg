@@ -25,6 +25,14 @@ import (
 	"velox-worker-agent/pkg/logger"
 )
 
+func TestResolveCompiledRenderPlanAssets_RejectsNonV2Envelope(t *testing.T) {
+	w := &Worker{}
+	_, err := w.resolveCompiledRenderPlanAssets(context.Background(), "legacy-job", map[string]interface{}{"job_id": "legacy-job"})
+	if err == nil || !strings.Contains(err.Error(), "plan is required") {
+		t.Fatalf("non-V2 envelope error = %v, want fail-closed missing-plan error", err)
+	}
+}
+
 func TestResolveCompiledRenderPlanAssets_UsesCommonResolverForEveryAsset(t *testing.T) {
 	assets := map[string][]byte{
 		"v2-video": []byte("prepared-video-bytes"),
