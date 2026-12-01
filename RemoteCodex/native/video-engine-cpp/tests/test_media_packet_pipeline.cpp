@@ -1,6 +1,7 @@
 #include "velox/services/file_utils.hpp"
 #include "velox/services/io_counters.hpp"
 #include "velox/services/media_packet_pipeline.hpp"
+#include "velox/services/media_packet_components.hpp"
 #include "velox/services/media_probe.hpp"
 
 extern "C" {
@@ -236,6 +237,23 @@ int main() {
     expect(makeMuxedVideo(video, audio, videoWithAudio),
            "video-with-audio fixture can be created");
     expect(makeBFrameVideo(bframeVideo), "B-frame fixture can be created");
+
+    {
+        velox::media::packet::InputSessionRegistry registry;
+        std::string sessionError;
+        registry.retainUse(video);
+        auto* session = registry.resolve(video, sessionError);
+        expect(session != nullptr && session->demuxer().isOpen(),
+               "registered cursor use opens its input session");
+        expect(registry.releaseUse(video), "last cursor use releases its session");
+        expect(session != nullptr && !session->demuxer().isOpen(),
+               "last cursor use closes the demuxer before attempt teardown");
+        registry.retainUse(video);
+        session = registry.resolve(video, sessionError);
+        expect(session != nullptr && session->demuxer().isOpen(),
+               "a later registered use can reopen a released session");
+        expect(registry.releaseUse(video), "reopened session use is released");
+    }
 
     // The worker's verified cache contract can arrive either as the source
     // path (the normal resolver output) or as cache_key pointing directly at

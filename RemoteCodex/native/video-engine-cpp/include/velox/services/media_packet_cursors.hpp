@@ -25,6 +25,7 @@ struct CursorSegment {
     bool legacy_required{false};
     const MediaSignature* target_signature{nullptr};
     bool validated{false};
+    bool use_released{false};
 };
 
 class VideoTimelineCursor {

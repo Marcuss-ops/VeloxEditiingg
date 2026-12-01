@@ -127,6 +127,7 @@ public:
                                       int64_t source_in_us,
                                       std::string& error);
     FinalAudioMetadata finalAudioMetadata(int stream_index) const;
+    void closeResources();
 
     Demuxer& demuxer() { return demuxer_; }
     const std::filesystem::path& path() const { return path_; }
@@ -148,6 +149,8 @@ public:
     };
 
     InputSession* resolve(const std::filesystem::path& path, std::string& error);
+    void retainUse(const std::filesystem::path& path);
+    bool releaseUse(const std::filesystem::path& path);
 
     ~InputSessionRegistry();
 
@@ -178,6 +181,7 @@ private:
 
     std::map<std::string, std::unique_ptr<InputSession>> sessions_;
     std::map<std::string, std::shared_ptr<OpenState>> pending_opens_;
+    std::map<std::string, std::size_t> remaining_uses_;
     std::mutex open_mutex_;
     std::condition_variable open_ready_;
     std::deque<OpenTask> open_tasks_;

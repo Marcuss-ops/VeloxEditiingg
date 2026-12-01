@@ -91,6 +91,10 @@ InputSession* InputSessionRegistry::resolve(const fs::path& path, std::string& e
     }
     auto existing = sessions_.find(key);
     if (existing != sessions_.end()) {
+        if (!existing->second->demuxer().isOpen() &&
+            !existing->second->open(path, error)) {
+            return nullptr;
+        }
         return existing->second.get();
     }
     auto session = std::make_unique<InputSession>();
@@ -100,6 +104,22 @@ InputSession* InputSessionRegistry::resolve(const fs::path& path, std::string& e
     InputSession* result = session.get();
     sessions_.emplace(key, std::move(session));
     return result;
+}
+
+void InputSessionRegistry::retainUse(const fs::path& path) {
+    ++remaining_uses_[path.lexically_normal().string()];
+}
+
+bool InputSessionRegistry::releaseUse(const fs::path& path) {
+    const std::string key = path.lexically_normal().string();
+    const auto use = remaining_uses_.find(key);
+    if (use == remaining_uses_.end() || use->second == 0) return false;
+    if (--use->second != 0) return true;
+    remaining_uses_.erase(use);
+    pending_opens_.erase(key);
+    const auto session = sessions_.find(key);
+    if (session != sessions_.end()) session->second->closeResources();
+    return true;
 }
 
 InputSession* InputSessionRegistry::waitForPending(const std::string& key,
@@ -185,6 +205,12 @@ bool InputSession::open(const fs::path& path, std::string& error,
     }
     path_ = path;
     return true;
+}
+
+void InputSession::closeResources() {
+    demuxer_.close();
+    path_.clear();
+    keyframe_decisions_.clear();
 }
 
 FinalAudioMetadata InputSession::finalAudioMetadata(int stream_index) const {
@@ -335,8 +361,9 @@ bool InputSession::sourceWindowStartsOnKeyframe(int input_stream_index,
 bool InputSessionRegistry::preopenAsync(OpenRequest request) {
     constexpr std::size_t k_open_workers = 2;
     const std::string key = request.path.lexically_normal().string();
-    if (pending_opens_.find(key) != pending_opens_.end() ||
-        sessions_.find(key) != sessions_.end()) return true;
+    if (pending_opens_.find(key) != pending_opens_.end()) return true;
+    auto existing = sessions_.find(key);
+    if (existing != sessions_.end() && existing->second->demuxer().isOpen()) return true;
     // Reuse a tiny attempt-scoped pool: look-ahead can overlap video and
     // audio opens without creating a thread per path or joining at a segment
     // boundary. The registry drains queued opens before the pool is destroyed.
@@ -347,9 +374,14 @@ bool InputSessionRegistry::preopenAsync(OpenRequest request) {
         }
     }
 
-    auto session = std::make_unique<InputSession>();
-    InputSession* session_ptr = session.get();
-    sessions_.emplace(key, std::move(session));
+    InputSession* session_ptr = nullptr;
+    if (existing != sessions_.end()) {
+        session_ptr = existing->second.get();
+    } else {
+        auto session = std::make_unique<InputSession>();
+        session_ptr = session.get();
+        sessions_.emplace(key, std::move(session));
+    }
     auto state = std::make_shared<OpenState>();
     pending_opens_.emplace(key, state);
     {

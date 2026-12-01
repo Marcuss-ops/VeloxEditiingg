@@ -446,6 +446,9 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
                 ? &*plan.video_target_signature : nullptr,
             .validated = segment.session != nullptr,
         });
+        if (videoSegments.back().registry != nullptr) {
+            videoSegments.back().registry->retainUse(videoSegments.back().path);
+        }
     }
     packet::TimestampState videoState;
     packet::VideoTimelineCursor video(std::move(videoSegments), videoState);
@@ -467,6 +470,9 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
                     ? &*plan.audio_target_signature : nullptr,
                 .validated = segment.session != nullptr,
             });
+            if (audioSegments.back().registry != nullptr) {
+                audioSegments.back().registry->retainUse(audioSegments.back().path);
+            }
         }
     }
     if (plan.audio) {
@@ -484,6 +490,9 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
                 ? &*plan.audio_target_signature : nullptr,
             .validated = true,
         });
+        if (audioSegments.back().registry != nullptr) {
+            audioSegments.back().registry->retainUse(audioSegments.back().path);
+        }
     }
     packet::TimestampState audioState;
     packet::AudioTimelineCursor audio(std::move(audioSegments), audioState);

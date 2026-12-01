@@ -56,6 +56,16 @@ bool prepareSegment(CursorSegment& segment, std::string& error) {
     return true;
 }
 
+bool releaseSegmentUse(CursorSegment& segment, std::string& error) {
+    if (segment.use_released || segment.registry == nullptr) return true;
+    if (!segment.registry->releaseUse(segment.path)) {
+        error = "cursor input session use was not registered for " + segment.path;
+        return false;
+    }
+    segment.use_released = true;
+    return true;
+}
+
 bool fill(PendingPacket& pending, AVPacket& scratch, const CursorSegment& segment,
           TimestampState& state, AVPacket* lastVideo, bool* haveLast,
           PacketRewriteDecision* decision, std::string& error) {
@@ -140,6 +150,7 @@ bool VideoTimelineCursor::readCurrent(std::string& error) {
         if (tail_extension_active_) {
             if (emitTailPacket(error)) return true;
             if (!error.empty()) return false;
+            if (!releaseSegmentUse(segment, error)) return false;
             ++segment_index_;
             if (segment_index_ < segments_.size() && !loadNextSegment(error)) return false;
             continue;
@@ -179,6 +190,7 @@ bool VideoTimelineCursor::readCurrent(std::string& error) {
                 if (!error.empty()) return false;
             }
         }
+        if (!releaseSegmentUse(segment, error)) return false;
         ++segment_index_;
         if (segment_index_ < segments_.size() && !loadNextSegment(error)) return false;
     }
@@ -234,6 +246,7 @@ bool AudioTimelineCursor::readCurrent(std::string& error) {
                 after_window = true;
             }
         }
+        if (!releaseSegmentUse(segment, error)) return false;
         ++segment_index_;
         if (segment_index_ < segments_.size() && !loadNextSegment(error)) return false;
     }
