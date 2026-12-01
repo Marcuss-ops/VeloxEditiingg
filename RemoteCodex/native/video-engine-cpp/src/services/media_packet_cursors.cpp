@@ -126,9 +126,8 @@ bool VideoTimelineCursor::loadNextSegment(std::string& error) {
     auto& segment = segments_[segment_index_];
     if (segment.registry != nullptr && segment_index_ + 1 < segments_.size()) {
         const auto& next = segments_[segment_index_ + 1];
-        std::string prefetch_error;
         segment.registry->preopenAsync(
-            {{next.path, next.metadata_certified}}, prefetch_error);
+            {next.path, next.metadata_certified});
     }
     if (!prepareSegment(segment, error)) return false;
     if (!segment.session->demuxer().seekToTimestampUs(segment.stream_index, segment.source_in_us, error)) return false;
@@ -206,9 +205,8 @@ bool AudioTimelineCursor::loadNextSegment(std::string& error) {
     auto& segment = segments_[segment_index_];
     if (segment.registry != nullptr && segment_index_ + 1 < segments_.size()) {
         const auto& next = segments_[segment_index_ + 1];
-        std::string prefetch_error;
         segment.registry->preopenAsync(
-            {{next.path, next.metadata_certified}}, prefetch_error);
+            {next.path, next.metadata_certified});
     }
     if (!prepareSegment(segment, error)) return false;
     return segment.session->demuxer().seekToTimestampUs(segment.stream_index, segment.source_in_us, error);

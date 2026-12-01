@@ -153,8 +153,7 @@ public:
     // Starts bounded background opens and returns without waiting for the
     // batch. resolve() waits only for the requested path. This is the
     // open-ahead half of the streaming open->mux pipeline.
-    bool preopenAsync(const std::vector<OpenRequest>& requests,
-                      std::string& error);
+    bool preopenAsync(const OpenRequest& request);
 
 private:
     struct OpenState {

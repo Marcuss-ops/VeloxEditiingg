@@ -298,73 +298,35 @@ bool InputSession::sourceWindowStartsOnKeyframe(int input_stream_index,
     return found;
 }
 
-bool InputSessionRegistry::preopenAsync(
-    const std::vector<InputSessionRegistry::OpenRequest>& requests,
-    std::string& error) {
+bool InputSessionRegistry::preopenAsync(const OpenRequest& request) {
     constexpr std::size_t k_max_concurrent_opens = 8;
-    struct OpenTask {
-        OpenRequest request;
-        InputSession* session{nullptr};
-        std::shared_ptr<OpenState> state;
-    };
-    std::vector<OpenRequest> unique;
-    std::map<std::string, std::size_t> indices;
-    unique.reserve(requests.size());
-    for (const auto& request : requests) {
-        const std::string key = request.path.lexically_normal().string();
-        if (pending_opens_.find(key) != pending_opens_.end() ||
-            sessions_.find(key) != sessions_.end()) continue;
-        const auto [it, inserted] = indices.emplace(key, unique.size());
-        if (!inserted) {
-            // One path may be reused by a certified video and an
-            // uncertified audio use. The conservative result is a full probe.
-            unique[it->second].metadata_certified =
-                unique[it->second].metadata_certified && request.metadata_certified;
-            continue;
-        }
-        unique.push_back(request);
-    }
-    if (unique.empty()) return true;
+    const std::string key = request.path.lexically_normal().string();
+    if (pending_opens_.find(key) != pending_opens_.end() ||
+        sessions_.find(key) != sessions_.end()) return true;
     // Cursor look-ahead normally adds one short-lived worker at a time. Keep
     // completed joinable workers bounded too; this permits video and audio
     // look-ahead to overlap without ever growing an unbounded thread pool.
-    if (open_workers_.size() + unique.size() > k_max_concurrent_opens) {
+    if (open_workers_.size() + 1 > k_max_concurrent_opens) {
         joinOpenWorkers();
     }
 
-    auto tasks = std::make_shared<std::vector<OpenTask>>();
-    tasks->reserve(unique.size());
-    for (const auto& request : unique) {
-        const std::string key = request.path.lexically_normal().string();
-        auto session = std::make_unique<InputSession>();
-        InputSession* session_ptr = session.get();
-        sessions_.emplace(key, std::move(session));
-        auto state = std::make_shared<OpenState>();
-        pending_opens_.emplace(key, state);
-        tasks->push_back(OpenTask{request, session_ptr, std::move(state)});
-    }
-    const std::size_t worker_count = std::min(k_max_concurrent_opens, tasks->size());
-    auto next = std::make_shared<std::atomic<std::size_t>>(0);
-    for (std::size_t worker_index = 0; worker_index < worker_count; ++worker_index) {
-        open_workers_.emplace_back([tasks, next]() {
-            while (true) {
-                const std::size_t index = next->fetch_add(1, std::memory_order_relaxed);
-                if (index >= tasks->size()) return;
-                auto& task = (*tasks)[index];
-                std::string task_error;
-                const bool success = task.session->open(
-                    task.request.path, task_error,
-                    task.request.metadata_certified);
-                {
-                    std::lock_guard<std::mutex> lock(task.state->mutex);
-                    task.state->success = success;
-                    task.state->error = std::move(task_error);
-                    task.state->done = true;
-                }
-                task.state->ready.notify_all();
-            }
-        });
-    }
+    auto session = std::make_unique<InputSession>();
+    InputSession* session_ptr = session.get();
+    sessions_.emplace(key, std::move(session));
+    auto state = std::make_shared<OpenState>();
+    pending_opens_.emplace(key, state);
+    open_workers_.emplace_back([request, session_ptr, state]() {
+        std::string task_error;
+        const bool success = session_ptr->open(
+            request.path, task_error, request.metadata_certified);
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->success = success;
+            state->error = std::move(task_error);
+            state->done = true;
+        }
+        state->ready.notify_all();
+    });
     return true;
 }
 
