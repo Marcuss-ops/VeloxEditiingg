@@ -402,21 +402,22 @@ func TestReconcile_FenceExpired_DetectedOnWorkerDrain(t *testing.T) {
 // 9. outbox_pending_too_long
 // ────────────────────────────────────────────────────────────────────────
 
-func TestReconcile_OutboxPendingTooLong_DetectedOnStaleOutbox(t *testing.T) {
+func TestReconcile_OutboxPendingTooLong_AuditOnlyEventsAreNotClaimable(t *testing.T) {
 	db, sup, m := setupReconcileDB(t)
 	seedReconcileAttempt(t, db, "c-ob", "t-ob", "a-ob", "COMMITTED", -1*time.Hour)
 	seedReconcileTask(t, db, "t-ob", "a-ob", "SUCCEEDED", "lease-1", 5*time.Minute)
 	seedReconcileWorker(t, db, "worker-1")
 
-	// Insert a stale outbox_events PENDING row.
+	// Durable completion facts are audit-only and the production reconciler
+	// records them as PROCESSED. The guard migration rejects claimable rows.
 	old := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339Nano)
 	_, err := db.Exec(`
 		INSERT INTO outbox_events (
 			event_id, aggregate_type, aggregate_id, event_type, payload_json,
-			status, available_at, attempt_count, created_at
+			status, available_at, processed_at, attempt_count, created_at
 		) VALUES ('ob-1', 'task', 't-ob', 'commit_protocol.committed',
-		          '{"commit_id":"c-ob"}', 'PENDING', ?, 0, ?)`,
-		old, old,
+		          '{"commit_id":"c-ob"}', 'PROCESSED', ?, ?, 0, ?)`,
+		old, old, old,
 	)
 	if err != nil {
 		t.Fatalf("seed outbox: %v", err)
@@ -425,9 +426,9 @@ func TestReconcile_OutboxPendingTooLong_DetectedOnStaleOutbox(t *testing.T) {
 	sup.TickOnce(context.Background(), time.Now().UTC())
 
 	calls, _ := m.snapshot()
-	if !hasReconcileCall(calls, CaseOutboxPendingTooLong, ActionNoop) &&
-		!hasReconcileCall(calls, CaseOutboxPendingTooLong, ActionTransition) {
-		t.Errorf("missing outbox_pending_too_long call: %+v", calls)
+	if hasReconcileCall(calls, CaseOutboxPendingTooLong, ActionNoop) ||
+		hasReconcileCall(calls, CaseOutboxPendingTooLong, ActionTransition) {
+		t.Errorf("processed audit-only event was reported as pending: %+v", calls)
 	}
 }
 
