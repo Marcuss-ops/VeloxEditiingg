@@ -264,6 +264,7 @@ func (t *GRPCStreamTransport) recvLoop() {
 // The ControlMessage.TypedPayload contains a typed proto message (e.g. *pb.TaskAccepted)
 // that messageToEnvelope wraps in a WorkerToMasterEnvelope.
 func (t *GRPCStreamTransport) Send(ctx context.Context, msg controltransport.ControlMessage) error {
+	waitStarted := time.Now()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -271,6 +272,7 @@ func (t *GRPCStreamTransport) Send(ctx context.Context, msg controltransport.Con
 		return controltransport.ErrTransportClosed
 	case t.sendSlot <- struct{}{}:
 	}
+	slotWait := time.Since(waitStarted)
 	defer func() { <-t.sendSlot }()
 
 	t.mu.Lock()
@@ -290,7 +292,13 @@ func (t *GRPCStreamTransport) Send(ctx context.Context, msg controltransport.Con
 	// gRPC Send uses the stream context. A timed-out in-flight write
 	// invalidates the stream so the worker can reconnect and replay.
 	stop := context.AfterFunc(ctx, cancel)
+	sendStarted := time.Now()
 	err := stream.Send(t.messageToEnvelope(msg))
+	sendTime := time.Since(sendStarted)
+	if slotWait >= time.Second || sendTime >= time.Second {
+		log.Printf("[GRPC-TRANSPORT] slow send for worker %s: type=%s slot_wait_ms=%d stream_send_ms=%d",
+			t.workerID, msg.Type, slotWait.Milliseconds(), sendTime.Milliseconds())
+	}
 	if !stop() {
 		return ctx.Err()
 	}

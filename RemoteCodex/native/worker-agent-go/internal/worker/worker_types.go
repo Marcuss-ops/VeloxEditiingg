@@ -164,21 +164,28 @@ type ExitFunc func(int)
 // first releasing the higher lock.
 //
 //  1. assetManagerMu
-//  2. cacheResolverMu
-//  3. transportMu
-//  4. assetProgressSendMu
-//  5. preparedEvidenceMu
-//  6. finalManifestMu
-//  7. assetIntegrityMu
-//  8. mu (status / heartbeatWake / jobDone)
-//  9. connStateMu
 //
-// 10. commandMu
-// 11. pendingTasksMu
-// 12. activeTaskLeasesMu
-// 13. pendingArtifactAcksMu
-// 14. activeTasksMu (also guards taskIDsByJob / activeRender counters)
-// 15. recentLogBuffer.mu (leaf, never held with Worker locks)
+//  2. cacheResolverMu
+//
+//  3. transportMu
+//
+//  4. preparedEvidenceMu
+//
+//  5. finalManifestMu
+//
+//  6. assetIntegrityMu
+//
+//  7. mu (status / heartbeatWake / jobDone)
+//
+//  8. connStateMu
+//
+//  9. commandMu
+//
+// 10. pendingTasksMu
+// 11. activeTaskLeasesMu
+// 12. pendingArtifactAcksMu
+// 13. activeTasksMu (also guards taskIDsByJob / activeRender counters)
+// 14. recentLogBuffer.mu (leaf, never held with Worker locks)
 //
 // ActiveTasksMu is the most contended leaf for dispatch; keep
 // critical sections short and never nest it inside transportMu
@@ -212,12 +219,11 @@ type Worker struct {
 	// the worker-lifetime Prometheus view are both fed from one
 	// RecordResolution call per resolved asset. Rebuilt after Stop() nils
 	// the manager.
-	cacheResolver       *downloader.CacheResolver
-	cacheResolverMu     sync.Mutex
-	transportMu         sync.RWMutex
-	assetProgressQueue  chan assetProgressEnvelope
-	assetProgressSendMu sync.Mutex
-	assetProgressOnce   sync.Once
+	cacheResolver      *downloader.CacheResolver
+	cacheResolverMu    sync.Mutex
+	transportMu        sync.RWMutex
+	assetProgressQueue chan assetProgressEnvelope
+	assetProgressOnce  sync.Once
 	// futureAssetController reconciles master snapshots only. It deliberately
 	// does not own downloads; future prefetch will call the existing resolver
 	// after reservation/budget gates are wired.

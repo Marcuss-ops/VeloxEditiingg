@@ -104,6 +104,10 @@ type assetProgressEnvelope struct {
 	message *pb.AssetDownloadProgress
 }
 
+// Diagnostic progress must not hold the transport's single send slot
+// indefinitely while lease renewals and heartbeats are waiting.
+const assetProgressSendTimeout = 5 * time.Second
+
 func (w *Worker) enqueueAssetProgress(message *pb.AssetDownloadProgress) {
 	if w == nil || message == nil {
 		return
@@ -138,9 +142,9 @@ func (w *Worker) assetProgressSender() {
 			if transport == nil {
 				continue
 			}
-			w.assetProgressSendMu.Lock()
-			err := transport.Send(context.Background(), controltransport.NewTypedMessage(controltransport.MsgAssetDownloadProgress, w.config.WorkerID, w.config.ProtocolVersion, envelope.message))
-			w.assetProgressSendMu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), assetProgressSendTimeout)
+			err := transport.Send(ctx, controltransport.NewTypedMessage(controltransport.MsgAssetDownloadProgress, w.config.WorkerID, w.config.ProtocolVersion, envelope.message))
+			cancel()
 			if err != nil {
 				w.logger.Warn("[ASSET_PROGRESS] send failed: %v", err)
 			}
