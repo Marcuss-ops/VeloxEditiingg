@@ -94,7 +94,12 @@ func (r *rangeReader) readRemoteAt(offset int64, buf []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+want-1))
+	var rangeHeader [48]byte
+	header := append(rangeHeader[:0], "bytes="...)
+	header = strconv.AppendInt(header, offset, 10)
+	header = append(header, '-')
+	header = strconv.AppendInt(header, offset+want-1, 10)
+	req.Header.Set("Range", string(header))
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return 0, err
