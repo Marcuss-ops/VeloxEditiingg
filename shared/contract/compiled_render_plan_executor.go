@@ -20,6 +20,15 @@ func RequiredVideoAssemblyExecutor(payload map[string]interface{}) string {
 	if strings.TrimSpace(planJSON) == "" || json.Unmarshal([]byte(planJSON), &plan) != nil {
 		return ""
 	}
-	_ = plan // Decoding above is the payload validity check used by routing.
+	return RequiredVideoAssemblyExecutorForPlan(&plan)
+}
+
+// RequiredVideoAssemblyExecutorForPlan returns the canonical route for an
+// already-decoded plan. Typed boundary validators can reuse their decoded
+// value instead of parsing the same JSON a second time.
+func RequiredVideoAssemblyExecutorForPlan(plan *CompiledRenderPlanV2) string {
+	if plan == nil {
+		return ""
+	}
 	return VideoAssemblyCopyExecutorID
 }

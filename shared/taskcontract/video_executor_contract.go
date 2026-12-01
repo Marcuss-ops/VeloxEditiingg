@@ -117,10 +117,11 @@ func (c videoAssemblyContract) Validate(spec TaskInput) error {
 	if strings.TrimSpace(planJSON) == "" {
 		return fmt.Errorf("%s: compiled render plan is required", c.executorID)
 	}
-	if _, err := contract.DecodeCompiledRenderPlanV2([]byte(planJSON)); err != nil {
+	plan, err := contract.DecodeCompiledRenderPlanV2([]byte(planJSON))
+	if err != nil {
 		return fmt.Errorf("%s: invalid compiled render plan: %w", c.executorID, err)
 	}
-	got := contract.RequiredVideoAssemblyExecutor(spec.Payload)
+	got := contract.RequiredVideoAssemblyExecutorForPlan(plan)
 	// Keep persisted slice tasks executable during the migration. The router
 	// itself emits copy for every new plan, so this exception cannot create new
 	// slice work.

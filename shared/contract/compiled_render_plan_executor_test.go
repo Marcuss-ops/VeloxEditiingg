@@ -21,3 +21,12 @@ func TestRequiredVideoAssemblyExecutorRoutesFinalizedStockRoleToCopy(t *testing.
 		t.Fatalf("executor = %q, want %q", got, VideoAssemblyCopyExecutorID)
 	}
 }
+
+func TestRequiredVideoAssemblyExecutorForPlanNeedsDecodedPlan(t *testing.T) {
+	if got := RequiredVideoAssemblyExecutorForPlan(nil); got != "" {
+		t.Fatalf("nil plan routes to %q, want no route", got)
+	}
+	if got := RequiredVideoAssemblyExecutorForPlan(&CompiledRenderPlanV2{}); got != VideoAssemblyCopyExecutorID {
+		t.Fatalf("decoded plan routes to %q, want %q", got, VideoAssemblyCopyExecutorID)
+	}
+}
