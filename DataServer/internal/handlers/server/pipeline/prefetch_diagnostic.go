@@ -2,9 +2,7 @@ package pipeline
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -32,7 +30,7 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "job_id_required"})
 			return
 		}
-		if h == nil || h.store == nil || h.store.DB() == nil {
+		if h == nil || h.store == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "prefetch_diagnostic_unavailable"})
 			return
 		}
@@ -46,7 +44,11 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 			return
 		}
 
-		events, _ := h.store.ListJobEvents(jobID, 500)
+		events, err := h.store.ListJobEvents(jobID, 500)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "prefetch_diagnostic_store_failure"})
+			return
+		}
 		chronological := make([]store.JobEvent, len(events))
 		for i := range events {
 			chronological[len(events)-1-i] = events[i]
@@ -54,7 +56,11 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 		dispatchStatus, futurePlan := prefetchStateFromEvents(chronological)
 		issue := prefetchIssueFromEvents(events)
 
-		downloads := h.loadPrefetchDownloads(c.Request.Context(), jobID)
+		downloads, err := h.loadPrefetchDownloads(c.Request.Context(), jobID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "prefetch_diagnostic_store_failure"})
+			return
+		}
 		items := buildPrefetchAssets(job.assets, downloads, events)
 		ready, queued, downloading, failed, notScheduled := prefetchCounts(items)
 
@@ -184,14 +190,7 @@ type prefetchJob struct {
 	assets               []prefetchPayloadAsset
 }
 
-type prefetchPayloadAsset struct {
-	AssetID    string `json:"asset_id"`
-	AssetKey   string `json:"asset_key"`
-	Kind       string `json:"kind"`
-	Role       string `json:"role"`
-	SizeBytes  int64  `json:"size_bytes"`
-	DurationMS int64  `json:"duration_ms"`
-}
+type prefetchPayloadAsset = store.PrefetchDiagnosticAsset
 
 type prefetchDownload struct {
 	state           string
@@ -232,92 +231,46 @@ type prefetchAssetView struct {
 }
 
 func (h *Handlers) loadPrefetchJob(ctx context.Context, jobID string) (*prefetchJob, error) {
-	var (
-		job         prefetchJob
-		startedAt   sql.NullString
-		assignedAt  sql.NullString
-		workerName  sql.NullString
-		requestJSON sql.NullString
-		pending     sql.NullBool
-	)
-	err := h.store.DB().QueryRowContext(ctx,
-		`SELECT status, created_at, started_at, assigned_at, worker_name, request_json,
-		        json_extract(request_json, '$.runtime_assets_pending')
-		   FROM jobs WHERE job_id = ?`, jobID,
-	).Scan(&job.status, &job.createdAt, &startedAt, &assignedAt, &workerName, &requestJSON, &pending)
+	projection, err := h.store.GetPrefetchDiagnosticJob(ctx, jobID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
 		return nil, err
 	}
-	job.startedAt = startedAt.String
-	job.assignedAt = assignedAt.String
-	job.workerName = workerName.String
-	job.runtimeAssetsPending = pending.Bool
-	if requestJSON.Valid {
-		var payload struct {
-			RuntimeAssets []prefetchPayloadAsset `json:"runtime_assets"`
-		}
-		if json.Unmarshal([]byte(requestJSON.String), &payload) == nil {
-			job.assets = payload.RuntimeAssets
-		}
+	if projection == nil {
+		return nil, nil
 	}
-	return &job, nil
+	return &prefetchJob{
+		status: projection.Status, createdAt: projection.CreatedAt,
+		startedAt: projection.StartedAt, assignedAt: projection.AssignedAt,
+		workerName: projection.WorkerName, runtimeAssetsPending: projection.RuntimeAssetsPending,
+		assets: projection.Assets,
+	}, nil
 }
 
-func (h *Handlers) loadPrefetchDownloads(ctx context.Context, jobID string) map[string]prefetchDownload {
+func (h *Handlers) loadPrefetchDownloads(ctx context.Context, jobID string) (map[string]prefetchDownload, error) {
 	out := map[string]prefetchDownload{}
 	// The prefetch manifest addresses assets by content hash while the payload
 	// declares provider ids; asset_identity_catalog is the only join between
 	// the two. Indexing every alias keeps a failed download attributed to the
 	// asset the operator actually submitted.
-	rows, err := h.store.DB().QueryContext(ctx, `
-		SELECT d.asset_id, c.asset_id AS source_asset_id,
-		       d.state, d.attempt, d.bytes_downloaded, d.bytes_total,
-		       d.error_code, d.error_detail, d.worker_id, d.updated_at
-		  FROM job_asset_refs r
-		  JOIN worker_asset_downloads d
-		    ON d.worker_id = r.worker_id AND d.asset_key = r.asset_key
-		  LEFT JOIN asset_identity_catalog c
-		    ON c.sha256 = d.asset_id
-		 WHERE r.job_id = ?
-		 ORDER BY d.updated_at DESC`, jobID)
+	records, err := h.store.ListPrefetchDownloadRecords(ctx, jobID)
 	if err != nil {
-		return out
+		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			assetID         sql.NullString
-			sourceID        sql.NullString
-			state           sql.NullString
-			errorCode       sql.NullString
-			errorDetail     sql.NullString
-			workerID        sql.NullString
-			updatedAt       sql.NullString
-			attempt         sql.NullInt64
-			bytesDownloaded sql.NullInt64
-			bytesTotal      sql.NullInt64
-		)
-		if rows.Scan(&assetID, &sourceID, &state, &attempt, &bytesDownloaded, &bytesTotal,
-			&errorCode, &errorDetail, &workerID, &updatedAt) != nil {
-			continue
-		}
+	for _, record := range records {
 		download := prefetchDownload{
-			state:           strings.ToUpper(strings.TrimSpace(state.String)),
-			attempt:         int(attempt.Int64),
-			bytesDownloaded: bytesDownloaded.Int64,
-			bytesTotal:      bytesTotal.Int64,
-			errorCode:       errorCode.String,
-			errorDetail:     errorDetail.String,
-			workerID:        workerID.String,
-			updatedAt:       updatedAt.String,
+			state:           strings.ToUpper(strings.TrimSpace(record.State)),
+			attempt:         record.Attempt,
+			bytesDownloaded: record.BytesDownloaded,
+			bytesTotal:      record.BytesTotal,
+			errorCode:       record.ErrorCode,
+			errorDetail:     record.ErrorDetail,
+			workerID:        record.WorkerID,
+			updatedAt:       record.UpdatedAt,
 		}
 		for _, key := range []string{
-			assetID.String,
-			sourceID.String,
-			strings.TrimPrefix(assetID.String, "sha256:"),
+			record.AssetID,
+			record.SourceAssetID,
+			strings.TrimPrefix(record.AssetID, "sha256:"),
 		} {
 			key = strings.TrimSpace(key)
 			if key == "" {
@@ -329,7 +282,7 @@ func (h *Handlers) loadPrefetchDownloads(ctx context.Context, jobID string) map[
 			out[key] = download
 		}
 	}
-	return out
+	return out, nil
 }
 
 // buildPrefetchAssets merges the declared payload, the durable download rows and
