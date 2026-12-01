@@ -215,30 +215,79 @@ inline std::string extractJsonString(const std::string& json, const std::string&
     return raw;
 }
 
-inline std::string unescapeJsonString(std::string s) {
-    std::string out;
-    out.reserve(s.size());
-    bool escape = false;
-    for (char c : s) {
-        if (escape) {
-            switch (c) {
-                case 'n': out.push_back('\n'); break;
-                case 't': out.push_back('\t'); break;
-                case 'r': out.push_back('\r'); break;
-                case '"': out.push_back('"'); break;
-                case '\\': out.push_back('\\'); break;
-                default: out.push_back(c); break;
+inline bool decodeJsonEscapes(const std::string& raw, std::string& out) {
+    out.clear();
+    out.reserve(raw.size());
+    auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    auto codeUnit = [&](size_t& pos, uint32_t& value) -> bool {
+        if (raw.size() - pos < 4) return false;
+        value = 0;
+        for (int i = 0; i < 4; ++i) {
+            const int digit = hex(raw[pos++]);
+            if (digit < 0) return false;
+            value = (value << 4) | static_cast<uint32_t>(digit);
+        }
+        return true;
+    };
+    for (size_t pos = 0; pos < raw.size();) {
+        const unsigned char c = static_cast<unsigned char>(raw[pos++]);
+        if (c < 0x20) return false;
+        if (c != '\\') {
+            out.push_back(static_cast<char>(c));
+            continue;
+        }
+        if (pos == raw.size()) return false;
+        switch (raw[pos++]) {
+            case '"': out.push_back('"'); break;
+            case '\\': out.push_back('\\'); break;
+            case '/': out.push_back('/'); break;
+            case 'b': out.push_back('\b'); break;
+            case 'f': out.push_back('\f'); break;
+            case 'n': out.push_back('\n'); break;
+            case 'r': out.push_back('\r'); break;
+            case 't': out.push_back('\t'); break;
+            case 'u': {
+                uint32_t point = 0;
+                if (!codeUnit(pos, point)) return false;
+                if (point >= 0xD800 && point <= 0xDBFF) {
+                    if (raw.size() - pos < 6 || raw[pos] != '\\' || raw[pos + 1] != 'u') return false;
+                    pos += 2;
+                    uint32_t low = 0;
+                    if (!codeUnit(pos, low) || low < 0xDC00 || low > 0xDFFF) return false;
+                    point = 0x10000 + ((point - 0xD800) << 10) + (low - 0xDC00);
+                } else if (point >= 0xDC00 && point <= 0xDFFF) {
+                    return false;
+                }
+                if (point < 0x80) out.push_back(static_cast<char>(point));
+                else if (point < 0x800) {
+                    out.push_back(static_cast<char>(0xC0 | (point >> 6)));
+                    out.push_back(static_cast<char>(0x80 | (point & 0x3F)));
+                } else if (point < 0x10000) {
+                    out.push_back(static_cast<char>(0xE0 | (point >> 12)));
+                    out.push_back(static_cast<char>(0x80 | ((point >> 6) & 0x3F)));
+                    out.push_back(static_cast<char>(0x80 | (point & 0x3F)));
+                } else {
+                    out.push_back(static_cast<char>(0xF0 | (point >> 18)));
+                    out.push_back(static_cast<char>(0x80 | ((point >> 12) & 0x3F)));
+                    out.push_back(static_cast<char>(0x80 | ((point >> 6) & 0x3F)));
+                    out.push_back(static_cast<char>(0x80 | (point & 0x3F)));
+                }
+                break;
             }
-            escape = false;
-            continue;
+            default: return false;
         }
-        if (c == '\\') {
-            escape = true;
-            continue;
-        }
-        out.push_back(c);
     }
-    return out;
+    return true;
+}
+
+inline std::string unescapeJsonString(const std::string& raw) {
+    std::string out;
+    return decodeJsonEscapes(raw, out) ? out : std::string{};
 }
 
 inline std::string extractJsonStringValue(const std::string& json, const std::string& key) {

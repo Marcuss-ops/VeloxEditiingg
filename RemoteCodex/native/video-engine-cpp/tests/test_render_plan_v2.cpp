@@ -203,6 +203,33 @@ void testParserUnit(const fs::path& clipA, const fs::path& clipB,
                "final audio starts at zero, no float offset");
     }
 
+    std::string escapedBinding = v2Envelope(
+        "unicode-binding", "/tmp/unicode-out.mp4",
+        "/tmp/caf\\u00e9/\\uD83C\\uDFAC.mp4", clipB.string(), audio.string());
+    const auto bindingKey = escapedBinding.find("\"clip-a\":");
+    expect(bindingKey != std::string::npos, "fixture contains the clip-a binding key");
+    if (bindingKey != std::string::npos) {
+        escapedBinding.replace(bindingKey, std::string("\"clip-a\":").size(),
+                               "\"clip\\u002da\":");
+        const auto escapedPlan = parseRenderPlan(escapedBinding);
+        expect(escapedPlan.has_value(), "escaped Unicode binding key and path parse");
+        if (escapedPlan && !escapedPlan->timeline.empty()) {
+            const auto* escapedVideo =
+                std::get_if<velox::plan::VideoSource>(&escapedPlan->timeline[0].source);
+            expect(escapedVideo && escapedVideo->url == "/tmp/caf\xc3\xa9/\xf0\x9f\x8e\xac.mp4",
+                   "binding path decodes BMP and surrogate-pair Unicode escapes");
+        }
+        std::string invalidBinding = escapedBinding;
+        const auto surrogate = invalidBinding.find("\\uD83C\\uDFAC");
+        expect(surrogate != std::string::npos, "fixture contains surrogate pair");
+        if (surrogate != std::string::npos) {
+            invalidBinding.replace(surrogate, std::string("\\uD83C\\uDFAC").size(),
+                                   "\\uD83C");
+            expect(!parseRenderPlan(invalidBinding).has_value(),
+                   "unpaired surrogate in binding path fails closed");
+        }
+    }
+
     const auto certified = parseRenderPlan(certifiedV2Envelope(
         clipA.string(), audio.string()));
     expect(certified.has_value(), "fully certified V2 envelope parses");

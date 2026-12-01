@@ -36,9 +36,11 @@ BindingPaths parseBindingPaths(const std::string& bindingsBlock) {
             std::string rawValue;
             if (velox::json::detail::decodeRawString(
                     bindingsBlock, valueStart, pos, rawValue)) {
-                bindings.try_emplace(
-                    velox::json::unescapeJsonString(std::move(rawKey)),
-                    velox::json::unescapeJsonString(std::move(rawValue)));
+                std::string key;
+                std::string value;
+                if (!velox::json::decodeJsonEscapes(rawKey, key) ||
+                    !velox::json::decodeJsonEscapes(rawValue, value)) return {};
+                bindings.try_emplace(std::move(key), std::move(value));
             }
         }
         velox::json::detail::skipWhitespace(bindingsBlock, pos, end);
