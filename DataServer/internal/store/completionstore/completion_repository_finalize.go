@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"velox-server/internal/deliverycontract"
+	"velox-server/internal/deliverystore"
 	"velox-server/internal/jobs"
 	"velox-server/internal/repository"
 	"velox-shared/contract"
@@ -454,11 +455,8 @@ func (r *sqliteCompletionTx) InsertCompletionDeliveries(ctx context.Context, job
 			return fmt.Errorf("store: completion delivery resolver: %w", err)
 		}
 		for _, destination := range destinations {
-			if artifactID == "" || destination.DestinationID == "" {
-				continue
-			}
 			deliveryKey := artifactID + "_" + destination.PublicationID + "_" + destination.DestinationID
-			if _, err := r.tx.ExecContext(ctx, `INSERT INTO job_deliveries (delivery_id,artifact_id,publication_id,destination_id,status,max_attempts,idempotency_key,created_at,updated_at) VALUES (?,?,?,?,'PENDING',?,?,?,?) ON CONFLICT(artifact_id,publication_id,destination_id) DO NOTHING`, `jbd_comp_`+deliveryKey, artifactID, destination.PublicationID, destination.DestinationID, destination.MaxAttempts, deliveryKey, now, now); err != nil {
+			if err := deliverystore.InsertPendingJobDeliveryTx(ctx, r.tx, `jbd_comp_`+deliveryKey, artifactID, destination.PublicationID, destination.DestinationID, destination.MaxAttempts, now); err != nil {
 				return fmt.Errorf("store: completion delivery insert: %w", err)
 			}
 		}

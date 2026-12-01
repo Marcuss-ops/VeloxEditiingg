@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"velox-server/internal/deliverycontract"
+	"velox-server/internal/deliverystore"
 	"velox-server/internal/identity"
 	"velox-server/internal/jobs"
 	"velox-server/internal/repository"
@@ -377,8 +378,12 @@ func (w *SQLiteArtifactFinalizer) FinalizeVerified(ctx context.Context, p Finali
 		if maxAttempts < 0 {
 			return nil, fmt.Errorf("artifactsstore: FinalizeVerified negative retry budget for destination %s", dest.DestinationID)
 		}
-		if err := insertPendingDelivery(ctx, tx, p.ArtifactID, dest.PublicationID, dest.DestinationID, maxAttempts, nowStr); err != nil {
-			return nil, err
+		deliveryID, err := identity.NewHex128()
+		if err != nil {
+			return nil, fmt.Errorf("artifactsstore: FinalizeVerified generate delivery ID: %w", err)
+		}
+		if err := deliverystore.InsertPendingJobDeliveryTx(ctx, tx, deliveryID, p.ArtifactID, dest.PublicationID, dest.DestinationID, maxAttempts, nowStr); err != nil {
+			return nil, fmt.Errorf("artifactsstore: FinalizeVerified job_deliveries insert (dest=%s): %w", dest.DestinationID, err)
 		}
 	}
 
@@ -401,22 +406,6 @@ func (w *SQLiteArtifactFinalizer) FinalizeVerified(ctx context.Context, p Finali
 	committed = true
 
 	return readArtifact(ctx, w.db, p.ArtifactID)
-}
-
-func insertPendingDelivery(ctx context.Context, tx *sql.Tx, artifactID, publicationID, destinationID string, maxAttempts int, now string) error {
-	deliveryID, err := identity.NewHex128()
-	if err != nil {
-		return fmt.Errorf("artifactsstore: generate delivery ID: %w", err)
-	}
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO job_deliveries (delivery_id, artifact_id, publication_id, destination_id, status, max_attempts, idempotency_key, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)
-		ON CONFLICT(artifact_id, publication_id, destination_id) DO NOTHING`,
-		deliveryID, artifactID, publicationID, destinationID, maxAttempts, artifactID+"_"+publicationID+"_"+destinationID, now, now)
-	if err != nil {
-		return fmt.Errorf("artifactsstore: FinalizeVerified job_deliveries insert (dest=%s): %w", destinationID, err)
-	}
-	return nil
 }
 
 func readArtifact(ctx context.Context, db *sql.DB, artifactID string) (*repository.Artifact, error) {

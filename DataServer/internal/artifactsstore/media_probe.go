@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"velox-server/internal/deliverycontract"
+	"velox-server/internal/deliverystore"
 	"velox-server/internal/identity"
 	"velox-server/internal/jobs"
 	"velox-server/internal/repository"
@@ -281,8 +282,8 @@ func (r *MediaProbeRepository) CompleteMediaProbe(ctx context.Context, job Media
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO job_deliveries (delivery_id,artifact_id,publication_id,destination_id,status,max_attempts,idempotency_key,created_at,updated_at) VALUES (?,?,?,?,'PENDING',?,?,?,?) ON CONFLICT(artifact_id,publication_id,destination_id) DO NOTHING`, id, job.ArtifactID, d.PublicationID, d.DestinationID, d.MaxAttempts, job.ArtifactID+"_"+d.PublicationID+"_"+d.DestinationID, nowStr, nowStr); err != nil {
-				return err
+			if err := deliverystore.InsertPendingJobDeliveryTx(ctx, tx, id, job.ArtifactID, d.PublicationID, d.DestinationID, d.MaxAttempts, nowStr); err != nil {
+				return fmt.Errorf("artifactsstore: media probe delivery insert (dest=%s): %w", d.DestinationID, err)
 			}
 		}
 	}
