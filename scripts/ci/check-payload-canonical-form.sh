@@ -20,9 +20,10 @@
 #
 # MASTER-write paths covered (the ingest boundary under DataServer):
 #   - DataServer/internal/jobs/enqueue/**      (the canonical enqueue preflight gate)
-#   - DataServer/internal/jobs/ingress/**      (ingress / webhook layer)
 #   - DataServer/internal/jobs/*.go            (model, repository, status, transitions,
 #                                                view — top-level job package writers)
+# The former DataServer/internal/jobs/ingress package was removed and is not
+# part of the scanner. Any new ingest boundary must be added explicitly here.
 #
 # Out of scope (the gate deliberately does NOT scan):
 #   - shared/contract/**                       (source-of-truth + readers + tests)
