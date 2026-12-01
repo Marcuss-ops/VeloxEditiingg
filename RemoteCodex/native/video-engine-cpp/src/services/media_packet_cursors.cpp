@@ -227,6 +227,7 @@ bool AudioTimelineCursor::readCurrent(std::string& error) {
             PacketRewriteDecision decision = PacketRewriteDecision::BeforeWindow;
             if (fill(pending_, scratch_, segment, state_, nullptr, nullptr, &decision, error)) return true;
             av_packet_unref(&scratch_);
+            if (!error.empty()) return false;
             // Audio has no decode/presentation reorder (pts == dts), so the
             // first packet past the window on both clocks ends the segment.
             if (decision == PacketRewriteDecision::AfterWindow) {
