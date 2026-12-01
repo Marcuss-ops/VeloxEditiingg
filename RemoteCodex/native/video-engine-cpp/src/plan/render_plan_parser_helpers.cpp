@@ -1,36 +1,9 @@
 #include "render_plan_parser_internal.hpp"
 #include "json_utils.hpp"
 
+#include <utility>
+
 namespace velox::plan::detail {
-namespace {
-
-std::string unescapeJsonString(std::string value) {
-    std::string out;
-    out.reserve(value.size());
-    bool escape = false;
-    for (char c : value) {
-        if (escape) {
-            switch (c) {
-                case 'n': out.push_back('\n'); break;
-                case 't': out.push_back('\t'); break;
-                case 'r': out.push_back('\r'); break;
-                case '"': out.push_back('"'); break;
-                case '\\': out.push_back('\\'); break;
-                default: out.push_back(c); break;
-            }
-            escape = false;
-            continue;
-        }
-        if (c == '\\') {
-            escape = true;
-            continue;
-        }
-        out.push_back(c);
-    }
-    return out;
-}
-
-} // namespace
 
 std::string extractObjectBlock(const std::string& json, const std::string& key) {
     size_t start = 0;
@@ -84,7 +57,7 @@ std::string bindingPathFor(const std::string& bindingsBlock, const std::string& 
                 continue;
             }
             if (c == '"') {
-                return unescapeJsonString(raw);
+                return velox::json::unescapeJsonString(std::move(raw));
             }
             raw.push_back(c);
         }
