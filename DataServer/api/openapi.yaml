@@ -925,6 +925,54 @@ components:
                         the POST.
                     example: /api/v1/jobs/job_a1b2c3d4
                     type: string
+                worker_timing:
+                    description: |
+                        Worker phase timings from the latest attempt. A null
+                        phase means no timing evidence was recorded; zero is
+                        reserved for an explicitly measured zero-duration phase.
+                    properties:
+                        leased_at:
+                            nullable: true
+                            type: string
+                        started_at:
+                            nullable: true
+                            type: string
+                        finished_at:
+                            nullable: true
+                            type: string
+                        download_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        decode_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        compose_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        encode_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        mux_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        upload_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        frames:
+                            format: int64
+                            nullable: true
+                            type: integer
+                        encode_fps:
+                            format: double
+                            nullable: true
+                            type: number
+                    type: object
             required:
                 - ok
                 - accepted_from
@@ -1256,6 +1304,16 @@ components:
                 so M2M producers can diagnose without operator shell access.
                 These failure fields are additive and appear only on FAILED.
             properties:
+                artifact_size_bytes:
+                    description: Size of the verified primary artifact in bytes.
+                    format: int64
+                    type: integer
+                artifact_url:
+                    description: |
+                        Master artifact URL until Drive delivery for the primary
+                        artifact is SUCCEEDED and supplies a Drive file identity;
+                        then the verified Drive URL is returned.
+                    type: string
                 attempt_status:
                     description: |
                         Terminal status of the latest task attempt (FAILED). Present
@@ -1272,6 +1330,22 @@ components:
                         external jobs and can drop creator-source rows).
                     example: true
                     type: boolean
+                delivery_status:
+                    description: |
+                        State of the Drive delivery for the primary artifact.
+                        This lifecycle is independent from render status.
+                    enum:
+                        - PENDING
+                        - RUNNING
+                        - RETRY_WAIT
+                        - SUCCEEDED
+                        - FAILED
+                        - BLOCKED_AUTH
+                        - CANCELLED
+                    type: string
+                drive_file_id:
+                    description: Present only after a successful Drive delivery.
+                    type: string
                 failure_code:
                     description: |
                         Worker-reported error code of the failed attempt (or
@@ -1296,6 +1370,9 @@ components:
                         - true
                     example: true
                     type: boolean
+                sha256:
+                    description: SHA-256 of the verified primary artifact.
+                    type: string
                 queue_telemetry:
                     description: |
                         Durable queue/prefetch/lease breakdown and per-asset
@@ -1334,11 +1411,26 @@ components:
                         assets_bytes:
                             format: int64
                             type: integer
+                        assets_cancelled:
+                            description: Intentional transfer cancellations, separated from failures.
+                            type: integer
                         assets_failed:
                             type: integer
                         assets_ready:
                             type: integer
                         assets_total:
+                            type: integer
+                        cache_bytes_reused:
+                            description: Bytes represented by cache-hit checkpoints.
+                            format: int64
+                            type: integer
+                        duplicate_download_bytes:
+                            description: Downloaded bytes beyond the first observed transfer for the same SHA-256.
+                            format: int64
+                            type: integer
+                        network_bytes_downloaded:
+                            description: Bytes actually reported as downloaded by worker progress checkpoints.
+                            format: int64
                             type: integer
                         lease_accepted_at:
                             format: date-time

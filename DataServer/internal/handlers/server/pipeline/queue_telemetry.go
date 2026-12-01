@@ -42,7 +42,53 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 		targetTaskID = strings.TrimSpace(attempt.TaskID)
 	}
 	assetErrors := map[string]gin.H{}
-	for _, event := range events {
+	// The event journal is chronological. Future asset plans are revisions of
+	// one task reservation, not additive manifests: retain only the newest
+	// revision for the active task/reservation before projecting asset keys.
+	latestPlanIndex := -1
+	latestPlanTask, latestPlanReservation := "", ""
+	latestPlanVersion := int64(-1)
+	for i, event := range events {
+		if event.Event != "prefetch.future_plan_sent" {
+			continue
+		}
+		var p map[string]interface{}
+		if json.Unmarshal([]byte(event.RawJSON), &p) != nil {
+			continue
+		}
+		taskID := queueString(p, "task_id")
+		if targetTaskID != "" && taskID != "" && taskID != targetTaskID {
+			continue
+		}
+		reservationID := queueString(p, "reservation_id")
+		// The newest lifecycle identity selects the current reservation. Plan
+		// revisions within that reservation are compared by version below.
+		latestPlanIndex, latestPlanTask, latestPlanReservation = i, taskID, reservationID
+	}
+	if latestPlanIndex >= 0 {
+		selectedIndex := latestPlanIndex
+		latestPlanIndex, latestPlanVersion = -1, -1
+		for i, event := range events {
+			if event.Event != "prefetch.future_plan_sent" {
+				continue
+			}
+			var p map[string]interface{}
+			if json.Unmarshal([]byte(event.RawJSON), &p) != nil {
+				continue
+			}
+			if queueString(p, "task_id") != latestPlanTask || queueString(p, "reservation_id") != latestPlanReservation {
+				continue
+			}
+			version := queueInt64(p["plan_version"])
+			if latestPlanIndex < 0 || version > latestPlanVersion || (version == latestPlanVersion && i > latestPlanIndex) {
+				latestPlanIndex, latestPlanVersion = i, version
+			}
+		}
+		if latestPlanIndex < 0 {
+			latestPlanIndex = selectedIndex
+		}
+	}
+	for eventIndex, event := range events {
 		var p map[string]interface{}
 		if err := json.Unmarshal([]byte(event.RawJSON), &p); err != nil {
 			continue
@@ -50,14 +96,19 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 		if targetTaskID != "" && queueString(p, "task_id") != "" && queueString(p, "task_id") != targetTaskID {
 			continue
 		}
+		if latestPlanIndex >= 0 && latestPlanReservation != "" && queueString(p, "reservation_id") != "" && queueString(p, "reservation_id") != latestPlanReservation {
+			continue
+		}
 		switch event.Event {
 		case "prefetch.reservation_created":
 			reservationCreated = true
 		case "prefetch.future_plan_sent":
 			planSent = true
-			enqueuedAt = firstQueueTimestamp(enqueuedAt, queueString(p, "plan_sent_at"), event.Timestamp)
-			for _, key := range queueStringSlice(p["asset_keys"]) {
-				planned[key] = true
+			if eventIndex == latestPlanIndex {
+				enqueuedAt = firstQueueTimestamp(enqueuedAt, queueString(p, "plan_sent_at"), event.Timestamp)
+				for _, key := range queueStringSlice(p["asset_keys"]) {
+					planned[key] = true
+				}
 			}
 		case "prefetch.future_plan_received":
 			startedAt = firstQueueTimestamp(startedAt, event.Timestamp)
@@ -81,8 +132,13 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 		case "prefetch.asset_failed", "prefetch.prefetch_failed", "prefetch.prefetch_error":
 			key := queueString(p, "asset_key")
 			if key != "" {
-				states[key] = "FAILED"
-				assetErrors[key] = gin.H{"code": firstQueueString(queueString(p, "error_code"), "ASSET_PREPARATION_FAILED"), "message": sanitizeQueueError(queueString(p, "error_reason"))}
+				code := firstQueueString(queueString(p, "error_code"), "ASSET_PREPARATION_FAILED")
+				if isQueueIntentionalCancellation(code, queueString(p, "error_reason")) {
+					states[key] = "CANCELLED"
+				} else {
+					states[key] = "FAILED"
+					assetErrors[key] = gin.H{"code": code, "message": sanitizeQueueError(queueString(p, "error_reason"))}
+				}
 			}
 		case "prefetch.prefetch_prepared":
 			prefetchPrepared = true
@@ -94,12 +150,19 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 		}
 	}
 	progressByKey := make(map[string]store.AssetDownloadProgressView, len(progress))
+	currentPlanSelected := latestPlanIndex >= 0
 	for _, item := range progress {
 		key := strings.TrimSpace(item.AssetKey)
 		if key == "" {
 			continue
 		}
 		if targetTaskID != "" && item.TaskID != "" && item.TaskID != targetTaskID {
+			continue
+		}
+		// Progress is a latest-state checkpoint and may outlive the plan
+		// revision that produced it. Once a current plan is known, only merge
+		// checkpoints for assets that plan still requests.
+		if currentPlanSelected && !planned[key] {
 			continue
 		}
 		// The store orders progress newest first. Keep the most recent record
@@ -109,7 +172,9 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 		}
 		progressByKey[key] = item
 		planned[key] = true
-		if item.State != "" {
+		if isQueueIntentionalCancellation(item.ErrorCode, item.ErrorDetail) {
+			states[key] = "CANCELLED"
+		} else if item.State != "" {
 			states[key] = strings.ToUpper(item.State)
 		}
 		cacheHits[key] = item.CacheHit
@@ -131,23 +196,50 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 	}
 	sort.Strings(assetKeys)
 	assetDetails := make([]gin.H, 0, len(assetKeys))
-	ready, failed := 0, 0
-	var bytesTotal int64
+	ready, failed, cancelled := 0, 0, 0
+	var bytesTotal, networkBytesDownloaded, cacheBytesReused, duplicateDownloadBytes int64
+	downloadedBySHA := map[string]bool{}
 	for _, key := range assetKeys {
 		meta := assets[key]
 		if meta == nil {
-			meta = &queueAssetMetadata{ID: key}
+			// Keep the planned key visible, but make missing metadata explicit.
+			meta = &queueAssetMetadata{ID: key, Kind: "unknown", Source: "unknown"}
+		}
+		if strings.TrimSpace(meta.Kind) == "" {
+			meta.Kind = "unknown"
+		}
+		if strings.TrimSpace(meta.Source) == "" {
+			meta.Source = "unknown"
 		}
 		state := states[key]
+		if state == "" {
+			state = "PLANNED"
+		}
 		if state == "READY" || state == "CACHE_HIT" {
 			ready++
 		}
-		if state == "FAILED" || state == "CANCELLED" {
+		if state == "FAILED" {
 			failed++
+		}
+		if state == "CANCELLED" {
+			cancelled++
 		}
 		item, observed := progressByKey[key]
 		if observed {
 			bytesTotal += item.BytesTotal
+			if item.CacheHit {
+				cacheBytesReused += item.BytesTotal
+			} else {
+				networkBytesDownloaded += item.BytesDownloaded
+				sha := strings.ToLower(strings.TrimSpace(firstQueueString(item.SHA256, meta.SHA256)))
+				if sha != "" {
+					if downloadedBySHA[sha] {
+						duplicateDownloadBytes += item.BytesDownloaded
+					} else {
+						downloadedBySHA[sha] = true
+					}
+				}
+			}
 		} else if meta.Size > 0 {
 			bytesTotal += meta.Size
 		}
@@ -162,7 +254,7 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 		if observed {
 			detail["download_ms"] = item.DownloadWorkMS
 			detail["verify_ms"] = item.HashVerifyMS
-			if item.ErrorCode != "" {
+			if item.ErrorCode != "" && !isQueueIntentionalCancellation(item.ErrorCode, item.ErrorDetail) {
 				detail["error"] = gin.H{"code": item.ErrorCode, "message": sanitizeQueueError(item.ErrorDetail)}
 			}
 		} else if assetErrors[key] != nil {
@@ -172,18 +264,27 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 	}
 	queueReason := queueReason(status, runtimeAssetsPending, planSent, prefetchPrepared, reservationCreated, offeredAt, acceptedAt)
 	return gin.H{
-		"prefetch_enqueued_at":  nullableQueueTimestamp(enqueuedAt),
-		"prefetch_started_at":   nullableQueueTimestamp(startedAt),
-		"prefetch_completed_at": nullableQueueTimestamp(completedAt),
-		"lease_offered_at":      nullableQueueTimestamp(offeredAt),
-		"lease_accepted_at":     nullableQueueTimestamp(acceptedAt),
-		"assets_total":          len(assetKeys),
-		"assets_ready":          ready,
-		"assets_failed":         failed,
-		"assets_bytes":          bytesTotal,
-		"queue_reason":          queueReason,
-		"assets":                assetDetails,
+		"prefetch_enqueued_at":     nullableQueueTimestamp(enqueuedAt),
+		"prefetch_started_at":      nullableQueueTimestamp(startedAt),
+		"prefetch_completed_at":    nullableQueueTimestamp(completedAt),
+		"lease_offered_at":         nullableQueueTimestamp(offeredAt),
+		"lease_accepted_at":        nullableQueueTimestamp(acceptedAt),
+		"assets_total":             len(assetKeys),
+		"assets_ready":             ready,
+		"assets_failed":            failed,
+		"assets_cancelled":         cancelled,
+		"assets_bytes":             bytesTotal,
+		"network_bytes_downloaded": networkBytesDownloaded,
+		"cache_bytes_reused":       cacheBytesReused,
+		"duplicate_download_bytes": duplicateDownloadBytes,
+		"queue_reason":             queueReason,
+		"assets":                   assetDetails,
 	}
+}
+
+func isQueueIntentionalCancellation(code, message string) bool {
+	value := strings.ToUpper(strings.TrimSpace(code) + " " + strings.TrimSpace(message))
+	return strings.Contains(value, "TRANSFER_CANCELLED") || strings.Contains(value, "TRANSFER_CANCELED")
 }
 
 func queueReason(status string, runtimeAssetsPending, planSent, prefetchPrepared, reservationCreated bool, offeredAt, acceptedAt string) string {

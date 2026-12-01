@@ -130,6 +130,7 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		// Enrich with artifact info (best-effort; nil store tolerated).
 		var artifactURL, artifactSHA256 string
 		var artifactSizeBytes int64
+		var driveReceipt gin.H
 		if h.store != nil {
 			a, aErr := h.store.GetPrimaryReadyArtifactForClient(ctx, jobID, clientID)
 			if aErr != nil && !store.IsNoRows(aErr) {
@@ -148,6 +149,12 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 						artifactURL = a.StorageURL
 					}
 					artifactSizeBytes = a.SizeBytes
+					driveReceipt = driveDeliveryReceipt(ctx, h.store, jobID, clientID, a.ID, artifactSHA256, artifactSizeBytes)
+					if driveReceipt != nil && driveReceipt["delivery_status"] == "SUCCEEDED" && driveReceipt["artifact_url"] != "" {
+						// A Drive URL replaces the Master artifact URL only after the
+						// matching delivery is SUCCEEDED and has a remote file identity.
+						artifactURL = driveReceipt["artifact_url"].(string)
+					}
 				}
 			}
 		}
@@ -246,6 +253,14 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		if artifactURL != "" {
 			resp["artifact_size_bytes"] = artifactSizeBytes
 		}
+		if driveReceipt != nil {
+			resp["delivery_status"] = driveReceipt["delivery_status"]
+			if driveReceipt["delivery_status"] == "SUCCEEDED" && driveReceipt["artifact_url"] != "" {
+				resp["drive_file_id"] = driveReceipt["drive_file_id"]
+				resp["sha256"] = artifactSHA256
+				resp["artifact_size_bytes"] = artifactSizeBytes
+			}
+		}
 		if taskID != "" {
 			resp["task_id"] = taskID
 		}
@@ -337,6 +352,43 @@ func logM2MPollEnrichmentFailure(field, jobID string, err error) {
 		field, logHashShort(jobID), err)
 }
 
+// driveDeliveryReceipt projects the delivery state for the primary artifact.
+// A Drive URL is consumable only after the matching delivery has completed
+// successfully and returned a remote file identity. The Drive credential stays
+// in the Master provider configuration and is never part of this receipt.
+func driveDeliveryReceipt(ctx context.Context, db *store.SQLiteStore, jobID, clientID, artifactID, sha256 string, size int64) gin.H {
+	if db == nil || artifactID == "" {
+		return nil
+	}
+	deliveries, err := db.ListJobDeliveriesByJobForClient(ctx, jobID, clientID)
+	if err != nil {
+		logM2MPollEnrichmentFailure("delivery", jobID, err)
+		return nil
+	}
+	var selected gin.H
+	for _, delivery := range deliveries {
+		if delivery.ArtifactID != artifactID {
+			continue
+		}
+		destination, destErr := db.Delivery().GetDeliveryDestination(ctx, delivery.DestinationID)
+		if destErr != nil || destination == nil || (strings.ToLower(destination.Provider) != "drive" && strings.ToLower(destination.Provider) != "google_drive") {
+			continue
+		}
+		candidate := gin.H{"delivery_status": string(delivery.Status)}
+		if string(delivery.Status) == "SUCCEEDED" && strings.TrimSpace(delivery.RemoteID) != "" && strings.TrimSpace(delivery.RemoteURL) != "" && sha256 != "" && size > 0 {
+			candidate["drive_file_id"] = delivery.RemoteID
+			candidate["artifact_url"] = delivery.RemoteURL
+			candidate["sha256"] = sha256
+			candidate["artifact_size_bytes"] = size
+			return candidate
+		}
+		if selected == nil || string(delivery.Status) == "RUNNING" || string(delivery.Status) == "PENDING" {
+			selected = candidate
+		}
+	}
+	return selected
+}
+
 func nullableJobTimestamp(raw string) any {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -353,11 +405,11 @@ func nullableJobTimestamp(raw string) any {
 	return raw
 }
 
-func encodeFPS(frames int64, encodeMS float64) float64 {
-	if frames <= 0 || encodeMS <= 0 {
-		return 0
+func encodeFPS(frames *int64, encodeMS *float64) any {
+	if frames == nil || encodeMS == nil || *frames <= 0 || *encodeMS <= 0 {
+		return nil
 	}
-	return float64(frames) * 1000 / encodeMS
+	return float64(*frames) * 1000 / *encodeMS
 }
 
 // prefetchReadModel projects the latest durable prefetch lifecycle events into

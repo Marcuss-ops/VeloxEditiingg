@@ -26,3 +26,23 @@ func TestHasVideoSourceCertificationRequiresConnectedWorkerAndExecutor(t *testin
 		t.Fatal("worker without source certification executor advertised source certification")
 	}
 }
+
+func TestHasFinalJobOverlayProjectionWorkerRequiresConnectedCopyExecutor(t *testing.T) {
+	registry, err := controltransport.NewExecutorRegistry(controltransport.ExecutorCapability{ID: "video.assemble.copy.v1", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := workers.Worker{SessionActive: true, ConnectionStatus: workers.StatusConnected, ExecutorCapabilities: registry}
+	if !hasFinalJobOverlayProjectionWorker(worker) {
+		t.Fatal("connected copy executor was not recognized for finalized overlay projection")
+	}
+	worker.SessionActive = false
+	if hasFinalJobOverlayProjectionWorker(worker) {
+		t.Fatal("inactive worker advertised finalized overlay projection")
+	}
+	worker.SessionActive = true
+	worker.ExecutorCapabilities = controltransport.EmptyExecutorRegistry()
+	if hasFinalJobOverlayProjectionWorker(worker) {
+		t.Fatal("worker without the copy executor advertised finalized overlay projection")
+	}
+}

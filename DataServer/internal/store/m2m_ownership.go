@@ -363,17 +363,19 @@ func (s *SQLiteStore) GetLatestTaskAttemptForJobForClient(ctx context.Context, j
 		        COALESCE(wrs.protocol_version,''), ta.lease_id, ta.attempt_number,
 		        ta.status, ta.error_code, ta.error_message,
 		        COALESCE(ta.created_at,''), COALESCE(ta.started_at,''), COALESCE(ta.completed_at,''),
-		        COALESCE(m.engine_asset_download_ms,0) + COALESCE(m.engine_audio_download_ms,0),
-		        COALESCE((SELECT SUM(p.duration_ms) FROM task_phase_timings p
-		                  WHERE p.attempt_id=ta.id AND p.component='engine.video' AND p.action='decode'),0),
-		        COALESCE((SELECT SUM(p.duration_ms) FROM task_phase_timings p
+		       CASE WHEN m.attempt_id IS NULL THEN NULL ELSE COALESCE(m.engine_asset_download_ms,0) + COALESCE(m.engine_audio_download_ms,0) END,
+		       CASE WHEN EXISTS (SELECT 1 FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='engine.video' AND p.action='decode')
+		            THEN (SELECT SUM(p.duration_ms) FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='engine.video' AND p.action='decode') ELSE NULL END,
+		       CASE WHEN EXISTS (SELECT 1 FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component IN ('engine.video','engine.subtitle','engine.watermark','engine.blur') AND p.action IN ('composite','subtitle','watermark','blur','filter'))
+		            THEN (SELECT SUM(p.duration_ms) FROM task_phase_timings p
 		                  WHERE p.attempt_id=ta.id AND p.component IN ('engine.video','engine.subtitle','engine.watermark','engine.blur')
-		                    AND p.action IN ('composite','subtitle','watermark','blur','filter')),0),
-		        COALESCE((SELECT SUM(seg.ffmpeg_encode_ms) FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id),0),
-		        COALESCE(m.engine_mux_audio_ms,0),
-		        COALESCE((SELECT SUM(p.duration_ms) FROM task_phase_timings p
-		                  WHERE p.attempt_id=ta.id AND p.component='worker.upload' AND p.action='transfer'),0),
-		        COALESCE(m.frames_encoded,0)
+		                    AND p.action IN ('composite','subtitle','watermark','blur','filter')) ELSE NULL END,
+		       CASE WHEN EXISTS (SELECT 1 FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id)
+		            THEN (SELECT SUM(seg.ffmpeg_encode_ms) FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id) ELSE NULL END,
+		       CASE WHEN m.attempt_id IS NULL THEN NULL ELSE COALESCE(m.engine_mux_audio_ms,0) END,
+		       CASE WHEN EXISTS (SELECT 1 FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='worker.upload' AND p.action='transfer')
+		            THEN (SELECT SUM(p.duration_ms) FROM task_phase_timings p WHERE p.attempt_id=ta.id AND p.component='worker.upload' AND p.action='transfer') ELSE NULL END,
+		       CASE WHEN m.attempt_id IS NULL THEN NULL ELSE COALESCE(m.frames_encoded,0) END
 		 FROM task_attempts ta
 		 LEFT JOIN task_attempt_metrics m ON m.attempt_id=ta.id
 		 LEFT JOIN worker_runtime_snapshots wrs ON wrs.snapshot_id=ta.worker_snapshot_id
@@ -383,6 +385,8 @@ func (s *SQLiteStore) GetLatestTaskAttemptForJobForClient(ctx context.Context, j
 		                 AND cf.external_client_id = ?)
 		 ORDER BY ta.created_at DESC LIMIT 1`, jobID, strings.TrimSpace(clientID))
 	var snap TaskAttemptSnapshot
+	var downloadMS, decodeMS, composeMS, encodeMS, muxMS, uploadMS sql.NullFloat64
+	var frames sql.NullInt64
 	if err := row.Scan(&snap.TaskID, &snap.AttemptID, &snap.JobID, &snap.WorkerID,
 		&snap.WorkerSnapshotID, &snap.WorkerName,
 		&snap.WorkerGitSHA, &snap.WorkerVersion, &snap.BundleVersion, &snap.BundleHash,
@@ -390,14 +394,32 @@ func (s *SQLiteStore) GetLatestTaskAttemptForJobForClient(ctx context.Context, j
 		&snap.ProtocolVersion, &snap.LeaseID, &snap.AttemptNumber,
 		&snap.Status, &snap.ErrorCode, &snap.ErrorMessage,
 		&snap.LeasedAt, &snap.StartedAt, &snap.FinishedAt,
-		&snap.DownloadMS, &snap.DecodeMS, &snap.ComposeMS, &snap.EncodeMS,
-		&snap.MuxMS, &snap.UploadMS, &snap.Frames); err != nil {
+		&downloadMS, &decodeMS, &composeMS, &encodeMS,
+		&muxMS, &uploadMS, &frames); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, err
 	}
+	snap.DownloadMS = nullableFloat64(downloadMS)
+	snap.DecodeMS = nullableFloat64(decodeMS)
+	snap.ComposeMS = nullableFloat64(composeMS)
+	snap.EncodeMS = nullableFloat64(encodeMS)
+	snap.MuxMS = nullableFloat64(muxMS)
+	snap.UploadMS = nullableFloat64(uploadMS)
+	if frames.Valid {
+		value := frames.Int64
+		snap.Frames = &value
+	}
 	return &snap, nil
+}
+
+func nullableFloat64(value sql.NullFloat64) *float64 {
+	if !value.Valid {
+		return nil
+	}
+	result := value.Float64
+	return &result
 }
 
 func (s *SQLiteStore) ListAssetDownloadProgressForJobForClient(ctx context.Context, jobID, clientID string) ([]AssetDownloadProgressView, error) {

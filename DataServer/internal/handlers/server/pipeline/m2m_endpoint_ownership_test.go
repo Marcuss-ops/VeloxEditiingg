@@ -180,3 +180,42 @@ func TestGetSubmittedJob_OwnerSeesScopedEnrichment(t *testing.T) {
 		t.Fatalf("cross-client/missing messages differ: %v vs %v", otherBody["message"], missingBody["message"])
 	}
 }
+
+func TestGetSubmittedJobReportsMissingPhaseTimingsAsNull(t *testing.T) {
+	db, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "velox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const jobID, clientID = "job-missing-timing", "client-timing"
+	if _, err := db.Forwarding().InsertCreatorForwarding(ctx, &forwardingcontract.CreatorForwarding{
+		ForwardingID: "cf-missing-timing", ExternalClientID: clientID, SourceProvider: ExternalAPISourceProvider,
+		SourceJobID: "idem-missing-timing", TargetExecutorID: JobSubmitTargetExecutorID,
+		TargetJobID: jobID, Status: string(forwardingcontract.CFStatusForwarded),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().ExecContext(ctx, `INSERT INTO jobs (job_id,status,revision,max_retries,created_at,updated_at,migrated_at) VALUES (?,'RUNNING',0,3,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z')`, jobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().ExecContext(ctx, `INSERT INTO task_attempts (id,task_id,job_id,attempt_number,worker_id,status,created_at,updated_at) VALUES ('attempt-missing-timing','task-missing-timing',?,1,'worker-timing','RUNNING','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z')`, jobID); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handlers{store: db, cfg: &config.Config{ControlPlane: config.ControlPlaneEndpoints{RESTPublic: "http://master.example"}}}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/api/v1/jobs/:id", func(c *gin.Context) { c.Set(m2mCtxKeyClientID, clientID); h.GetSubmittedJob()(c) })
+	status, body := requestJSON(t, r, http.MethodGet, "/api/v1/jobs/"+jobID)
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%v", status, body)
+	}
+	timing, ok := body["worker_timing"].(map[string]any)
+	if !ok {
+		t.Fatalf("worker_timing=%T, want object", body["worker_timing"])
+	}
+	for _, field := range []string{"download_ms", "decode_ms", "compose_ms", "encode_ms", "mux_ms", "upload_ms", "frames", "encode_fps"} {
+		if value, exists := timing[field]; !exists || value != nil {
+			t.Errorf("worker_timing.%s=%v (exists=%t), want null for unmeasured phase", field, value, exists)
+		}
+	}
+}
