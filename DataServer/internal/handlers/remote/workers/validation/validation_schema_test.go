@@ -203,6 +203,23 @@ CREATE TABLE job_deliveries (
   updated_at TEXT NOT NULL DEFAULT '',
   next_attempt_at TEXT
 );
+-- Migration 184 repairs legacy outbox identities. The fixture records
+-- migrations through 136, after outbox migration 026 has created this table.
+CREATE TABLE outbox_events (
+  event_id TEXT PRIMARY KEY,
+  aggregate_type TEXT NOT NULL,
+  aggregate_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  available_at TEXT NOT NULL,
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  locked_by TEXT,
+  locked_until TEXT,
+  processed_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL
+);
 -- This fixture records migrations through 136 as applied below, so it must
 -- also provide the pre-151 deployment_records table that migration 151
 -- extends (ALTER TABLE ADD COLUMN error_message + backfill into

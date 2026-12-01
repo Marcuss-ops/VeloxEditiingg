@@ -74,15 +74,26 @@ func NewSQLiteDeliveryPlanResolver(db *sql.DB) *SQLiteDeliveryPlanResolver {
 //
 // Returns one artifacts.DeliveryDestination per resolved target so the
 // finalize writer can stamp durable max_attempts onto job_deliveries
-// at INSERT time (Step 5/8 canonical-purity). MaxAttempts defaults to
-// the schema default 5 when the resolved plan entry carries a
-// non-positive retry_budget — covers pre-migration-069 plans read
-// from SQLite with the implicit DEFAULT.
+// at INSERT time (Step 5/8 canonical-purity).
 //
 // Resolution: look for enabled per-job plans and return ErrNoExplicitPlan
 // when none exist. No global destination query is permitted.
 func (r *SQLiteDeliveryPlanResolver) ResolveDestinations(ctx context.Context, jobID, artifactID string) ([]deliverycontract.DeliveryDestination, error) {
 	plan, err := r.ResolvePlan(ctx, jobID, artifactID)
+	return destinationsFromPlan(plan, err)
+}
+
+// ResolveDestinationsTx reads the same plan on the finalizer's transaction.
+// It avoids waiting for another pool connection and observes one snapshot.
+func (r *SQLiteDeliveryPlanResolver) ResolveDestinationsTx(ctx context.Context, tx *sql.Tx, jobID, artifactID string) ([]deliverycontract.DeliveryDestination, error) {
+	if r == nil || tx == nil {
+		return nil, deliverycontract.ErrResolverNotConfigured
+	}
+	plan, err := resolvePlan(ctx, tx, jobID, artifactID)
+	return destinationsFromPlan(plan, err)
+}
+
+func destinationsFromPlan(plan *Plan, err error) ([]deliverycontract.DeliveryDestination, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +136,14 @@ func (r *SQLiteDeliveryPlanResolver) ResolvePlan(ctx context.Context, jobID, art
 	if r == nil || r.db == nil {
 		return nil, deliverycontract.ErrResolverNotConfigured
 	}
+	return resolvePlan(ctx, r.db, jobID, artifactID)
+}
+
+type planQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func resolvePlan(ctx context.Context, queryer planQueryer, jobID, artifactID string) (*Plan, error) {
 
 	// Step 1: check for per-job plans.
 	telemetry.RecordEnqueueResolverQuery(ctx, "plans")
@@ -151,7 +170,7 @@ func (r *SQLiteDeliveryPlanResolver) ResolvePlan(ctx context.Context, jobID, art
 		args = []any{artifactID, jobID}
 	}
 	query += ` ORDER BY p.priority ASC, p.publication_id ASC, p.destination_id ASC`
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := queryer.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("deliveries: ResolvePlan plans query: %w", err)
 	}

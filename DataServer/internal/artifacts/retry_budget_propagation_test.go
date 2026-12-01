@@ -108,3 +108,7 @@ type zeroBudgetResolver struct {
 func (r *zeroBudgetResolver) ResolveDestinations(context.Context, string, string) ([]artifacts.DeliveryDestination, error) {
 	return r.dests, nil
 }
+
+func (r *zeroBudgetResolver) ResolveDestinationsTx(context.Context, *sql.Tx, string, string) ([]artifacts.DeliveryDestination, error) {
+	return r.dests, nil
+}

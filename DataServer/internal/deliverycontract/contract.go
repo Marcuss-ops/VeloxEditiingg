@@ -5,6 +5,7 @@ package deliverycontract
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 )
@@ -28,6 +29,7 @@ type DeliveryDestination struct {
 // DeliveryPlanResolver resolves the explicit targets for one artifact.
 type DeliveryPlanResolver interface {
 	ResolveDestinations(context.Context, string, string) ([]DeliveryDestination, error)
+	ResolveDestinationsTx(context.Context, *sql.Tx, string, string) ([]DeliveryDestination, error)
 }
 
 // DeliveryStatus is the canonical lifecycle of one delivery attempt. It is

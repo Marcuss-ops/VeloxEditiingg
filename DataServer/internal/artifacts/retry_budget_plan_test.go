@@ -45,6 +45,32 @@ func TestFinalizeVerified_StampsRetryBudgetFromPlan(t *testing.T) {
 	}
 }
 
+func TestFinalizeVerified_ResolvesPlanOnSingleConnectionTransaction(t *testing.T) {
+	db := openPropagationDB(t)
+	db.SetMaxOpenConns(1)
+	seedPhase5Fixture(t, db, phase5Fixture{JobID: "J-one-connection", WorkerID: "w", LeaseID: "l", Revision: 1, AttemptNumber: 1, ArtifactID: "art-one-connection", UploadID: "up-one-connection"})
+	seedDeliveryPlans(t, db, "J-one-connection", []phase5Plan{{"primary", 1, 0, true}})
+	writer := artifacts.NewSQLiteFinalizeWriter(artifactsstore.NewSQLiteArtifactFinalizer(db, deliveries.NewSQLiteDeliveryPlanResolver(db)))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := writer.FinalizeVerified(ctx, artifacts.FinalizeVerifiedCommand{
+		UploadID: "up-one-connection", ArtifactID: "art-one-connection", JobID: "J-one-connection",
+		WorkerID: "w", LeaseID: "l", AttemptNumber: 1, ExpectedRevision: 1,
+		StorageProvider: "local", StorageKey: "artifacts/J-one-connection/1",
+		SHA256: testSHA256, SizeBytes: 1024, MIMEType: "video/mp4", VerifiedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("single-connection finalize: %v", err)
+	}
+	var budget int
+	if err := db.QueryRow(`SELECT max_attempts FROM job_deliveries WHERE artifact_id='art-one-connection'`).Scan(&budget); err != nil {
+		t.Fatal(err)
+	}
+	if budget != 0 {
+		t.Fatalf("delivery retry budget = %d, want explicit 0", budget)
+	}
+}
+
 func TestFinalizeVerified_MissingPlanFailsClosedWithoutDeliveries(t *testing.T) {
 	db := openPropagationDB(t)
 	seedPhase5Fixture(t, db, phase5Fixture{JobID: "J-no-plan", WorkerID: "w", LeaseID: "l", Revision: 1, AttemptNumber: 1, ArtifactID: "art-no-plan", UploadID: "up-no-plan", RequestJSON: `{}`})

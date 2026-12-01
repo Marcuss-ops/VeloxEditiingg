@@ -286,7 +286,7 @@ func (w *SQLiteArtifactFinalizer) FinalizeVerified(ctx context.Context, p Finali
 	if p.DestinationID != "" {
 		destinations = []deliverycontract.DeliveryDestination{{DestinationID: p.DestinationID, MaxAttempts: 5}}
 	} else if w.resolver != nil {
-		resolved, resolveErr := w.resolver.ResolveDestinations(ctx, p.JobID, p.ArtifactID)
+		resolved, resolveErr := w.resolver.ResolveDestinationsTx(ctx, tx, p.JobID, p.ArtifactID)
 		if resolveErr != nil && !errors.Is(resolveErr, deliverycontract.ErrNoExplicitPlan) {
 			return nil, fmt.Errorf("artifactsstore: FinalizeVerified plan resolver: %w", resolveErr)
 		}
