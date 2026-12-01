@@ -12,11 +12,12 @@ import (
 )
 
 type queueAssetMetadata struct {
-	ID     string
-	Kind   string
-	Source string
-	SHA256 string
-	Size   int64
+	ID       string
+	AssetKey string
+	Kind     string
+	Source   string
+	SHA256   string
+	Size     int64
 }
 
 // buildQueueTelemetry composes only durable Master and worker observations.
@@ -24,11 +25,22 @@ type queueAssetMetadata struct {
 // from the job's total wall time.
 func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload map[string]interface{}, events []store.JobEvent, progress []store.AssetDownloadProgressView, attempt *store.TaskAttemptSnapshot) gin.H {
 	assets := map[string]*queueAssetMetadata{}
+	assetAliases := map[string]string{}
 	for _, meta := range runtimeAssetMetadata(taskPayload) {
-		for _, key := range []string{meta.ID, meta.SHA256} {
+		canonical := queueAssetCanonicalIdentity(meta)
+		if canonical == "" {
+			continue
+		}
+		copyMeta := meta
+		assets[canonical] = &copyMeta
+		aliasKeys := []string{meta.ID, meta.AssetKey}
+		if sha := strings.TrimSpace(meta.SHA256); sha != "" {
+			aliasKeys = append(aliasKeys, sha, strings.ToLower(sha), "sha256:"+strings.ToLower(sha))
+		}
+		for _, key := range aliasKeys {
 			if key = strings.TrimSpace(key); key != "" {
-				copyMeta := meta
-				assets[key] = &copyMeta
+				assetAliases[key] = canonical
+				assets[key] = assets[canonical]
 			}
 		}
 	}
@@ -88,12 +100,16 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 			latestPlanIndex = selectedIndex
 		}
 	}
+	projectionTaskID := targetTaskID
+	if projectionTaskID == "" {
+		projectionTaskID = latestPlanTask
+	}
 	for eventIndex, event := range events {
 		var p map[string]interface{}
 		if err := json.Unmarshal([]byte(event.RawJSON), &p); err != nil {
 			continue
 		}
-		if targetTaskID != "" && queueString(p, "task_id") != "" && queueString(p, "task_id") != targetTaskID {
+		if projectionTaskID != "" && queueString(p, "task_id") != "" && queueString(p, "task_id") != projectionTaskID {
 			continue
 		}
 		if latestPlanIndex >= 0 && latestPlanReservation != "" && queueString(p, "reservation_id") != "" && queueString(p, "reservation_id") != latestPlanReservation {
@@ -107,7 +123,7 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 			if eventIndex == latestPlanIndex {
 				enqueuedAt = firstQueueTimestamp(enqueuedAt, queueString(p, "plan_sent_at"), event.Timestamp)
 				for _, key := range queueStringSlice(p["asset_keys"]) {
-					planned[key] = true
+					planned[canonicalQueueAssetKey(key, assetAliases)] = true
 				}
 			}
 		case "prefetch.future_plan_received":
@@ -116,11 +132,12 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 			startedAt = firstQueueTimestamp(startedAt, queueString(p, "download_started_at"), event.Timestamp)
 			key := queueString(p, "asset_key")
 			if key != "" {
-				states[key] = "DOWNLOADING"
+				states[canonicalQueueAssetKey(key, assetAliases)] = "DOWNLOADING"
 			}
 		case "prefetch.asset_ready":
 			key := queueString(p, "asset_key")
 			if key != "" {
+				key = canonicalQueueAssetKey(key, assetAliases)
 				if reason := queueString(p, "error_reason"); reason != "" {
 					states[key] = "FAILED"
 					assetErrors[key] = gin.H{"code": "ASSET_PREPARATION_FAILED", "message": sanitizeQueueError(reason)}
@@ -132,6 +149,7 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 		case "prefetch.asset_failed", "prefetch.prefetch_failed", "prefetch.prefetch_error":
 			key := queueString(p, "asset_key")
 			if key != "" {
+				key = canonicalQueueAssetKey(key, assetAliases)
 				code := firstQueueString(queueString(p, "error_code"), "ASSET_PREPARATION_FAILED")
 				if isQueueIntentionalCancellation(code, queueString(p, "error_reason")) {
 					states[key] = "CANCELLED"
@@ -150,15 +168,108 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 		}
 	}
 	progressByKey := make(map[string]store.AssetDownloadProgressView, len(progress))
+	progressByAsset := make(map[string][]store.AssetDownloadProgressView, len(progress))
 	currentPlanSelected := latestPlanIndex >= 0
+	// Some plans carry only opaque asset keys while their progress rows later
+	// reveal the verified content hash. Use that evidence to collapse aliases
+	// only when the key belongs to the selected plan; stale progress cannot
+	// rewrite the identity of an unrelated planned asset.
+	progressIdentitySeen := make(map[string]bool, len(progress))
 	for _, item := range progress {
-		key := strings.TrimSpace(item.AssetKey)
-		if key == "" {
+		rawKey := strings.TrimSpace(item.AssetKey)
+		sha := strings.ToLower(strings.TrimSpace(item.SHA256))
+		if rawKey == "" || progressIdentitySeen[rawKey] || (projectionTaskID != "" && item.TaskID != "" && item.TaskID != projectionTaskID) {
 			continue
 		}
-		if targetTaskID != "" && item.TaskID != "" && item.TaskID != targetTaskID {
+		progressIdentitySeen[rawKey] = true
+		if sha == "" {
 			continue
 		}
+		key := canonicalQueueAssetKey(rawKey, assetAliases)
+		if currentPlanSelected && !planned[key] && !planned[rawKey] {
+			continue
+		}
+		canonical := "sha256:" + sha
+		existingMeta := assets[rawKey]
+		if existingMeta != nil && strings.TrimSpace(existingMeta.SHA256) != "" && !strings.EqualFold(existingMeta.SHA256, sha) {
+			// The manifest already binds this wire key to a different digest;
+			// progress may be stale, so it cannot rewrite that identity.
+			continue
+		}
+		assetAliases[sha] = canonical
+		assetAliases[canonical] = canonical
+		oldCanonical := canonicalQueueAssetKey(rawKey, assetAliases)
+		assetAliases[rawKey] = canonical
+		if planned[rawKey] {
+			delete(planned, rawKey)
+			planned[canonical] = true
+		} else if oldCanonical != canonical && planned[oldCanonical] {
+			delete(planned, oldCanonical)
+			planned[canonical] = true
+		}
+		if assets[canonical] == nil {
+			if existingMeta != nil {
+				copyMeta := *existingMeta
+				copyMeta.SHA256 = sha
+				assets[canonical] = &copyMeta
+			} else {
+				assets[canonical] = &queueAssetMetadata{ID: firstQueueString(item.AssetID, rawKey), AssetKey: rawKey, Kind: item.Role, SHA256: sha, Source: "unknown", Size: item.BytesTotal}
+			}
+		} else if existingMeta != nil {
+			if assets[canonical].ID == "" {
+				assets[canonical].ID = existingMeta.ID
+			}
+			if assets[canonical].Kind == "" {
+				assets[canonical].Kind = existingMeta.Kind
+			}
+			if assets[canonical].Source == "" {
+				assets[canonical].Source = existingMeta.Source
+			}
+			if assets[canonical].Size <= 0 {
+				assets[canonical].Size = existingMeta.Size
+			}
+		}
+		assets[rawKey] = assets[canonical]
+	}
+	if currentPlanSelected {
+		normalizedPlan := make(map[string]bool, len(planned))
+		for key := range planned {
+			normalizedPlan[canonicalQueueAssetKey(key, assetAliases)] = true
+		}
+		planned = normalizedPlan
+		normalizedStates := make(map[string]string, len(states))
+		for key, state := range states {
+			canonical := canonicalQueueAssetKey(key, assetAliases)
+			merged := mergeQueueAssetState(normalizedStates[canonical], state)
+			if merged != "" {
+				normalizedStates[canonical] = merged
+			}
+		}
+		states = normalizedStates
+		normalizedCacheHits := make(map[string]bool, len(cacheHits))
+		for key, hit := range cacheHits {
+			canonical := canonicalQueueAssetKey(key, assetAliases)
+			normalizedCacheHits[canonical] = normalizedCacheHits[canonical] || hit
+		}
+		cacheHits = normalizedCacheHits
+		normalizedErrors := make(map[string]gin.H, len(assetErrors))
+		for key, issue := range assetErrors {
+			canonical := canonicalQueueAssetKey(key, assetAliases)
+			if normalizedErrors[canonical] == nil {
+				normalizedErrors[canonical] = issue
+			}
+		}
+		assetErrors = normalizedErrors
+	}
+	for _, item := range progress {
+		rawKey := strings.TrimSpace(item.AssetKey)
+		if rawKey == "" {
+			continue
+		}
+		if projectionTaskID != "" && item.TaskID != "" && item.TaskID != projectionTaskID {
+			continue
+		}
+		key := canonicalQueueAssetKey(rawKey, assetAliases)
 		// Progress is a latest-state checkpoint and may outlive the plan
 		// revision that produced it. Once a current plan is known, only merge
 		// checkpoints for assets that plan still requests.
@@ -166,20 +277,24 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 			continue
 		}
 		// The store orders progress newest first. Keep the most recent record
-		// when one shared asset has evidence from more than one worker.
-		if _, exists := progressByKey[key]; exists {
+		// for each wire key, but retain sibling aliases to account for duplicate
+		// downloads when multiple keys resolve to the same content hash.
+		if _, exists := progressByKey[rawKey]; exists {
 			continue
 		}
-		progressByKey[key] = item
+		progressByKey[rawKey] = item
+		progressByAsset[key] = append(progressByAsset[key], item)
 		planned[key] = true
-		if isQueueIntentionalCancellation(item.ErrorCode, item.ErrorDetail) {
-			states[key] = "CANCELLED"
-		} else if item.State != "" {
-			states[key] = strings.ToUpper(item.State)
+		if _, hasState := states[key]; !hasState {
+			if isQueueIntentionalCancellation(item.ErrorCode, item.ErrorDetail) {
+				states[key] = "CANCELLED"
+			} else if item.State != "" {
+				states[key] = strings.ToUpper(item.State)
+			}
 		}
-		cacheHits[key] = item.CacheHit
+		cacheHits[key] = cacheHits[key] || item.CacheHit
 		if assets[key] == nil {
-			assets[key] = &queueAssetMetadata{ID: firstQueueString(item.AssetID, key), Kind: item.Role, SHA256: item.SHA256}
+			assets[key] = &queueAssetMetadata{ID: firstQueueString(item.AssetID, rawKey), AssetKey: rawKey, Kind: item.Role, SHA256: item.SHA256}
 		}
 		if assets[key].SHA256 == "" {
 			assets[key].SHA256 = item.SHA256
@@ -224,17 +339,30 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 		if state == "CANCELLED" {
 			cancelled++
 		}
-		item, observed := progressByKey[key]
+		items := progressByAsset[key]
+		var item store.AssetDownloadProgressView
+		observed := len(items) > 0
 		if observed {
-			bytesTotal += item.BytesTotal
-			if item.CacheHit {
-				cacheBytesReused += item.BytesTotal
-			} else {
-				networkBytesDownloaded += item.BytesDownloaded
-				sha := strings.ToLower(strings.TrimSpace(firstQueueString(item.SHA256, meta.SHA256)))
+			item = items[0]
+		}
+		if observed {
+			uniqueSize := meta.Size
+			if uniqueSize <= 0 {
+				uniqueSize = item.BytesTotal
+			}
+			bytesTotal += uniqueSize
+			if cacheHits[key] {
+				cacheBytesReused += uniqueSize
+			}
+			for _, transfer := range items {
+				if transfer.CacheHit {
+					continue
+				}
+				networkBytesDownloaded += transfer.BytesDownloaded
+				sha := strings.ToLower(strings.TrimSpace(firstQueueString(transfer.SHA256, meta.SHA256)))
 				if sha != "" {
 					if downloadedBySHA[sha] {
-						duplicateDownloadBytes += item.BytesDownloaded
+						duplicateDownloadBytes += transfer.BytesDownloaded
 					} else {
 						downloadedBySHA[sha] = true
 					}
@@ -257,7 +385,7 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 			if item.ErrorCode != "" && !isQueueIntentionalCancellation(item.ErrorCode, item.ErrorDetail) {
 				detail["error"] = gin.H{"code": item.ErrorCode, "message": sanitizeQueueError(item.ErrorDetail)}
 			}
-		} else if assetErrors[key] != nil {
+		} else if state != "READY" && assetErrors[key] != nil {
 			detail["error"] = assetErrors[key]
 		}
 		assetDetails = append(assetDetails, detail)
@@ -285,6 +413,75 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 func isQueueIntentionalCancellation(code, message string) bool {
 	value := strings.ToUpper(strings.TrimSpace(code) + " " + strings.TrimSpace(message))
 	return strings.Contains(value, "TRANSFER_CANCELLED") || strings.Contains(value, "TRANSFER_CANCELED")
+}
+
+func queueAssetCanonicalIdentity(meta queueAssetMetadata) string {
+	if sha := strings.ToLower(strings.TrimSpace(meta.SHA256)); sha != "" {
+		return "sha256:" + sha
+	}
+	return firstQueueString(strings.TrimSpace(meta.ID), strings.TrimSpace(meta.AssetKey))
+}
+
+func canonicalQueueAssetKey(key string, aliases map[string]string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	if canonical := aliases[key]; canonical != "" {
+		return canonical
+	}
+	if strings.HasPrefix(strings.ToLower(key), "sha256:") {
+		hash := strings.ToLower(strings.TrimSpace(key[len("sha256:"):]))
+		if canonical := aliases[hash]; canonical != "" {
+			return canonical
+		}
+		if canonical := aliases["sha256:"+hash]; canonical != "" {
+			return canonical
+		}
+		return "sha256:" + hash
+	}
+	if isQueueSHA256(key) {
+		if canonical := aliases[strings.ToLower(key)]; canonical != "" {
+			return canonical
+		}
+		return "sha256:" + strings.ToLower(key)
+	}
+	return key
+}
+
+func isQueueSHA256(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for _, r := range value {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func mergeQueueAssetState(current, incoming string) string {
+	priority := func(state string) int {
+		switch state {
+		case "READY", "CACHE_HIT":
+			return 5
+		case "DOWNLOADING":
+			return 4
+		case "FAILED":
+			return 3
+		case "CANCELLED":
+			return 2
+		case "PLANNED":
+			return 1
+		default:
+			return 0
+		}
+	}
+	if priority(incoming) > priority(current) {
+		return incoming
+	}
+	return current
 }
 
 func queueReason(status string, runtimeAssetsPending, planSent, prefetchPrepared, reservationCreated bool, offeredAt, acceptedAt string) string {
@@ -338,10 +535,11 @@ func runtimeAssetMetadata(payload map[string]interface{}) []queueAssetMetadata {
 			continue
 		}
 		meta := queueAssetMetadata{
-			ID:     firstQueueString(queueString(asset, "asset_id"), queueString(asset, "asset_key"), queueString(asset, "drive_file_id")),
-			Kind:   firstQueueString(queueString(asset, "kind"), queueString(asset, "role")),
-			SHA256: firstQueueString(queueString(asset, "sha256"), queueString(asset, "content_sha256")),
-			Size:   queueInt64(asset["size_bytes"]),
+			ID:       firstQueueString(queueString(asset, "asset_id"), queueString(asset, "drive_file_id"), queueString(asset, "asset_key")),
+			AssetKey: queueString(asset, "asset_key"),
+			Kind:     firstQueueString(queueString(asset, "kind"), queueString(asset, "role")),
+			SHA256:   firstQueueString(queueString(asset, "sha256"), queueString(asset, "content_sha256")),
+			Size:     queueInt64(asset["size_bytes"]),
 		}
 		meta.Source = queueAssetSource(asset)
 		out = append(out, meta)
