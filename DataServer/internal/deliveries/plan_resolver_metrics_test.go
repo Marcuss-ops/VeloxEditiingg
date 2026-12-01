@@ -67,6 +67,44 @@ func TestResolvePlanTreatsEmptyArtifactSelectorsAsAbsent(t *testing.T) {
 	}
 }
 
+func TestResolvePlanPreservesMigratedRetryBudgetDefault(t *testing.T) {
+	db, err := store.NewSQLiteStore(t.TempDir() + "/resolver-legacy-retry.sqlite")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := db.DB().Exec(`
+		INSERT INTO jobs (job_id, status, revision, max_retries, created_at, updated_at, migrated_at)
+		VALUES ('legacy-retry-job', 'PENDING', 0, 5, ?, ?, ?)`, now, now, now); err != nil {
+		t.Fatalf("seed job: %v", err)
+	}
+	if _, err := db.DB().Exec(`
+		INSERT INTO delivery_destinations
+			(destination_id, provider, name, enabled, created_at, updated_at)
+		VALUES ('legacy-retry-destination', 'drive', 'Legacy', 1, ?, ?)`, now, now); err != nil {
+		t.Fatalf("seed destination: %v", err)
+	}
+	// This row shape models plans created before retry_budget was explicit;
+	// migrations 069 and 156 preserve their historical value as durable data.
+	if _, err := db.DB().Exec(`
+		INSERT INTO job_delivery_plans
+			(job_id, destination_id, enabled, priority, created_at, updated_at)
+		VALUES ('legacy-retry-job', 'legacy-retry-destination', 1, 0, ?, ?)`, now, now); err != nil {
+		t.Fatalf("seed migrated plan: %v", err)
+	}
+
+	plan, err := NewSQLiteDeliveryPlanResolver(db.DB()).ResolvePlan(
+		context.Background(), "legacy-retry-job", "")
+	if err != nil {
+		t.Fatalf("resolve migrated plan: %v", err)
+	}
+	if plan == nil || len(plan.Destinations) != 1 || plan.Destinations[0].RetryBudget != 5 {
+		t.Fatalf("resolved plan = %#v, want the persisted historical budget 5", plan)
+	}
+}
+
 func TestResolvePlanRecordsExplicitPlanQueriesAndRejectsMissingPlan(t *testing.T) {
 	db, err := store.NewSQLiteStore(t.TempDir() + "/resolver-metrics.sqlite")
 	if err != nil {
