@@ -178,6 +178,7 @@ std::optional<RenderPlan> parseRenderPlanV2(
                      "(asset_id -> local path)\n";
         return std::nullopt;
     }
+    const BindingPaths bindingPaths = parseBindingPaths(bindingsBlock);
     plan.copy_only = true;
 
     // Fail-closed backstop (same contract as the V1 parser): subtitle
@@ -299,13 +300,13 @@ std::optional<RenderPlan> parseRenderPlanV2(
             timeline_revision, item.timeline_start_frame, item.frame_count,
             item.source_duration_us, item.source_in_us);
         item.packet_copy_certified = item.metadata_certified;
-        const std::string path = bindingPathFor(bindingsBlock, assetId);
-        if (path.empty()) {
+        const std::string* path = bindingPathFor(bindingPaths, assetId);
+        if (path == nullptr || path->empty()) {
             std::cerr << "errore: CompiledRenderPlanV2 asset \"" << assetId
                       << "\" has no binding path\n";
             return std::nullopt;
         }
-        item.source = VideoSource{path, ""};
+        item.source = VideoSource{*path, ""};
         plan.timeline.push_back(std::move(item));
     }
 
@@ -338,14 +339,14 @@ std::optional<RenderPlan> parseRenderPlanV2(
         const std::string assetId = ju::extractJsonStringValue(audioBlock, "asset_id");
         const int64_t audioDurationUS = static_cast<int64_t>(
             ju::extractJsonNumberValue(audioBlock, "duration_us", 0.0));
-        const std::string path = bindingPathFor(bindingsBlock, assetId);
-        if (assetId.empty() || path.empty() || audioDurationUS <= 0) {
+        const std::string* path = bindingPathFor(bindingPaths, assetId);
+        if (assetId.empty() || path == nullptr || path->empty() || audioDurationUS <= 0) {
             std::cerr << "errore: CompiledRenderPlanV2 final_audio requires "
                          "asset_id with a binding and positive duration_us\n";
             return std::nullopt;
         }
         AudioTrack track;
-        track.source_url = path;
+        track.source_url = *path;
         track.volume = 1.0;
         track.start_offset_us = 0;
         track.duration_us = audioDurationUS;

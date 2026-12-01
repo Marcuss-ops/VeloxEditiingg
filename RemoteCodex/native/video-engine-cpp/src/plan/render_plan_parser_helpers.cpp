@@ -13,57 +13,44 @@ std::string extractObjectBlock(const std::string& json, const std::string& key) 
     return json.substr(start, end - start);
 }
 
-// bindingPathFor looks up "<assetId>" : "<path>" in a flat bindings object.
-// Implemented as a manual scan instead of a per-call std::regex: the regex
-// was constructed per lookup (audit P2: O(plan × regex-construction) at
-// plan scale) and regex construction dominates the actual scan cost.
-std::string bindingPathFor(const std::string& bindingsBlock, const std::string& assetId) {
-    if (bindingsBlock.empty() || assetId.empty()) return {};
-    const std::string needle = "\"" + assetId + "\"";
+BindingPaths parseBindingPaths(const std::string& bindingsBlock) {
+    BindingPaths bindings;
     size_t pos = 0;
-    while ((pos = bindingsBlock.find(needle, pos)) != std::string::npos) {
-        size_t cursor = pos + needle.size();
-        while (cursor < bindingsBlock.size() &&
-               std::isspace(static_cast<unsigned char>(bindingsBlock[cursor]))) {
-            ++cursor;
+    const size_t end = bindingsBlock.size();
+    velox::json::detail::skipWhitespace(bindingsBlock, pos, end);
+    if (pos >= end || bindingsBlock[pos++] != '{') return bindings;
+    while (true) {
+        velox::json::detail::skipWhitespace(bindingsBlock, pos, end);
+        if (pos >= end || bindingsBlock[pos] == '}') return bindings;
+        std::string rawKey;
+        if (!velox::json::detail::decodeRawString(bindingsBlock, pos, end, rawKey) ||
+            !velox::json::detail::skipString(bindingsBlock, pos, end)) {
+            return bindings;
         }
-        if (cursor >= bindingsBlock.size() || bindingsBlock[cursor] != ':') {
-            pos += needle.size();
-            continue;
-        }
-        ++cursor;
-        while (cursor < bindingsBlock.size() &&
-               std::isspace(static_cast<unsigned char>(bindingsBlock[cursor]))) {
-            ++cursor;
-        }
-        if (cursor >= bindingsBlock.size() || bindingsBlock[cursor] != '"') {
-            pos += needle.size();
-            continue;
-        }
-        ++cursor;
-        std::string raw;
-        raw.reserve(64);
-        bool escape = false;
-        for (; cursor < bindingsBlock.size(); ++cursor) {
-            const char c = bindingsBlock[cursor];
-            if (escape) {
-                raw.push_back('\\');
-                raw.push_back(c);
-                escape = false;
-                continue;
+        velox::json::detail::skipWhitespace(bindingsBlock, pos, end);
+        if (pos >= end || bindingsBlock[pos++] != ':') return bindings;
+        velox::json::detail::skipWhitespace(bindingsBlock, pos, end);
+        const size_t valueStart = pos;
+        if (!velox::json::detail::skipValue(bindingsBlock, pos, end)) return bindings;
+        if (valueStart < pos && bindingsBlock[valueStart] == '"') {
+            std::string rawValue;
+            if (velox::json::detail::decodeRawString(
+                    bindingsBlock, valueStart, pos, rawValue)) {
+                bindings.try_emplace(
+                    velox::json::unescapeJsonString(std::move(rawKey)),
+                    velox::json::unescapeJsonString(std::move(rawValue)));
             }
-            if (c == '\\') {
-                escape = true;
-                continue;
-            }
-            if (c == '"') {
-                return velox::json::unescapeJsonString(std::move(raw));
-            }
-            raw.push_back(c);
         }
-        return {}; // unterminated string: treat as absent
+        velox::json::detail::skipWhitespace(bindingsBlock, pos, end);
+        if (pos >= end || bindingsBlock[pos] == '}') return bindings;
+        if (bindingsBlock[pos++] != ',') return bindings;
     }
-    return {};
+}
+
+const std::string* bindingPathFor(const BindingPaths& bindings,
+                                 const std::string& assetId) {
+    const auto it = bindings.find(assetId);
+    return it == bindings.end() ? nullptr : &it->second;
 }
 
 } // namespace velox::plan::detail

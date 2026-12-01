@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <unordered_map>
 
 namespace velox::plan {
 void recordV1RejectedEntry();
@@ -12,7 +13,9 @@ void recordV1RejectedEntry();
 namespace velox::plan::detail {
 
 std::string extractObjectBlock(const std::string& json, const std::string& key);
-std::string bindingPathFor(const std::string& bindingsBlock, const std::string& assetId);
+using BindingPaths = std::unordered_map<std::string, std::string>;
+BindingPaths parseBindingPaths(const std::string& bindingsBlock);
+const std::string* bindingPathFor(const BindingPaths& bindings, const std::string& assetId);
 
 std::optional<RenderPlan> parseRenderPlanV1(
     const std::string& jsonStr,
