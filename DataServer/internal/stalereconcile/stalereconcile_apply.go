@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"velox-server/internal/jobs"
+	"velox-server/internal/outbox"
 	"velox-server/internal/taskgraph"
 )
 
@@ -218,19 +219,17 @@ func (r *StaleExecutionReconciler) applyCommittedArtifact(ctx context.Context, f
 		 WHERE a.id=? AND a.status='READY'`, nowStr, nowStr, f.ArtifactID); err != nil {
 		return false, err
 	}
-	// Recreate the durable commit-protocol notification idempotently so
-	// downstream consumers can converge exactly as they do on the normal
-	// completion path. Marshal the payload rather than concatenating IDs.
+	// Retain the recovered commit as an audit fact. The normal completion
+	// path records this type as PROCESSED; it has no dispatcher handler.
 	payload, err := json.Marshal(map[string]string{"commit_id": f.CommitID, "attempt_id": f.AttemptID, "job_id": f.JobID})
 	if err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO outbox_events
-		    (event_id, aggregate_type, aggregate_id, event_type, payload_json,
-		     status, available_at, attempt_count, created_at)
-		VALUES (?, 'task', ?, 'commit_protocol.committed', ?, 'PENDING', ?, 0, ?)`,
-		"reconcile_commit_"+f.CommitID, f.TaskID, string(payload), nowStr, nowStr); err != nil {
+	if err := outbox.InsertAuditTx(ctx, tx, "reconcile_commit_"+f.CommitID, outbox.InsertParams{
+		AggregateType: "task", AggregateID: f.TaskID,
+		EventType: string(outbox.EventCompletionCommitted), Payload: payload,
+		AvailableAt: now,
+	}); err != nil {
 		return false, err
 	}
 	if err := appendReconcileAuditTx(ctx, tx, f, actor, now); err != nil {

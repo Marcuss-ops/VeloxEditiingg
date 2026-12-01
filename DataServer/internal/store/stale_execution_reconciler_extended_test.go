@@ -79,6 +79,13 @@ func TestStaleExecutionReconciler_CommittedArtifactDrift(t *testing.T) {
 		t.Fatalf("task/attempt statuses=%s/%s, want SUCCEEDED/SUCCEEDED", taskStatus, attemptStatus)
 	}
 	var outboxCount int
+	var auditStatus, processedAt string
+	if err := db.QueryRow(`SELECT status,processed_at FROM outbox_events WHERE event_id='reconcile_commit_commit-drift'`).Scan(&auditStatus, &processedAt); err != nil {
+		t.Fatal(err)
+	}
+	if auditStatus != "PROCESSED" || processedAt == "" {
+		t.Fatalf("recovery audit fact status=%q processed_at=%q, want PROCESSED with timestamp", auditStatus, processedAt)
+	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM outbox_events WHERE event_id='reconcile_commit_commit-drift'`).Scan(&outboxCount); err != nil {
 		t.Fatal(err)
 	}
