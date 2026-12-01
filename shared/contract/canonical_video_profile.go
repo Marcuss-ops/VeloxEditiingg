@@ -1,5 +1,7 @@
 package contract
 
+//go:generate go run ./cmd/video-profile-gen
+
 import (
 	"encoding/json"
 	"fmt"

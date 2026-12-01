@@ -54,6 +54,8 @@ log "check-architecture"
 ./scripts/ci/check-architecture.sh
 log "check-telemetry-catalog"
 ./scripts/ci/check-telemetry-catalog.sh
+log "check-video-profile-catalog"
+./scripts/ci/check-video-profile-catalog.sh
 log "check-telemetry-architecture"
 ./scripts/ci/check-telemetry-architecture.sh
 log "check-contract-schema (canonical wire schemas + generated Go/C++ bindings)"

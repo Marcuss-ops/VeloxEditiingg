@@ -1,4 +1,5 @@
 #include "velox/core/canonical_video_profile.hpp"
+#include "velox/core/canonical_video_profile_data_generated.hpp"
 
 namespace velox::core {
 
@@ -20,61 +21,65 @@ media::MediaSignature mediaSignatureFromCanonicalProfile(
 }
 
 const CanonicalVideoProfile& canonicalVideoProfileV1() {
+    constexpr const auto& data = profile_catalog::kProgressiveV1;
     static const CanonicalVideoProfile profile{
-        .profile_id = "VELOX_ASSEMBLY_READY_V1",
-        .stream_profile_id = "VELOX_ASSEMBLY_READY_V1",
-        .layout = Mp4Layout::Progressive,
-        .container = "mp4",
-        .stream_codec = "h264",
-        .pixel_format_name = "yuv420p",
-        .codec_profile_name = "high",
-        .codec_level_name = "4.0",
-        .time_base_num = 1,
-        .time_base_den = 90000,
+        .profile_id = std::string(data.profile_id),
+        .stream_profile_id = std::string(data.stream_profile_id),
+        .layout = data.container_layout == "fragmented"
+            ? Mp4Layout::Fragmented : Mp4Layout::Progressive,
+        .container = std::string(data.container),
+        .stream_codec = std::string(data.codec),
+        .pixel_format_name = std::string(data.pixel_format),
+        .codec_profile_name = std::string(data.codec_profile),
+        .codec_level_name = std::string(data.codec_level),
+        .time_base_num = data.time_base_num,
+        .time_base_den = data.time_base_den,
         .codec = "libx264",
         .codec_id = 27,
-        .width = 1920,
-        .height = 1080,
-        .fps_num = 24,
-        .fps_den = 1,
+        .width = data.width,
+        .height = data.height,
+        .fps_num = data.fps_num,
+        .fps_den = data.fps_den,
         .pixel_format = 0,
         .profile = 100,
         .level = 40,
-        .gop_size = 48,
-        .max_b_frames = 0,
+        .gop_size = data.gop_size,
+        .max_b_frames = data.b_frames,
         .preset = "medium",
         .crf = 23,
-        .version = 1,
+        .version = data.version,
     };
     return profile;
 }
 
 const CanonicalVideoProfile& canonicalVideoProfileFmp4StreamV1() {
+    constexpr const auto& data = profile_catalog::kFmp4StreamV1;
     static const CanonicalVideoProfile profile{
-        .profile_id = "velox-h264-fmp4-stream-v1",
-        .stream_profile_id = "VELOX_ASSEMBLY_READY_V1",
-        .layout = Mp4Layout::Fragmented,
-        .container = "mp4",
-        .stream_codec = "h264",
-        .pixel_format_name = "yuv420p",
-        .codec_profile_name = "high",
-        .codec_level_name = "4.0",
-        .time_base_num = 1,
-        .time_base_den = 90000,
+        .profile_id = std::string(data.profile_id),
+        .stream_profile_id = std::string(data.stream_profile_id),
+        .layout = data.container_layout == "fragmented"
+            ? Mp4Layout::Fragmented : Mp4Layout::Progressive,
+        .container = std::string(data.container),
+        .stream_codec = std::string(data.codec),
+        .pixel_format_name = std::string(data.pixel_format),
+        .codec_profile_name = std::string(data.codec_profile),
+        .codec_level_name = std::string(data.codec_level),
+        .time_base_num = data.time_base_num,
+        .time_base_den = data.time_base_den,
         .codec = "libx264",
         .codec_id = 27,
-        .width = 1920,
-        .height = 1080,
-        .fps_num = 24,
-        .fps_den = 1,
+        .width = data.width,
+        .height = data.height,
+        .fps_num = data.fps_num,
+        .fps_den = data.fps_den,
         .pixel_format = 0,
         .profile = 100,
         .level = 40,
-        .gop_size = 48,
-        .max_b_frames = 0,
+        .gop_size = data.gop_size,
+        .max_b_frames = data.b_frames,
         .preset = "medium",
         .crf = 23,
-        .version = 1,
+        .version = data.version,
     };
     return profile;
 }
