@@ -1,6 +1,6 @@
 # Audit tecnico e prestazionale — stato follow-up
 
-Aggiornamento: 2026-12-01, fino al commit `311addc4`.
+Aggiornamento: 2026-12-01, fino al commit `8f274f72`.
 Ticket: [#44](https://github.com/Marcuss-ops/VeloxEditiingg/issues/44).
 
 Questo report registra lo stato verificato dei follow-up e separa i fix
@@ -15,7 +15,7 @@ soddisfatto per intero.
 | F09 — identità profili/executor | **Parziale** | `da564b95` centralizza placement e retry dell’assembly su `contract.VideoAssemblyCopyExecutorID`, incluso il parametro SQL; gli ID persistiti non sono stati riscritti. | Completare l’inventario/pin di rollout e confermare la compatibilità dei mapping LibAV specifici. Owner: pipeline/worker. |
 | F11 — risorse media | **Parziale** | `930e1c3b` rimuove il pending record dopo il successo. I benchmark in `docs/benchmarks/architecture-audit-2026-11-27.md` misurano il percorso copy-only e SQLite; non forniscono una misura rappresentativa di FD/memoria per tutti i workload media. | Misurare FD, memoria e tempi su workload rappresentativi prima di cambiare normalizzazione/lookup per-path. Owner: worker/media runtime. |
 | F12 — copie/path per segmento | **Aperto, evidenza insufficiente** | Il ticket non registra un fix o una misura conclusiva. | Tracciare copie e risoluzioni per segmento su workload rappresentativo; cambiare ownership/layout solo con misura e test di correttezza. Owner: worker/data plane. |
-| F13 — parsing JSON/envelope | **Parziale** | `b754784f` aggiunge decodifica `\\uXXXX` e surrogate UTF-8 nel parser nativo; il test envelope V2 riportato nel ticket passa. | Misurare parse ripetuti e verificare la parità completa con `json.Marshal` del worker Go. Owner: native bindings/worker. |
+| F13 — parsing JSON/envelope | **Parziale** | `b754784f` aggiunge decodifica `\\uXXXX` e surrogate UTF-8 nel parser nativo; i test controllano key/path Unicode, surrogate pair e rifiuto di surrogate isolati. `8f274f72` aggiunge `BenchmarkDecodeCompiledRenderPlanV2Payload`, che misura l’intero confine worker (hash envelope, strict decode, semantic e canonical validation): 36,2–39,0 µs/op, 11.183–11.186 B/op, 71 allocazioni/op su Haswell amd64, cinque run da 2 s. Non emerge un costo tale da giustificare un refactor senza prova di parse ripetuti per richiesta. | Completare la matrice di parità del parser C++ rispetto al JSON canonico prodotto dal worker Go, includendo duplicate key, escapes e tipi numerici. Owner: native bindings/worker. |
 | F14 — envelope non-V2 | **Aperto, evidenza insufficiente** | Nessun aggiornamento conclusivo nel ticket. | Verificare e documentare il rifiuto o la compatibilità degli envelope non-V2 ai confini di ingresso. Owner: contract/native bindings. |
 | F15 — allocazioni request/header | **Aperto, evidenza insufficiente** | Nessun benchmark o fix conclusivo registrato. | Profilare allocazioni su workload rappresentativo; intervenire solo su un hotspot misurato. Owner: worker transport. |
 | F16 — dispatch progress/control | **Parziale** | `b0267d2a` aggiunge deadline di 5 s, rimuove il mutex usato solo dal sender e separa i log di attesa slot/durata `stream.Send`; test worker/transport verdi secondo il ticket. | Misurare sotto carico e verificare rinnovi/reconnect. Owner: worker transport. |
