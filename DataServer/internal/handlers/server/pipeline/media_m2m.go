@@ -51,43 +51,19 @@ func (h *Handlers) mediaDB() (*sql.DB, bool) {
 // operator CLI prints.
 func (h *Handlers) MediaFacets() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		db, ok := h.mediaDB()
-		if !ok {
+		if h == nil || h.store == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "media_store_unavailable"})
 			return
 		}
-		facet := func(query string) []gin.H {
-			out := []gin.H{}
-			rows, err := db.QueryContext(c.Request.Context(), query)
-			if err != nil {
-				return out
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var code string
-				var count int64
-				if rows.Scan(&code, &count) != nil {
-					continue
-				}
-				out = append(out, gin.H{"code": code, "label": code, "count": count})
-			}
-			return out
+		facets, err := h.store.MediaCatalogFacets(c.Request.Context())
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "media_query_failed"})
+			return
 		}
-		c.JSON(http.StatusOK, gin.H{
-			"ok": true,
-			"sources": facet(`SELECT COALESCE(NULLIF(s.source_type,''),'unknown'), COUNT(DISTINCT s.asset_id)
-			                    FROM asset_sources s JOIN assets a ON a.asset_id=s.asset_id
-			                   WHERE a.deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC`),
-			"providers": facet(`SELECT COALESCE(NULLIF(storage_provider,''),'unknown'), COUNT(*)
-			                      FROM assets WHERE deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC`),
-			"media_types": facet(`SELECT COALESCE(NULLIF(kind,''),'unknown'), COUNT(*)
-			                        FROM assets WHERE deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC`),
-			"lifecycle_states": facet(`SELECT COALESCE(NULLIF(status,''),'unknown'), COUNT(*)
-			                             FROM assets WHERE deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC`),
-			"asset_states": facet(`SELECT COALESCE(NULLIF(status,''),'unknown'), COUNT(*)
-			                         FROM assets WHERE deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC`),
-			"index_states": []gin.H{},
-		})
+		c.JSON(http.StatusOK, gin.H{"ok": true, "sources": facets["sources"],
+			"providers": facets["providers"], "media_types": facets["media_types"],
+			"lifecycle_states": facets["lifecycle_states"], "asset_states": facets["asset_states"],
+			"index_states": facets["index_states"]})
 	}
 }
 
