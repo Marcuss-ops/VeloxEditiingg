@@ -41,13 +41,6 @@ import (
 
 const mediaDefaultLimit = 50
 
-func (h *Handlers) mediaDB() (*sql.DB, bool) {
-	if h == nil || h.store == nil || h.store.DB() == nil {
-		return nil, false
-	}
-	return h.store.DB(), true
-}
-
 // MediaFacets reports the catalogue dimensions with the group codes the
 // operator CLI prints.
 func (h *Handlers) MediaFacets() gin.HandlerFunc {
@@ -68,58 +61,17 @@ func (h *Handlers) MediaFacets() gin.HandlerFunc {
 	}
 }
 
-type mediaQuery struct {
-	where []string
-	args  []any
-}
-
-func (q *mediaQuery) add(clause string, args ...any) {
-	q.where = append(q.where, clause)
-	q.args = append(q.args, args...)
-}
-
-func (q *mediaQuery) sql() string {
-	if len(q.where) == 0 {
-		return " WHERE 1=1"
+func mediaListFilter(c *gin.Context) store.MediaCatalogFilter {
+	return store.MediaCatalogFilter{
+		Source: strings.TrimSpace(c.Query("source")), Provider: strings.TrimSpace(c.Query("provider")),
+		MediaType:      strings.TrimSpace(c.Query("media_type")),
+		LifecycleState: strings.TrimSpace(c.Query("lifecycle_state")),
+		AssetState:     strings.TrimSpace(c.Query("asset_state")), Search: strings.TrimSpace(c.Query("search")),
+		IndexState:   strings.TrimSpace(c.Query("index_state")) != "",
+		HasEmbedding: strings.TrimSpace(c.Query("has_embedding")) == "true",
+		HasSpeech:    strings.TrimSpace(c.Query("has_speech")) == "true",
+		HasDriveFile: strings.TrimSpace(c.Query("has_drive_file")) == "true",
 	}
-	return " WHERE " + strings.Join(q.where, " AND ")
-}
-
-func mediaListQuery(c *gin.Context) *mediaQuery {
-	q := &mediaQuery{where: []string{"a.deleted_at IS NULL"}}
-	if v := strings.TrimSpace(c.Query("source")); v != "" {
-		q.add(`EXISTS (SELECT 1 FROM asset_sources s WHERE s.asset_id=a.asset_id AND s.source_type=?)`, v)
-	}
-	if v := strings.TrimSpace(c.Query("provider")); v != "" {
-		q.add(`a.storage_provider=?`, v)
-	}
-	if v := strings.TrimSpace(c.Query("media_type")); v != "" {
-		q.add(`a.kind=?`, v)
-	}
-	if v := strings.TrimSpace(c.Query("lifecycle_state")); v != "" {
-		q.add(`a.status=?`, v)
-	}
-	if v := strings.TrimSpace(c.Query("asset_state")); v != "" {
-		q.add(`a.status=?`, v)
-	}
-	if strings.TrimSpace(c.Query("index_state")) != "" ||
-		strings.TrimSpace(c.Query("has_embedding")) == "true" ||
-		strings.TrimSpace(c.Query("has_speech")) == "true" {
-		// No embedding or speech index exists in this store: an explicit filter
-		// must return nothing rather than pretend the dimension is supported.
-		q.add(`1=0`)
-	}
-	if v := strings.TrimSpace(c.Query("has_drive_file")); v == "true" {
-		q.add(`EXISTS (SELECT 1 FROM asset_sources s WHERE s.asset_id=a.asset_id AND s.source_type LIKE '%drive%')`)
-	}
-	if v := strings.TrimSpace(c.Query("search")); v != "" {
-		like := "%" + v + "%"
-		q.add(`(a.asset_id LIKE ? OR a.sha256 LIKE ? OR a.metadata_json LIKE ? OR
-		        EXISTS (SELECT 1 FROM asset_sources s WHERE s.asset_id=a.asset_id
-		                 AND (s.source_reference LIKE ? OR s.metadata_json LIKE ?)))`,
-			like, like, like, like, like)
-	}
-	return q
 }
 
 func mediaLimit(c *gin.Context) int {
@@ -145,36 +97,19 @@ func mediaOffset(c *gin.Context) int {
 // operator CLI sends.
 func (h *Handlers) MediaAssets() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		db, ok := h.mediaDB()
-		if !ok {
+		if h == nil || h.store == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "media_store_unavailable"})
 			return
 		}
-		q := mediaListQuery(c)
-		var total int64
-		if err := db.QueryRowContext(c.Request.Context(), `SELECT COUNT(*) FROM assets a`+q.sql(), q.args...).Scan(&total); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "media_query_failed"})
-			return
-		}
 		limit, offset := mediaLimit(c), mediaOffset(c)
-		rows, err := db.QueryContext(c.Request.Context(), `
-			SELECT a.asset_id, a.kind, a.status, COALESCE(a.sha256,''), COALESCE(a.mime_type,''),
-			       COALESCE(a.size_bytes,0), COALESCE(a.storage_provider,''), COALESCE(a.storage_key,''),
-			       COALESCE(a.created_at,''), COALESCE(m.duration_ms,0),
-			       COALESCE((SELECT s.source_type FROM asset_sources s
-			                  WHERE s.asset_id=a.asset_id ORDER BY s.created_at LIMIT 1),'')
-			  FROM assets a LEFT JOIN asset_media_metadata m ON m.asset_id=a.asset_id`+q.sql()+`
-			 ORDER BY a.created_at DESC LIMIT ? OFFSET ?`, append(q.args, limit, offset)...)
+		assets, total, err := h.store.ListMediaCatalogAssets(c.Request.Context(), mediaListFilter(c), limit, offset)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "media_query_failed"})
 			return
 		}
-		defer rows.Close()
 		items := []gin.H{}
-		for rows.Next() {
-			if item, ok := scanMediaAsset(rows); ok {
-				items = append(items, item)
-			}
+		for i := range assets {
+			items = append(items, mediaAssetResponse(&assets[i]))
 		}
 		next := ""
 		if int64(offset+limit) < total {
@@ -254,8 +189,7 @@ func (h *Handlers) MediaAssetDownload() gin.HandlerFunc {
 // reports mode=lexical: it never claims semantic results it cannot compute.
 func (h *Handlers) MediaSearch() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		db, ok := h.mediaDB()
-		if !ok {
+		if h == nil || h.store == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "media_store_unavailable"})
 			return
 		}
@@ -277,29 +211,16 @@ func (h *Handlers) MediaSearch() gin.HandlerFunc {
 		if limit <= 0 || limit > 100 {
 			limit = 20
 		}
-		like := "%" + query + "%"
-		rows, err := db.QueryContext(c.Request.Context(), `
-			SELECT a.asset_id, a.kind, a.status, COALESCE(a.sha256,''), COALESCE(a.mime_type,''),
-			       COALESCE(a.size_bytes,0), COALESCE(a.storage_provider,''), COALESCE(a.storage_key,''),
-			       COALESCE(a.created_at,''), COALESCE(m.duration_ms,0),
-			       COALESCE((SELECT s.source_type FROM asset_sources s
-			                  WHERE s.asset_id=a.asset_id ORDER BY s.created_at LIMIT 1),'')
-			  FROM assets a LEFT JOIN asset_media_metadata m ON m.asset_id=a.asset_id
-			 WHERE a.deleted_at IS NULL AND (a.asset_id LIKE ? OR a.sha256 LIKE ? OR a.metadata_json LIKE ?
-			       OR EXISTS (SELECT 1 FROM asset_sources s WHERE s.asset_id=a.asset_id
-			                   AND (s.source_reference LIKE ? OR s.metadata_json LIKE ?)))
-			 ORDER BY a.created_at DESC LIMIT ?`, like, like, like, like, like, limit)
+		assets, err := h.store.SearchMediaCatalogAssets(c.Request.Context(), query, limit)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "media_query_failed"})
 			return
 		}
-		defer rows.Close()
 		items := []gin.H{}
-		for rows.Next() {
-			if item, ok := scanMediaAsset(rows); ok {
-				item["score"] = 1.0
-				items = append(items, item)
-			}
+		for i := range assets {
+			item := mediaAssetResponse(&assets[i])
+			item["score"] = 1.0
+			items = append(items, item)
 		}
 		c.JSON(http.StatusOK, gin.H{
 			"ok": true, "items": items, "total": len(items),
@@ -417,23 +338,6 @@ func validArtifactSHA256(value string) bool {
 	}
 	_, err := hex.DecodeString(value)
 	return err == nil
-}
-
-type mediaScanner interface {
-	Scan(dest ...any) error
-}
-
-func scanMediaAsset(row mediaScanner) (gin.H, bool) {
-	var (
-		id, kind, status, sha, mime, provider, key, created, source string
-		size, duration                                              int64
-	)
-	if err := row.Scan(&id, &kind, &status, &sha, &mime, &size, &provider, &key, &created, &duration, &source); err != nil {
-		return nil, false
-	}
-	return mediaAssetResponse(&store.MediaCatalogAsset{ID: id, Kind: kind, Status: status,
-		SHA256: sha, MIMEType: mime, SizeBytes: size, Provider: provider,
-		StorageKey: key, CreatedAt: created, DurationMS: duration, Source: source}), true
 }
 
 func mediaAssetResponse(asset *store.MediaCatalogAsset) gin.H {
