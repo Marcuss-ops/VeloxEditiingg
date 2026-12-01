@@ -129,7 +129,7 @@ InputSession* InputSessionRegistry::waitForPending(const std::string& key,
         const auto existing = sessions_.find(key);
         return existing == sessions_.end() ? nullptr : existing->second.get();
     }
-    const auto& state = pending->second;
+    const auto state = pending->second;
     {
         std::unique_lock<std::mutex> lock(state->mutex);
         state->ready.wait(lock, [&]() { return state->done; });
@@ -138,6 +138,10 @@ InputSession* InputSessionRegistry::waitForPending(const std::string& key,
             return nullptr;
         }
     }
+    // The session is now the sole reusable state. Retire the completed open
+    // record so later resolves take the direct session lookup instead of
+    // reacquiring this already-satisfied condition variable.
+    pending_opens_.erase(pending);
     const auto existing = sessions_.find(key);
     if (existing == sessions_.end()) {
         error = "input session disappeared after background open: " + key;
