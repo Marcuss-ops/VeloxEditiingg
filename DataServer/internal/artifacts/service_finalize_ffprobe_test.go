@@ -235,9 +235,7 @@ func TestFinalize_FFProbeInvariant_Mismatch(t *testing.T) {
 	_, err = env.svc.Finalize(context.Background(), FinalizeArtifactCommand{
 		UploadID: sess.UploadID, JobID: jobID, WorkerID: testWorkerID,
 		LeaseID: testLeaseID, AttemptNumber: 1, ExpectedRevision: testRevision,
-		// DestinationID: "" — use per-job plan path. Setting a
-		// DestinationID would route through the writer's branch 1
-		// (single destination) and bypass our 3-plan fixture.
+		// Delivery routing comes exclusively from the persisted per-job plan.
 	})
 	require.Error(t, err, "ffprobe gate must fail on published / video-only mismatch")
 	require.True(t, errors.Is(err, ErrFFProbeAudioCountMismatch),

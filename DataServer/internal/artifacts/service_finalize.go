@@ -26,7 +26,7 @@ func (s *Service) Finalize(ctx context.Context, cmd FinalizeArtifactCommand) (*r
 
 	receivedSHA := session.ReceivedSHA256
 	receivedSize := session.ReceivedSizeBytes
-	expectedAudioStreams, err := s.expectedAudioStreams(ctx, cmd)
+	expectedAudioStreams, err := s.deliveryCounter.CountExpectedDeliveries(ctx, cmd.JobID, session.ArtifactID)
 	if err != nil {
 		return nil, fmt.Errorf("artifacts: Finalize: expected audio streams: %w", err)
 	}
@@ -48,7 +48,7 @@ func (s *Service) Finalize(ctx context.Context, cmd FinalizeArtifactCommand) (*r
 	// pre-commit invariant. Production wires probeQueue and therefore
 	// skips this shell-out entirely.
 	if s.probeQueue == nil {
-		if err := s.runPreCommitFFProbeInvariant(ctx, cmd.JobID, cmd.DestinationID,
+		if err := s.runPreCommitFFProbeInvariant(ctx, cmd.JobID, session.ArtifactID,
 			filepath.Join(s.blobStore.FinalDir(), filepath.FromSlash(storageKey)),
 		); err != nil {
 			return nil, err
@@ -222,14 +222,6 @@ func (s *Service) buildFinalizeVerifiedCommand(
 		AsyncProbe:           s.probeQueue != nil,
 		ExpectedAudioStreams: expectedAudioStreams,
 	}
-}
-
-func (s *Service) expectedAudioStreams(ctx context.Context, cmd FinalizeArtifactCommand) (int, error) {
-	count, err := s.deliveryCounter.CountExpectedDeliveries(ctx, cmd.JobID, cmd.DestinationID)
-	if err != nil {
-		return 0, err
-	}
-	return count, nil
 }
 
 // finalizeWithDuplicateStorageFallback invokes the atomic verified-

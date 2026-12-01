@@ -150,7 +150,7 @@ func (m ffprobeInvariantMode) modeString() string {
 // orchestrator continues and the master still produces SUCCEEDED,
 // so the operator can flip to OFF (unset the env var) at any time
 // without losing jobs.
-func (s *Service) runPreCommitFFProbeInvariant(ctx context.Context, jobID, overrideDestID, absBlob string) error {
+func (s *Service) runPreCommitFFProbeInvariant(ctx context.Context, jobID, artifactID, absBlob string) error {
 	mode := s.ffprobeMode
 	if mode == ffprobeModeOff {
 		return nil
@@ -191,7 +191,7 @@ func (s *Service) runPreCommitFFProbeInvariant(ctx context.Context, jobID, overr
 		// (matches the panic-at-construction stance).
 		panic("artifacts: runPreCommitFFProbeInvariant: nil deliveryCounter")
 	}
-	expectedCount, err := s.deliveryCounter.CountExpectedDeliveries(ctx, jobID, overrideDestID)
+	expectedCount, err := s.deliveryCounter.CountExpectedDeliveries(ctx, jobID, artifactID)
 	if err != nil {
 		log.Printf("[TRIPWIRE] event=ffprobe_invariant_counter_error mode=%s job_id=%s err=%q", mode.modeString(), jobID, err.Error())
 		if mode == ffprobeModeEnforce {
@@ -216,11 +216,11 @@ func (s *Service) runPreCommitFFProbeInvariant(ctx context.Context, jobID, overr
 		return nil
 	}
 	if actualCount != expectedCount {
-		log.Printf("[TRIPWIRE] event=ffprobe_invariant_mismatch mode=%s job_id=%s expected_streams=%d actual_streams=%d override_dest_id=%q blob=%s",
-			mode.modeString(), jobID, expectedCount, actualCount, overrideDestID, absBlob)
+		log.Printf("[TRIPWIRE] event=ffprobe_invariant_mismatch mode=%s job_id=%s expected_streams=%d actual_streams=%d blob=%s",
+			mode.modeString(), jobID, expectedCount, actualCount, absBlob)
 		if mode == ffprobeModeEnforce {
-			return fmt.Errorf("%w: job_id=%s expected_audio_streams=%d (pre-commit dest count) actual_audio_streams=%d override_dest_id=%q",
-				ErrFFProbeAudioCountMismatch, jobID, expectedCount, actualCount, overrideDestID)
+			return fmt.Errorf("%w: job_id=%s expected_audio_streams=%d actual_audio_streams=%d",
+				ErrFFProbeAudioCountMismatch, jobID, expectedCount, actualCount)
 		}
 		return nil
 	}

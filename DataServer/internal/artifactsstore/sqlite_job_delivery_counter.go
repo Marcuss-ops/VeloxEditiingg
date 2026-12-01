@@ -27,16 +27,20 @@ import (
 // interface provides a compile-time assertion that the concrete type
 // satisfies the contract's method shape (structural interface matching).
 type SQLiteJobDeliveryCounter struct {
-	db *sql.DB
+	db       *sql.DB
+	resolver deliverycontract.DeliveryPlanResolver
 }
 
-// NewSQLiteJobDeliveryCounter constructs the typed reader. db must
-// outlive the reader.
-func NewSQLiteJobDeliveryCounter(db *sql.DB) *SQLiteJobDeliveryCounter {
+// NewSQLiteJobDeliveryCounter constructs the typed reader. db and resolver
+// must remain available for the lifetime of the reader.
+func NewSQLiteJobDeliveryCounter(db *sql.DB, resolver deliverycontract.DeliveryPlanResolver) *SQLiteJobDeliveryCounter {
 	if db == nil {
 		panic("store: NewSQLiteJobDeliveryCounter requires a non-nil *sql.DB")
 	}
-	return &SQLiteJobDeliveryCounter{db: db}
+	if resolver == nil {
+		panic("store: NewSQLiteJobDeliveryCounter requires a delivery plan resolver")
+	}
+	return &SQLiteJobDeliveryCounter{db: db, resolver: resolver}
 }
 
 // Compile-time assertion using an anonymous interface. The consumer-owned
@@ -44,48 +48,34 @@ func NewSQLiteJobDeliveryCounter(db *sql.DB) *SQLiteJobDeliveryCounter {
 // SQLiteJobDeliveryCounter satisfies it structurally without forcing an
 // import cycle.
 var _ interface {
-	CountExpectedDeliveries(ctx context.Context, jobID, overrideDestID string) (int, error)
+	CountExpectedDeliveries(ctx context.Context, jobID, artifactID string) (int, error)
 } = (*SQLiteJobDeliveryCounter)(nil)
 
 // CountExpectedDeliveries returns the expected final audio stream count
-// for the given job and override. Delivery fan-out does not multiply media
+// for the given job. Delivery fan-out does not multiply media
 // streams: every published MP4 must carry exactly one final audio stream.
-func (c *SQLiteJobDeliveryCounter) CountExpectedDeliveries(ctx context.Context, jobID, overrideDestID string) (int, error) {
-	if overrideDestID != "" {
-		// Single-destination explicit path — the writer hard-codes
-		// 1 here regardless of any per-job plan; the gate mirrors
-		// that exactly. Override identity is opaque to this method;
-		// the writer does not validate it.
+func (c *SQLiteJobDeliveryCounter) CountExpectedDeliveries(ctx context.Context, jobID, artifactID string) (int, error) {
+	if jobID == "" || artifactID == "" {
+		return 0, fmt.Errorf("store: JobDeliveryCounter.CountExpectedDeliveries: job and artifact IDs are required")
+	}
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("store: JobDeliveryCounter.CountExpectedDeliveries begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	destinations, planErr := c.resolver.ResolveDestinationsTx(ctx, tx, jobID, artifactID)
+	if planErr != nil && !errors.Is(planErr, deliverycontract.ErrNoExplicitPlan) {
+		return 0, fmt.Errorf("store: JobDeliveryCounter.CountExpectedDeliveries plan: %w", planErr)
+	}
+	if planErr == nil && len(destinations) > 0 {
 		return 1, nil
-	}
-	if jobID == "" {
-		return 0, fmt.Errorf("store: JobDeliveryCounter.CountExpectedDeliveries: empty jobID (overrideDestID was also empty)")
-	}
-	// Branch 1: per-job plan (production path). The plan only answers
-	// whether this is a published artifact; it does not determine the
-	// number of media streams in that artifact.
-	var n int
-	if err := c.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM job_delivery_plans WHERE job_id = ? AND enabled = 1`,
-		jobID,
-	).Scan(&n); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			// Defensive: COUNT(*) never returns ErrNoRows; treat it
-			// as an absent explicit plan and fail closed below.
-			n = 0
-		} else {
-			return 0, fmt.Errorf("store: JobDeliveryCounter.CountExpectedDeliveries plans count: %w", err)
-		}
-	}
-	if n > 0 {
-		return expectedAudioStreamsForDeliveries(n), nil
 	}
 	// A render-only job is the one intentional no-delivery contract. The
 	// finalizer accepts it explicitly and therefore the pre-commit probe must
 	// compare against zero expected delivery streams rather than turning the
 	// valid render-only path into a missing-plan error.
 	var requestJSON string
-	if err := c.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		`SELECT COALESCE(request_json, '{}') FROM jobs WHERE job_id = ?`, jobID).
 		Scan(&requestJSON); err != nil {
 		return 0, fmt.Errorf("store: JobDeliveryCounter.CountExpectedDeliveries job contract: %w", err)
@@ -100,11 +90,4 @@ func (c *SQLiteJobDeliveryCounter) CountExpectedDeliveries(ctx context.Context, 
 	// No explicit plan exists for a normal job. Never count unrelated global
 	// delivery_destinations: finalization must fail closed.
 	return 0, fmt.Errorf("%w: job_id=%s", deliverycontract.ErrNoExplicitPlan, jobID)
-}
-
-func expectedAudioStreamsForDeliveries(destinations int) int {
-	if destinations > 0 {
-		return 1
-	}
-	return 0
 }

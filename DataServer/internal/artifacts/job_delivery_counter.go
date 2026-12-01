@@ -36,10 +36,9 @@ import (
 // Future Postgres support can wire a parallel adapter without touching Service.
 type JobDeliveryCounter interface {
 	// CountExpectedDeliveries returns the expected audio stream count for
-	// the finalized artifact, accounting for whether the finalization tx
-	// has a delivery target:
+	// the finalized artifact, accounting for whether the artifact-resolved
+	// per-job plan has a delivery target:
 	//
-	//   - overrideDestID != ""  → 1 (the explicit delivery path).
 	//   - job_delivery_plans WHERE job_id = ? AND enabled = 1 has
 	//     ≥1 row → 1. One rendered MP4 has one final audio stream even
 	//     when it is delivered to many destinations.
@@ -48,12 +47,7 @@ type JobDeliveryCounter interface {
 	//
 	//   - render_only=true with no plan → 0.
 	//
-	// Mirror policy: this method intentionally mirrors the
-	// SQLiteFinalizeWriter's resolution order so the gate knows whether
-	// the artifact is a render-only output or a published output. It does
-	// not confuse destination fan-out with media stream multiplicity.
-	// If a future refactor changes writer resolution, update this
-	// method too — divergence will surface as a true
-	// ErrFFProbeAudioCountMismatch in CI.
-	CountExpectedDeliveries(ctx context.Context, jobID, overrideDestID string) (int, error)
+	// It uses the same resolver and artifact identity as the finalizer,
+	// and does not confuse destination fan-out with media stream count.
+	CountExpectedDeliveries(ctx context.Context, jobID, artifactID string) (int, error)
 }

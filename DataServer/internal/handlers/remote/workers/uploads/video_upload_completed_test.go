@@ -78,7 +78,7 @@ func TestUploadCompletedVideo_ArtifactsPipeline(t *testing.T) {
 		// post the VELOX_FFPROBE_VERIFY_ON_FINALIZE gate
 		// (RW-PROD-008 A4). Test wiring uses the same SQLite
 		// implementation production uses.
-		artifactsstore.NewSQLiteJobDeliveryCounter(db),
+		artifactsstore.NewSQLiteJobDeliveryCounter(db, deliveries.NewSQLiteDeliveryPlanResolver(db)),
 	).WithMediaProbeQueue(artifactsstore.NewSQLiteMediaProbeRepository(
 		db, deliveries.NewSQLiteDeliveryPlanResolver(db)))
 
@@ -282,7 +282,7 @@ func TestUploadCompletedVideo_BeginUploadRejected_MissingJob(t *testing.T) {
 		bs,
 		store.NewSQLiteAuthReader(db),
 		nil,
-		artifactsstore.NewSQLiteJobDeliveryCounter(db),
+		artifactsstore.NewSQLiteJobDeliveryCounter(db, deliveries.NewSQLiteDeliveryPlanResolver(db)),
 	)
 
 	cfg := &config.Config{Runtime: config.RuntimeConfig{DataDir: tmp}}
@@ -347,7 +347,7 @@ func TestUploadCompletedVideo_MissingVideo(t *testing.T) {
 		bs,
 		store.NewSQLiteAuthReader(db),
 		nil,
-		artifactsstore.NewSQLiteJobDeliveryCounter(db),
+		artifactsstore.NewSQLiteJobDeliveryCounter(db, deliveries.NewSQLiteDeliveryPlanResolver(db)),
 	)
 
 	cfg := &config.Config{Runtime: config.RuntimeConfig{DataDir: tmp}}

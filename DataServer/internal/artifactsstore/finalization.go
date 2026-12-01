@@ -58,7 +58,6 @@ type FinalizeVerifiedParams struct {
 	SizeBytes            int64
 	MIMEType             string
 	VerifiedAt           time.Time
-	DestinationID        string
 	AsyncProbe           bool
 	ExpectedAudioStreams int
 }

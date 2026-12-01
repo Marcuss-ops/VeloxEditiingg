@@ -2,15 +2,27 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"testing"
 	"time"
 
 	"velox-server/internal/artifactsstore"
+	"velox-server/internal/deliverycontract"
 	"velox-server/internal/taskattempts"
 	"velox-server/internal/taskgraph"
 	"velox-server/internal/taskoutput_artifacts"
 )
+
+type e2eRunningLifecycleResolver struct{ destinationID string }
+
+func (r e2eRunningLifecycleResolver) ResolveDestinations(context.Context, string, string) ([]deliverycontract.DeliveryDestination, error) {
+	return []deliverycontract.DeliveryDestination{{DestinationID: r.destinationID, MaxAttempts: 1}}, nil
+}
+
+func (r e2eRunningLifecycleResolver) ResolveDestinationsTx(context.Context, *sql.Tx, string, string) ([]deliverycontract.DeliveryDestination, error) {
+	return []deliverycontract.DeliveryDestination{{DestinationID: r.destinationID, MaxAttempts: 1}}, nil
+}
 
 // TestE2E_RunningAttemptLifecycle exercises the canonical worker -> Master
 // path as one lifecycle: lease claim, RUNNING promotion, live heartbeat
@@ -298,13 +310,12 @@ func TestE2E_RunningAttemptLifecycle(t *testing.T) {
 		 (job_id, destination_id, enabled, priority, retry_budget, metadata_json, created_at, updated_at)
 		VALUES (?, ?, 1, 0, 1, '{}', ?, ?)`, jobID, destID, nowString, nowString)
 
-	finalizer := artifactsstore.NewSQLiteArtifactFinalizer(store.DB(), nil)
+	finalizer := artifactsstore.NewSQLiteArtifactFinalizer(store.DB(), e2eRunningLifecycleResolver{destinationID: destID})
 	if _, err := finalizer.FinalizeVerified(ctx, artifactsstore.FinalizeVerifiedParams{
 		UploadID: uploadID, ArtifactID: artifactID, JobID: jobID,
 		WorkerID: workerID, LeaseID: leaseID, AttemptNumber: attempt.AttemptNumber,
 		StorageProvider: "local", StorageKey: "artifacts/" + jobID + "/" + verifiedSHA256,
 		SHA256: verifiedSHA256, SizeBytes: 1048576, MIMEType: "video/mp4", VerifiedAt: now.Add(time.Second),
-		DestinationID: destID,
 	}); err != nil {
 		t.Fatalf("FinalizeVerified: %v", err)
 	}

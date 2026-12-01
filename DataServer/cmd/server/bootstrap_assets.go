@@ -68,7 +68,7 @@ func buildAssets(cfg *config.Config, p *persistenceDeps, j *jobsDeps) (*assetDep
 	// the VELOX_FFPROBE_VERIFY_ON_FINALIZE gate (RW-PROD-008 A4).
 	// Production cannot silently run the gate without it; NewService
 	// panics on nil so a bootstrap miss is loud at startup.
-	deliveryCounter := artifactsstore.NewSQLiteJobDeliveryCounter(p.SQLite.DB())
+	deliveryCounter := artifactsstore.NewSQLiteJobDeliveryCounter(p.SQLite.DB(), planResolver)
 	probeRepo := artifactsstore.NewSQLiteMediaProbeRepository(p.SQLite.DB(), planResolver)
 	probeWorker := artifacts.NewMediaProbeWorker(probeRepo, p.BlobStore.FinalDir(), cfg.Runtime.MediaProbeConcurrency, nil)
 	artifactSvc := artifacts.NewService(

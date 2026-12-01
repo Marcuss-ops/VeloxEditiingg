@@ -121,8 +121,9 @@ func openTestEnvAt(t *testing.T, tmp string) *testEnv {
 	artifactReader := artifactsstore.NewSQLiteArtifactReader(db)
 	authReader := store.NewSQLiteAuthReader(db)
 	uploadWriter := NewSQLiteUploadSessionWriter(artifactsstore.NewSQLiteUploadSessionWriter(db))
-	finalizeWriter := NewSQLiteFinalizeWriter(artifactsstore.NewSQLiteArtifactFinalizer(db, deliveries.NewSQLiteDeliveryPlanResolver(db)))
-	jobCounter := artifactsstore.NewSQLiteJobDeliveryCounter(db)
+	planResolver := deliveries.NewSQLiteDeliveryPlanResolver(db)
+	finalizeWriter := NewSQLiteFinalizeWriter(artifactsstore.NewSQLiteArtifactFinalizer(db, planResolver))
+	jobCounter := artifactsstore.NewSQLiteJobDeliveryCounter(db, planResolver)
 	svc := NewService(repo, uploadWriter, finalizeWriter, artifactReader, bs, authReader, clk, jobCounter)
 
 	t.Cleanup(func() {

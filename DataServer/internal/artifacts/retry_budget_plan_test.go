@@ -114,24 +114,6 @@ func TestFinalizeVerified_RenderOnlySucceedsWithoutPlan(t *testing.T) {
 	}
 }
 
-func TestFinalizeVerified_SingleDestinationDefaultsToFive(t *testing.T) {
-	db := openPropagationDB(t)
-	seedPhase5Fixture(t, db, phase5Fixture{JobID: "J-single", WorkerID: "w", LeaseID: "l", Revision: 1, AttemptNumber: 1, ArtifactID: "art-single", UploadID: "up-single"})
-	seedDeliveryPlans(t, db, "J-single", []phase5Plan{{"primary", 1, 10, true}})
-	fin := artifacts.NewSQLiteFinalizeWriter(artifactsstore.NewSQLiteArtifactFinalizer(db, nil))
-	_, err := fin.FinalizeVerified(context.Background(), artifacts.FinalizeVerifiedCommand{UploadID: "up-single", ArtifactID: "art-single", JobID: "J-single", WorkerID: "w", LeaseID: "l", AttemptNumber: 1, ExpectedRevision: 1, DestinationID: "primary", StorageProvider: "local", StorageKey: "artifacts/J-single/1", SHA256: testSHA256, SizeBytes: 1024, MIMEType: "video/mp4", VerifiedAt: time.Now().UTC()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got int
-	if err := db.QueryRow(`SELECT max_attempts FROM job_deliveries WHERE artifact_id=? AND destination_id='primary'`, "art-single").Scan(&got); err != nil {
-		t.Fatal(err)
-	}
-	if got != 5 {
-		t.Errorf("max_attempts=%d want 5", got)
-	}
-}
-
 func TestFinalizeVerified_ZeroMaxAttemptsIsExplicitNoRetry(t *testing.T) {
 	db := openPropagationDB(t)
 	seedPhase5Fixture(t, db, phase5Fixture{JobID: "J-zero", WorkerID: "w", LeaseID: "l", Revision: 1, AttemptNumber: 1, ArtifactID: "art-zero", UploadID: "up-zero"})

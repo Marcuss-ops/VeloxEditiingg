@@ -161,7 +161,7 @@ sudo journalctl -u velox-server --since "24 hours ago" \
 Sample line shape:
 ```
 [TRIPWIRE] event=ffprobe_invariant_mismatch mode=shadow job_id=J-AMIX-1 \
-  expected_streams=6 actual_streams=1 override_dest_id="" \
+  expected_streams=6 actual_streams=1 \
   blob=/var/lib/velox/data/final/artifacts/sha256/ab/abcd…ef.mp4
 ```
 
@@ -266,7 +266,7 @@ to keep parsers stable.
 | Event class                              | Mode field | Schema (canonical field order)                                                                                |
 | :--------------------------------------- | :--------- | :------------------------------------------------------------------------------------------------------------ |
 | `event=ffprobe_invariant_match`          | `shadow`   | `mode=shadow job_id=<JID> expected_streams=<N> actual_streams=<M> blob=<abs-path>`                              |
-| `event=ffprobe_invariant_mismatch`       | both       | `mode=<shadow\|enforce> job_id=<JID> expected_streams=<N> actual_streams=<M> override_dest_id="<DID-or-empty>" blob=<abs-path>` |
+| `event=ffprobe_invariant_mismatch`       | both       | `mode=<shadow\|enforce> job_id=<JID> expected_streams=<N> actual_streams=<M> blob=<abs-path>` |
 | `event=ffprobe_invariant_mismatch`       | both       | (alt: ffprobe exec failure) `mode=<shadow\|enforce> job_id=<JID> reason=ffprobe_exec err="<exec stderr>"`        |
 | `event=ffprobe_invariant_missing_binary` | both       | `mode=<shadow\|enforce> job_id=<JID> err="<exec.LookPath stderr>"`                                              |
 | `event=ffprobe_invariant_orchestrator_bug` | both     | `mode=<shadow\|enforce> reason=<empty_job_id\|empty_abs_blob\|stat_blob_failed> [job_id=<JID>] [blob=<path>] err="<stat err>"` |

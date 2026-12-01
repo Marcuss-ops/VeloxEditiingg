@@ -33,7 +33,7 @@ func (w *SQLiteFinalizeWriter) FinalizeVerified(ctx context.Context, cmd Finaliz
 		AttemptNumber: cmd.AttemptNumber, ExpectedRevision: cmd.ExpectedRevision,
 		StorageProvider: cmd.StorageProvider, StorageKey: cmd.StorageKey,
 		SHA256: cmd.SHA256, SizeBytes: cmd.SizeBytes, MIMEType: cmd.MIMEType,
-		VerifiedAt: cmd.VerifiedAt, DestinationID: cmd.DestinationID,
+		VerifiedAt: cmd.VerifiedAt,
 		AsyncProbe: cmd.AsyncProbe, ExpectedAudioStreams: cmd.ExpectedAudioStreams,
 	})
 	if err != nil {

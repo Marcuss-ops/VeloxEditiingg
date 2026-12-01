@@ -267,7 +267,7 @@ func (w *SQLiteArtifactFinalizer) FinalizeVerified(ctx context.Context, p Finali
 			VALUES (?, ?, ?, ?, ?, 'PENDING', 0, 5, ?, ?, ?)
 
 			ON CONFLICT(artifact_id, sha256) DO NOTHING`,
-			p.ArtifactID, p.SHA256, p.StorageKey, p.ExpectedAudioStreams, p.DestinationID,
+			p.ArtifactID, p.SHA256, p.StorageKey, p.ExpectedAudioStreams, "",
 			nowStr, nowStr, nowStr); err != nil {
 			return nil, fmt.Errorf("artifactsstore: FinalizeVerified async probe enqueue: %w", err)
 		}
@@ -283,9 +283,7 @@ func (w *SQLiteArtifactFinalizer) FinalizeVerified(ctx context.Context, p Finali
 	// control-plane contract explicitly says render_only=true. Normal jobs
 	// fail closed; they must never be routed to a global destination.
 	var destinations []deliverycontract.DeliveryDestination
-	if p.DestinationID != "" {
-		destinations = []deliverycontract.DeliveryDestination{{DestinationID: p.DestinationID, MaxAttempts: 5}}
-	} else if w.resolver != nil {
+	if w.resolver != nil {
 		resolved, resolveErr := w.resolver.ResolveDestinationsTx(ctx, tx, p.JobID, p.ArtifactID)
 		if resolveErr != nil && !errors.Is(resolveErr, deliverycontract.ErrNoExplicitPlan) {
 			return nil, fmt.Errorf("artifactsstore: FinalizeVerified plan resolver: %w", resolveErr)
@@ -295,7 +293,7 @@ func (w *SQLiteArtifactFinalizer) FinalizeVerified(ctx context.Context, p Finali
 		}
 	}
 
-	if len(destinations) == 0 && p.DestinationID == "" {
+	if len(destinations) == 0 {
 		var requestJSON string
 		if err := tx.QueryRowContext(ctx,
 			`SELECT COALESCE(request_json, '{}') FROM jobs WHERE job_id = ?`, p.JobID).
@@ -377,7 +375,7 @@ func (w *SQLiteArtifactFinalizer) FinalizeVerified(ctx context.Context, p Finali
 	for _, dest := range destinations {
 		maxAttempts := dest.MaxAttempts
 		if maxAttempts < 0 {
-			maxAttempts = 5
+			return nil, fmt.Errorf("artifactsstore: FinalizeVerified negative retry budget for destination %s", dest.DestinationID)
 		}
 		if err := insertPendingDelivery(ctx, tx, p.ArtifactID, dest.PublicationID, dest.DestinationID, maxAttempts, nowStr); err != nil {
 			return nil, err
