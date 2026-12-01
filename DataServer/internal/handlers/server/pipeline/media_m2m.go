@@ -36,6 +36,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/forwardingstore"
+	"velox-server/internal/store"
 )
 
 const mediaDefaultLimit = 50
@@ -189,26 +190,21 @@ func (h *Handlers) MediaAssets() gin.HandlerFunc {
 // MediaAsset returns one catalogue row with its provider locations.
 func (h *Handlers) MediaAsset() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		db, ok := h.mediaDB()
-		if !ok {
+		if h == nil || h.store == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "media_store_unavailable"})
 			return
 		}
 		assetID := strings.TrimSpace(c.Param("asset_id"))
-		row := db.QueryRowContext(c.Request.Context(), `
-			SELECT a.asset_id, a.kind, a.status, COALESCE(a.sha256,''), COALESCE(a.mime_type,''),
-			       COALESCE(a.size_bytes,0), COALESCE(a.storage_provider,''), COALESCE(a.storage_key,''),
-			       COALESCE(a.created_at,''), COALESCE(m.duration_ms,0),
-			       COALESCE((SELECT s.source_type FROM asset_sources s
-			                  WHERE s.asset_id=a.asset_id ORDER BY s.created_at LIMIT 1),'')
-			  FROM assets a LEFT JOIN asset_media_metadata m ON m.asset_id=a.asset_id
-			 WHERE a.asset_id=? AND a.deleted_at IS NULL`, assetID)
-		item, ok := scanMediaAsset(row)
-		if !ok {
+		asset, err := h.store.GetMediaCatalogAsset(c.Request.Context(), assetID)
+		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "asset_not_found", "asset_id": assetID})
 			return
 		}
-		c.JSON(http.StatusOK, item)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "media_query_failed"})
+			return
+		}
+		c.JSON(http.StatusOK, mediaAssetResponse(asset))
 	}
 }
 
@@ -217,41 +213,39 @@ func (h *Handlers) MediaAsset() gin.HandlerFunc {
 // storage key on behalf of a client.
 func (h *Handlers) MediaAssetDownload() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		db, ok := h.mediaDB()
-		if !ok {
+		if h == nil || h.store == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "media_store_unavailable"})
 			return
 		}
 		assetID := strings.TrimSpace(c.Param("asset_id"))
-		var provider, key, mime, sha string
-		err := db.QueryRowContext(c.Request.Context(), `
-			SELECT COALESCE(storage_provider,''), COALESCE(storage_key,''),
-			       COALESCE(mime_type,''), COALESCE(sha256,'')
-			  FROM assets WHERE asset_id=? AND deleted_at IS NULL`, assetID).
-			Scan(&provider, &key, &mime, &sha)
-		if err != nil {
+		storage, err := h.store.GetMediaCatalogStorage(c.Request.Context(), assetID)
+		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "asset_not_found", "asset_id": assetID})
 			return
 		}
-		if provider != "local" {
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "media_query_failed"})
+			return
+		}
+		if storage.Provider != "local" {
 			c.JSON(http.StatusConflict, gin.H{
 				"ok": false, "error": "asset_not_servable", "asset_id": assetID,
-				"storage_provider": provider,
+				"storage_provider": storage.Provider,
 			})
 			return
 		}
-		if _, statErr := os.Stat(key); statErr != nil {
+		if _, statErr := os.Stat(storage.StorageKey); statErr != nil {
 			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "asset_file_missing", "asset_id": assetID})
 			return
 		}
-		if mime == "" {
-			mime = "application/octet-stream"
+		if storage.MIMEType == "" {
+			storage.MIMEType = "application/octet-stream"
 		}
-		c.Header("Content-Type", mime)
-		if sha != "" {
-			c.Header("X-Content-SHA256", sha)
+		c.Header("Content-Type", storage.MIMEType)
+		if storage.SHA256 != "" {
+			c.Header("X-Content-SHA256", storage.SHA256)
 		}
-		c.File(key)
+		c.File(storage.StorageKey)
 	}
 }
 
@@ -437,36 +431,42 @@ func scanMediaAsset(row mediaScanner) (gin.H, bool) {
 	if err := row.Scan(&id, &kind, &status, &sha, &mime, &size, &provider, &key, &created, &duration, &source); err != nil {
 		return nil, false
 	}
-	name := filepath.Base(key)
-	if key == "" {
-		name = id
+	return mediaAssetResponse(&store.MediaCatalogAsset{ID: id, Kind: kind, Status: status,
+		SHA256: sha, MIMEType: mime, SizeBytes: size, Provider: provider,
+		StorageKey: key, CreatedAt: created, DurationMS: duration, Source: source}), true
+}
+
+func mediaAssetResponse(asset *store.MediaCatalogAsset) gin.H {
+	name := filepath.Base(asset.StorageKey)
+	if asset.StorageKey == "" {
+		name = asset.ID
 	}
 	locations := []string{}
-	if key != "" {
-		if provider == "local" {
-			locations = append(locations, "local:"+key)
+	if asset.StorageKey != "" {
+		if asset.Provider == "local" {
+			locations = append(locations, "local:"+asset.StorageKey)
 		} else {
-			locations = append(locations, provider+":"+key)
+			locations = append(locations, asset.Provider+":"+asset.StorageKey)
 		}
 	}
 	return gin.H{
-		"id":              id,
+		"id":              asset.ID,
 		"name":            name,
 		"filename":        name,
-		"source":          source,
-		"provider":        provider,
-		"media_type":      kind,
-		"mime_type":       mime,
-		"duration_ms":     duration,
-		"size_bytes":      size,
-		"lifecycle_state": status,
-		"asset_state":     status,
+		"source":          asset.Source,
+		"provider":        asset.Provider,
+		"media_type":      asset.Kind,
+		"mime_type":       asset.MIMEType,
+		"duration_ms":     asset.DurationMS,
+		"size_bytes":      asset.SizeBytes,
+		"lifecycle_state": asset.Status,
+		"asset_state":     asset.Status,
 		"index_state":     "not_indexed",
-		"has_drive_file":  strings.Contains(source, "drive"),
-		"has_local_file":  provider == "local",
+		"has_drive_file":  strings.Contains(asset.Source, "drive"),
+		"has_local_file":  asset.Provider == "local",
 		"has_embedding":   false,
-		"content_hash":    sha,
-		"created_at":      created,
+		"content_hash":    asset.SHA256,
+		"created_at":      asset.CreatedAt,
 		"locations":       locations,
-	}, true
+	}
 }
