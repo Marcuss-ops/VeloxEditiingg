@@ -179,7 +179,13 @@ bool PacketOutputSink::finalize(PacketOutputSinkResult& result, std::string& err
         error = "packet output sink already finalized";
         return false;
     }
-    if (avio_ != nullptr) avio_flush(avio_);
+    if (avio_ != nullptr) {
+        avio_flush(avio_);
+        if (avio_->error < 0) {
+            error = "avio_flush packet output sink: " + std::to_string(avio_->error);
+            return false;
+        }
+    }
     // A small final write can fall below both throttle thresholds. Publish it
     // before reporting success so the progressive consumer always observes
     // the finalized safe offset.

@@ -5,11 +5,13 @@
 #ifdef VELOX_ENABLE_LIBAV
 
 extern "C" {
+#include <libavutil/error.h>
 #include <libavutil/hash.h>
 #include <libavutil/mem.h>
 }
 
 #include <chrono>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -86,6 +88,21 @@ void testProgressIsThrottled() {
     expect(!progress.empty(), "progress callback emits at least one value");
     expect(progress.back() == result.output_size_bytes,
            "progress callback reports final output size");
+    sink.close();
+    removePath(path);
+}
+
+void testFinalizePropagatesAVIOFlushError() {
+    const fs::path path = uniquePath();
+    velox::media::packet::PacketOutputSink sink;
+    std::string error;
+    expect(sink.open(path, error), "flush error sink opens: " + error);
+    if (sink.avio() == nullptr) return;
+    sink.avio()->error = AVERROR(EIO);
+    velox::media::packet::PacketOutputSinkResult result;
+    expect(!sink.finalize(result, error), "finalize rejects an AVIO flush error");
+    expect(error.find("avio_flush") != std::string::npos,
+           "finalize reports the AVIO flush failure");
     sink.close();
     removePath(path);
 }
@@ -357,6 +374,7 @@ void testDurabilityEvidenceSkipsRedundantFsync() {
 }
 
 int main() {
+    testFinalizePropagatesAVIOFlushError();
     testProgressIsThrottled();
     testProgressFinalOffsetAlwaysEmitted();
     testProgressHighWatermarkNeverRegresses();
