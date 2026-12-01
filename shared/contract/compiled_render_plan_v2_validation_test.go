@@ -114,6 +114,36 @@ func TestValidateCompiledRenderPlanV2_AcceptsDeferredDriveStockWithoutProducerHa
 	}
 }
 
+func TestValidateCompiledRenderPlanV2_RequiresDeferredDriveIntegrityAsPair(t *testing.T) {
+	tests := []struct {
+		name string
+		sha  string
+		size int64
+		path string
+	}{
+		{name: "hash without size", sha: strings.Repeat("a", 64), path: "assets[0].size_bytes"},
+		{name: "size without hash", size: 12, path: "assets[0].sha256"},
+		{name: "malformed hash", sha: "not-a-hash", size: 12, path: "assets[0].sha256"},
+		{name: "negative size", size: -1, path: "assets[0].sha256"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			plan := validPlanForValidation()
+			asset := &plan.Assets[0]
+			asset.AssetID = "drive:stock-file-01"
+			asset.AssetKey = "drive:stock-file-01"
+			asset.SourceKind = "drive"
+			asset.DriveFileID = "stock-file-01"
+			asset.Kind = "video"
+			asset.SHA256 = test.sha
+			asset.SizeBytes = test.size
+			plan.VideoTracks[0].Segments[0].AssetID = asset.AssetID
+			plan.VideoTracks[0].Segments[0].SHA256 = asset.SHA256
+			requireValidationPath(t, ValidateCompiledRenderPlanV2(plan), test.path)
+		})
+	}
+}
+
 func TestValidateCompiledRenderPlanV2_RejectsCoreContractViolations(t *testing.T) {
 	tests := []struct {
 		name   string

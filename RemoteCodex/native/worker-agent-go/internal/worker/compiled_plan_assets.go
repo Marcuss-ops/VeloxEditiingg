@@ -221,21 +221,19 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 		if info.Size() > 0 {
 			size = info.Size()
 		}
-		if (asset.SourceKind == "drive" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(asset.AssetID)), "drive:")) && (sha == "" || size <= 0) {
-			driveID := strings.TrimSpace(asset.DriveFileID)
-			if driveID == "" && strings.HasPrefix(strings.ToLower(asset.AssetID), "drive:") {
-				driveID = strings.TrimSpace(asset.AssetID[len("drive:"):])
+		isDriveAsset := asset.SourceKind == "drive" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(asset.AssetID)), "drive:")
+		if isDriveAsset && (sha == "" || asset.SizeBytes <= 0) {
+			computedSHA, computedSize, hashErr := hashLocalAsset(path)
+			if hashErr != nil {
+				return nil, fmt.Errorf("compiled render plan v2: assets[%d] could not verify downloaded Drive bytes: %w", index, hashErr)
 			}
-			if remembered, ok := w.rememberedAssetIntegrity(driveID); ok {
-				sha = remembered.SHA256
-				size = remembered.SizeBytes
+			sha, size = computedSHA, computedSize
+			if expectedSHA := strings.TrimPrefix(strings.TrimSpace(asset.SHA256), "sha256:");
+				expectedSHA != "" && !strings.EqualFold(sha, expectedSHA) {
+				return nil, fmt.Errorf("compiled render plan v2: assets[%d] downloaded Drive SHA-256 does not match the plan", index)
 			}
-			if sha == "" || size <= 0 {
-				computedSHA, computedSize, hashErr := hashLocalAsset(path)
-				if hashErr != nil {
-					return nil, fmt.Errorf("compiled render plan v2: assets[%d] could not verify downloaded Drive bytes: %w", index, hashErr)
-				}
-				sha, size = computedSHA, computedSize
+			if asset.SizeBytes > 0 && size != asset.SizeBytes {
+				return nil, fmt.Errorf("compiled render plan v2: assets[%d] downloaded Drive size does not match the plan", index)
 			}
 		}
 		if sha == "" || size <= 0 {

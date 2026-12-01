@@ -335,6 +335,14 @@ func validateAsset(violations *CompiledRenderPlanV2ValidationErrors, path string
 	if asset.SizeBytes <= 0 && !deferredDriveVideo {
 		violations.add(path+".size_bytes", "out_of_range", "positive bytes", fmt.Sprint(asset.SizeBytes))
 	}
+	if deferredDriveVideo && (strings.TrimSpace(asset.SHA256) != "" || asset.SizeBytes != 0) {
+		if !isLowerSHA256(asset.SHA256) {
+			violations.add(path+".sha256", "invalid_sha256", "64 lowercase hexadecimal characters when integrity metadata is present", asset.SHA256)
+		}
+		if asset.SizeBytes <= 0 {
+			violations.add(path+".size_bytes", "out_of_range", "positive bytes when integrity metadata is present", fmt.Sprint(asset.SizeBytes))
+		}
+	}
 	if asset.SourceKind != "" && asset.SourceKind != "drive" {
 		violations.add(path+".source_kind", "unsupported_value", "drive", asset.SourceKind)
 	}
