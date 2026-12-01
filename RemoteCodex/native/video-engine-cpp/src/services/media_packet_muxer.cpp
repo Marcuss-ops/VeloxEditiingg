@@ -53,8 +53,6 @@ struct PreparedVideoSegment {
     bool normalized{};
     bool transform_required{};
     bool legacy_required{};
-    MediaSignature target_signature{};
-    bool has_target_signature{};
 };
 
 struct PreparedAudioTrack {
@@ -65,12 +63,11 @@ struct PreparedAudioTrack {
     int64_t start_offset_us{};
     int64_t duration_us{};
     bool metadata_certified{};
-    MediaSignature target_signature{};
-    bool has_target_signature{};
 };
 
 struct PreparedCopyMuxPlan {
     std::vector<PreparedVideoSegment> segments;
+    std::optional<MediaSignature> video_target_signature;
     std::optional<PreparedAudioTrack> audio;
     std::optional<MediaSignature> audio_target_signature;
     OutputStreams streams;
@@ -261,6 +258,7 @@ bool preparePlan(const CopyOnlyMuxRequest& request, packet::InputSessionRegistry
     // SPS/PPS; otherwise later packets decode against the wrong configuration.
     videoTarget->profile = -1;
     videoTarget->level = -1;
+    plan.video_target_signature = videoTarget;
     if (firstVideoSignature.codec_id == AV_CODEC_ID_H264 &&
         firstVideoSignature.extradata.empty()) {
         return fail(result,
@@ -339,8 +337,6 @@ bool preparePlan(const CopyOnlyMuxRequest& request, packet::InputSessionRegistry
             .normalized = segment.normalized,
             .transform_required = segment.transform_required,
             .legacy_required = segment.legacy_required,
-            .target_signature = *videoTarget,
-            .has_target_signature = true,
         });
         if (timeline > std::numeric_limits<int64_t>::max() - segment.source_duration_us) {
             return fail(result, "copy-only packet mux timeline overflows int64");
@@ -389,8 +385,7 @@ bool preparePlan(const CopyOnlyMuxRequest& request, packet::InputSessionRegistry
         }
         plan.audio = PreparedAudioTrack{
             session, &sessions, audio.path, streamIndex,
-            request.audio->start_offset_us, duration, audio.metadata_certified,
-            *audioTarget, true};
+            request.audio->start_offset_us, duration, audio.metadata_certified};
     }
     if (plan.audio_target_signature == std::nullopt && plan.streams.audio != nullptr) {
         return fail(result, "copy-only packet mux could not establish an audio target signature");
@@ -448,8 +443,8 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
             .normalized = segment.normalized,
             .transform_required = segment.transform_required,
             .legacy_required = segment.legacy_required,
-            .target_signature = segment.target_signature,
-            .has_target_signature = segment.has_target_signature,
+            .target_signature = plan.video_target_signature
+                ? &*plan.video_target_signature : nullptr,
             .validated = segment.session != nullptr,
         });
     }
@@ -469,8 +464,8 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
                 .registry = segment.registry,
                 .media_type = AVMEDIA_TYPE_AUDIO,
                 .metadata_certified = segment.metadata_certified,
-                .target_signature = plan.audio_target_signature.value_or(MediaSignature{}),
-                .has_target_signature = plan.audio_target_signature.has_value(),
+                .target_signature = plan.audio_target_signature
+                    ? &*plan.audio_target_signature : nullptr,
                 .validated = segment.session != nullptr,
             });
         }
@@ -486,8 +481,8 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
             .registry = plan.audio->registry,
             .media_type = AVMEDIA_TYPE_AUDIO,
             .metadata_certified = plan.audio->metadata_certified,
-            .target_signature = plan.audio->target_signature,
-            .has_target_signature = plan.audio->has_target_signature,
+            .target_signature = plan.audio_target_signature
+                ? &*plan.audio_target_signature : nullptr,
             .validated = true,
         });
     }

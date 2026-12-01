@@ -43,11 +43,11 @@ bool prepareSegment(CursorSegment& segment, std::string& error) {
             segment.stream_index, segment.source_in_us, error)) {
         return false;
     }
-    if (segment.has_target_signature) {
+    if (segment.target_signature != nullptr) {
         const MediaSignature source = mediaSignatureFromStream(
             segment.session->demuxer().stream(segment.stream_index));
         std::string reason;
-        if (!mediaSignaturesCompatible(source, segment.target_signature, &reason)) {
+        if (!mediaSignaturesCompatible(source, *segment.target_signature, &reason)) {
             error = "segment_execution_rejected: " + reason + " for " + segment.path;
             return false;
         }

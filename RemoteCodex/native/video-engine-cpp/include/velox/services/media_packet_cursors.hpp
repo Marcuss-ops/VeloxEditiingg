@@ -24,8 +24,7 @@ struct CursorSegment {
     bool normalized{false};
     bool transform_required{false};
     bool legacy_required{false};
-    MediaSignature target_signature{};
-    bool has_target_signature{false};
+    const MediaSignature* target_signature{nullptr};
     bool validated{false};
 };
 
