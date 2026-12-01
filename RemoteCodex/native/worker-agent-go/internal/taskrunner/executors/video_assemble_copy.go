@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	VideoAssembleCopyID      = "video.assemble.copy.v1"
+	VideoAssembleCopyID      = contract.VideoAssemblyCopyExecutorID
 	VideoAssembleCopyVersion = 1
 )
 

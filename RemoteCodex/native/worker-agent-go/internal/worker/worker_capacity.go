@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 
+	"velox-shared/contract"
 	"velox-worker-agent/internal/telemetry/collectors"
 	"velox-worker-agent/pkg/video/pipeline"
 )
@@ -95,7 +96,8 @@ const (
 // classifyExecutor returns the TaskPhase for an executor ID.
 func classifyExecutor(executorID string) TaskPhase {
 	switch {
-	case executorID == "video.assemble.copy.v1" || strings.HasPrefix(executorID, "video.assemble.copy.v1@"):
+	case executorID == contract.VideoAssemblyCopyExecutorID ||
+		strings.HasPrefix(executorID, contract.VideoAssemblyCopyExecutorID+"@"):
 		return PhaseRender
 	case executorID == "asset_prefetch" || len(executorID) > 14 && executorID[:14] == "asset_prefetch@":
 		return PhasePrefetch

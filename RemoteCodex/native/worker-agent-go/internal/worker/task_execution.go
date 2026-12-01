@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"time"
 
+	"velox-shared/contract"
 	sharedtelemetry "velox-shared/telemetry"
 	"velox-worker-agent/internal/taskrunner"
 	"velox-worker-agent/internal/telemetry"
@@ -73,7 +74,7 @@ func (w *Worker) executeTask(ctx context.Context, pte *PendingTaskExecution, tas
 	// Classify the task phase for per-phase slot accounting.
 	executorID := pte.ExecutorID
 	if executorID == "" {
-		executorID = "video.assemble.copy.v1" // conservative render default
+		executorID = contract.VideoAssemblyCopyExecutorID // conservative render default
 	}
 	taskPhase := classifyExecutor(executorID)
 	if err := w.concurrencyLimiter.Acquire(ctx, pte.JobID, 0); err != nil {

@@ -16,7 +16,7 @@ import (
 	"velox-worker-agent/internal/telemetry"
 )
 
-const fastAssemblyExecutorID = "video.assemble.copy.v1"
+const fastAssemblyExecutorID = videoContract.VideoAssemblyCopyExecutorID
 
 // FastAssemblyCertificate is emitted only after profile validation, complete
 // local bindings, the strict copy-only executor, and output hash validation

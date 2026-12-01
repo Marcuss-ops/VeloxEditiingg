@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"velox-shared/contract"
 	"velox-worker-agent/pkg/config"
 )
 
@@ -31,7 +32,7 @@ func (v *RegistryValidator) Run(_ context.Context, _ *config.WorkerConfig) Resul
 	// Check the single supported worker operation.
 	hasPacketCopy := false
 	for _, d := range descs {
-		if d.ID == "video.assemble.copy.v1" && d.Version == 1 {
+		if d.ID == contract.VideoAssemblyCopyExecutorID && d.Version == 1 {
 			hasPacketCopy = true
 			break
 		}
