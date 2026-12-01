@@ -3,7 +3,6 @@ package artifactsstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"velox-server/internal/jobs"
 	"velox-server/internal/repository"
 	"velox-server/internal/storecore"
+	"velox-shared/contract/deliveryplan"
 )
 
 // finalization_finalize.go owns the verified artifact finalization
@@ -302,11 +302,10 @@ func (w *SQLiteArtifactFinalizer) FinalizeVerified(ctx context.Context, p Finali
 			Scan(&requestJSON); err != nil {
 			return nil, fmt.Errorf("artifactsstore: FinalizeVerified render contract: %w", err)
 		}
-		var contract map[string]interface{}
-		if err := json.Unmarshal([]byte(requestJSON), &contract); err != nil {
+		renderOnly, err := deliveryplan.IsRenderOnlyJSON([]byte(requestJSON))
+		if err != nil {
 			return nil, fmt.Errorf("artifactsstore: FinalizeVerified render contract: invalid request_json: %w", err)
 		}
-		renderOnly, _ := contract["render_only"].(bool)
 		if !renderOnly {
 			return nil, fmt.Errorf("%w: job_id=%s (set render_only=true or provide an explicit delivery plan)", deliverycontract.ErrNoExplicitPlan, p.JobID)
 		}

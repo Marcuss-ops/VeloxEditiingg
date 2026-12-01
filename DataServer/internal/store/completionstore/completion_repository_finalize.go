@@ -13,6 +13,7 @@ import (
 	"velox-server/internal/jobs"
 	"velox-server/internal/repository"
 	"velox-shared/contract"
+	"velox-shared/contract/deliveryplan"
 )
 
 func (r *sqliteCompletionTx) MarkCompletionCommitted(ctx context.Context, commitID, now string) error {
@@ -280,11 +281,10 @@ func (r *sqliteCompletionTx) MarkCompletionJobSucceededIfTasksDone(ctx context.C
 	if strings.TrimSpace(requestJSON) == "" {
 		requestJSON = `{}`
 	}
-	var contract map[string]interface{}
-	if err := json.Unmarshal([]byte(requestJSON), &contract); err != nil {
+	renderOnly, err := deliveryplan.IsRenderOnlyJSON([]byte(requestJSON))
+	if err != nil {
 		return fmt.Errorf("%w: invalid request_json for job %s: %w", ErrCompletionTransitionConflict, jobID, err)
 	}
-	renderOnly, _ := contract["render_only"].(bool)
 	artifactContract := !renderOnly
 	// An artifact-contract job may reach the commit while still RUNNING: in
 	// the completion-protocol flow the worker publishes its outputs (declare

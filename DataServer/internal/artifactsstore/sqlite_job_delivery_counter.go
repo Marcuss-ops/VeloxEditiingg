@@ -9,11 +9,11 @@ package artifactsstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 
 	"velox-server/internal/deliverycontract"
+	"velox-shared/contract/deliveryplan"
 )
 
 // SQLiteJobDeliveryCounter is the production implementation of the
@@ -90,11 +90,11 @@ func (c *SQLiteJobDeliveryCounter) CountExpectedDeliveries(ctx context.Context, 
 		Scan(&requestJSON); err != nil {
 		return 0, fmt.Errorf("store: JobDeliveryCounter.CountExpectedDeliveries job contract: %w", err)
 	}
-	var contract map[string]interface{}
-	if err := json.Unmarshal([]byte(requestJSON), &contract); err != nil {
+	renderOnly, err := deliveryplan.IsRenderOnlyJSON([]byte(requestJSON))
+	if err != nil {
 		return 0, fmt.Errorf("store: JobDeliveryCounter.CountExpectedDeliveries invalid request_json: %w", err)
 	}
-	if renderOnly, _ := contract["render_only"].(bool); renderOnly {
+	if renderOnly {
 		return 0, nil
 	}
 	// No explicit plan exists for a normal job. Never count unrelated global

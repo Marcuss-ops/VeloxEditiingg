@@ -5,7 +5,6 @@ package artifactsstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"velox-server/internal/jobs"
 	"velox-server/internal/repository"
 	"velox-server/internal/storecore"
+	"velox-shared/contract/deliveryplan"
 )
 
 type MediaProbeEnqueueParams = repository.MediaProbeEnqueueParams
@@ -257,13 +257,11 @@ func (r *MediaProbeRepository) CompleteMediaProbe(ctx context.Context, job Media
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(request_json,'{}') FROM jobs WHERE job_id=?`, jobID).Scan(&requestJSON); err != nil {
 			return err
 		}
-		var contract struct {
-			RenderOnly bool `json:"render_only"`
-		}
-		if err := json.Unmarshal([]byte(requestJSON), &contract); err != nil {
+		renderOnly, err := deliveryplan.IsRenderOnlyJSON([]byte(requestJSON))
+		if err != nil {
 			return fmt.Errorf("artifactsstore: media probe: invalid request_json for job %s: %w", jobID, err)
 		}
-		if !contract.RenderOnly {
+		if !renderOnly {
 			return fmt.Errorf("artifactsstore: media probe: missing explicit delivery plan for job %s", jobID)
 		}
 	} else {
