@@ -489,7 +489,6 @@ func TestSubmitJobE2E_CanonicalRecipePassthrough(t *testing.T) {
 	body.TemplateID = "audit.canonical"
 	body.TemplateVersion = 17
 	body.VideoName = "CANONICAL AUDIT"
-	body.Output = &SubmitOutput{Width: 1280, Height: 720, FPS: 24, Format: "mp4"}
 
 	w := postSubmitJob(t, r, body)
 	if w.Code != http.StatusAccepted {
@@ -555,9 +554,6 @@ func assertCanonicalRecipeFields(t *testing.T, surface string, payload map[strin
 
 	if _, present := payload["spec"]; present {
 		t.Errorf("%s spec = %#v, want the spec field fully removed", surface, payload["spec"])
-	}
-	if _, present := payload["output"]; present {
-		t.Errorf("%s output = %#v, want retired top-level output dropped at the boundary", surface, payload["output"])
 	}
 }
 

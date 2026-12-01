@@ -88,16 +88,6 @@ func TestBatchItemFingerprint_CoversRequestFields(t *testing.T) {
 		t.Fatal("different scenes must produce a different fingerprint")
 	}
 
-	// Different output geometry → different fp.
-	scaled := base
-	scaled.Output = &SubmitOutput{Width: 720, Height: 1280, FPS: 30}
-	fpScaled, err := BatchItemFingerprint(scaled)
-	if err != nil {
-		t.Fatalf("BatchItemFingerprint(scaled): %v", err)
-	}
-	if fpScaled == fp {
-		t.Fatal("different output geometry must produce a different fingerprint")
-	}
 }
 
 // TestSubmitJobBatch_DedupesIdenticalPlansWithinBatch drives the full batch

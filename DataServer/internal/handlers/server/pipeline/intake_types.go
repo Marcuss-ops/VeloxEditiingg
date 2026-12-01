@@ -17,7 +17,6 @@ type SubmitJobRequest struct {
 	TemplateID      string                 `json:"template_id,omitempty"`
 	TemplateVersion int                    `json:"template_version,omitempty"`
 	Spec            map[string]interface{} `json:"spec,omitempty"`
-	Output          *SubmitOutput          `json:"output,omitempty"`
 
 	// IdempotencyKey is required. 1..128 bytes after UTF-8 trim, valid
 	// UTF-8, no control bytes, no ':' or '%' separators. See
@@ -33,8 +32,6 @@ type SubmitJobRequest struct {
 	// Content field — NOT trimmed. Empty allowed. No byte-length cap
 	// here; matches the creator path's tolerance.
 	ScriptText string `json:"script_text,omitempty"`
-	AudioURL   string `json:"audio_url,omitempty"`
-	CopyOnly   bool   `json:"copy_only,omitempty"`
 	// RenderOnly marks a completed worker render with no external delivery target.
 	RenderOnly bool `json:"render_only,omitempty"`
 	// CompiledRenderPlanJSON/SHA256 are producer-owned V2 bytes. When present,
@@ -117,14 +114,6 @@ type SubmitJobRequest struct {
 	// _placement_pin_worker_id and enforced by the placement
 	// matcher at dispatch time.
 	PlacementPinWorkerID string `json:"placement_pin_worker_id,omitempty"`
-}
-
-// SubmitOutput contains renderer output constraints shared by every recipe.
-type SubmitOutput struct {
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
-	FPS    int    `json:"fps,omitempty"`
-	Format string `json:"format,omitempty"`
 }
 
 // SubmitScene is a single scene in the simplified job submission format.

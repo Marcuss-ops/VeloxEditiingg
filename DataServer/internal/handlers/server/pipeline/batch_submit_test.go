@@ -190,6 +190,25 @@ func TestSubmitJobBatch_RejectsUnknownEnvelopeField(t *testing.T) {
 	}
 }
 
+func TestSubmitJobBatch_RejectsRetiredRendererField(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/api/v1/jobs/batch", (&Handlers{}).SubmitJobBatch())
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/batch", strings.NewReader(
+		`{"batch_id":"b","items":[{"idempotency_key":"i","output":{"width":1280}}]}`,
+	))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `"error":"invalid_json"`) || !strings.Contains(response.Body.String(), "output") {
+		t.Fatalf("response did not identify the retired item field: %s", response.Body.String())
+	}
+}
+
 func TestSubmitJobBatch_ItemWithDeliveryPlanWithoutStoreReturnsControlledFailure(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

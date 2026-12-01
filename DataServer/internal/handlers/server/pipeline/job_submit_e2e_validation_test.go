@@ -226,6 +226,39 @@ func TestSubmitJobE2E_ValidationFailures(t *testing.T) {
 // This is the regression-detector for the M2M wiring: a future
 // change that strips the M2M middleware off /api/v1/jobs, or that
 // reverts to legacy adminAuth, MUST fail here loudly.
+func TestSubmitJobRejectsRetiredRendererFields(t *testing.T) {
+	h, _ := newSubmitJobE2EStack(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	h.RegisterRoutes(r, adminAuthFake, m2mJobsAuthFake)
+
+	for field, value := range map[string]interface{}{
+		"output":    map[string]interface{}{"width": 1280, "height": 720, "fps": 24},
+		"audio_url": "https://example.test/legacy-audio.mp3",
+		"copy_only": true,
+	} {
+		t.Run(field, func(t *testing.T) {
+			body := validSubmitJobBody(t, "retired-field-"+field)
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var request map[string]interface{}
+			if err := json.Unmarshal(encoded, &request); err != nil {
+				t.Fatal(err)
+			}
+			request[field] = value
+			response := postSubmitJob(t, r, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 for retired field %q: %s", response.Code, field, response.Body.String())
+			}
+			if !strings.Contains(response.Body.String(), `"error":"invalid_json"`) || !strings.Contains(response.Body.String(), field) {
+				t.Fatalf("response did not identify retired field %q: %s", field, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestSubmitJobE2E_NegativeRetryBudgetRejected(t *testing.T) {
 	h, db := newSubmitJobE2EStack(t)
 	gin.SetMode(gin.TestMode)
