@@ -26,7 +26,25 @@ func (r *rangeReader) readAt(offset int64, buf []byte) (int, error) {
 	if want > r.size-offset {
 		want = r.size - offset
 	}
-	first, last := offset/contract.VideoSourceChunkSize, (offset+want-1)/contract.VideoSourceChunkSize
+	if err := r.ensureVerifiedRange(offset, want); err != nil {
+		return 0, err
+	}
+	n, err := r.chunkFile.ReadAt(buf[:want], offset)
+	if int64(n) == want && err == io.EOF {
+		err = nil
+	}
+	return n, err
+}
+
+// ensureVerifiedRange fetches and authenticates any missing source blocks,
+// without reading bytes back from the staging file when the caller only needs
+// to make sure the sparse output is complete.
+func (r *rangeReader) ensureVerifiedRange(offset, length int64) error {
+	if r.integrity == nil || length <= 0 {
+		return nil
+	}
+	first, last := offset/contract.VideoSourceChunkSize,
+		(offset+length-1)/contract.VideoSourceChunkSize
 	for chunk := first; chunk <= last; chunk++ {
 		if r.verified[chunk] {
 			continue
@@ -39,25 +57,21 @@ func (r *rangeReader) readAt(offset int64, buf []byte) (int, error) {
 		data := make([]byte, size)
 		n, err := r.readRemoteAt(start, data)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if int64(n) != size {
-			return 0, io.ErrUnexpectedEOF
+			return io.ErrUnexpectedEOF
 		}
 		digest := sha256.Sum256(data)
 		if hex.EncodeToString(digest[:]) != r.integrity.SHA256[chunk] {
-			return 0, fmt.Errorf("mediarange: block %d SHA-256 does not match source certificate", chunk)
+			return fmt.Errorf("mediarange: block %d SHA-256 does not match source certificate", chunk)
 		}
 		if _, err := r.chunkFile.WriteAt(data, start); err != nil {
-			return 0, err
+			return err
 		}
 		r.verified[chunk] = true
 	}
-	n, err := r.chunkFile.ReadAt(buf[:want], offset)
-	if int64(n) == want && err == io.EOF {
-		err = nil
-	}
-	return n, err
+	return nil
 }
 
 func (r *rangeReader) enableIntegrity(proof *contract.VideoSourceChunksV1, directory string) (func(), error) {

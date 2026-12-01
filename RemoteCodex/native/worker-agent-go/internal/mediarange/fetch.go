@@ -348,18 +348,16 @@ func writeSparseFile(reader *rangeReader, ranges []byteRange, dest string) (Stat
 		if file == nil {
 			return Stats{}, fmt.Errorf("mediarange: authenticated sparse staging file is missing")
 		}
-		buffer := make([]byte, rangeChunkBytes)
 		for _, current := range ranges {
 			for offset := current.start; offset < current.end; {
-				length := int64(len(buffer))
+				length := int64(rangeChunkBytes)
 				if offset+length > current.end {
 					length = current.end - offset
 				}
-				n, err := reader.readAt(offset, buffer[:length])
-				if err != nil {
+				if err := reader.ensureVerifiedRange(offset, length); err != nil {
 					return Stats{}, err
 				}
-				offset += int64(n)
+				offset += length
 			}
 		}
 		tmpPath := file.Name()
