@@ -1,6 +1,6 @@
 # Audit tecnico e prestazionale — stato follow-up
 
-Aggiornamento: 2026-12-01, fino al commit `4590c217`.
+Aggiornamento: 2026-12-01, fino al commit `d9fc1fcc`.
 Ticket: [#44](https://github.com/Marcuss-ops/VeloxEditiingg/issues/44).
 
 Questo report registra lo stato verificato dei follow-up e separa i fix
@@ -22,14 +22,14 @@ soddisfatto per intero.
 | F17 — wiring AVFrame | **Aperto** | Il ticket non contiene una conclusione sul wiring produttivo. | Tracciare dal bootstrap fino al renderer nativo il wiring AVFrame effettivamente usato e rimuovere/allineare solo percorsi dimostrabilmente incoerenti. Owner: native video engine. |
 | F18 — ownership SQL media | **Parziale** | `90e14e46`, `683ba011`, `9d857d5e` spostano facet, letture e lista/ricerca nei metodi tipizzati dello store; `media_m2m.go` non esegue più SQL/`DB()`. I test indicati nel ticket passano. | Inventariare altri bypass SQL fuori dall’endpoint media e semplificare i ratchet duplicati. Owner: store/data ownership. |
 | F19 — registry e gate | **Aperto** | Il ticket non riporta verifica end-to-end di ogni consumer del registry canonico né del wiring realmente coperto dai gate. | Mappare consumer → registry iniettato e provare che i gate verificano il wiring effettivo. Owner: bootstrap/governance. |
-| F20 — eccezioni/allowlist | **Aperto** | Nessun inventario aggiornato di path, simbolo, pattern e deadline è registrato. | Verificare ogni entry, eliminare ghost/scadute e ridurre conoscenza duplicata solo dopo aver verificato il gate proprietario. Owner: CI/governance. |
+| F20 — eccezioni/allowlist | **Parziale** | `d9fc1fcc` corregge `check-no-legacy-assets-cache.sh`: il gate ora scansiona il Git tree ed esclude solo path esatti; prima costruiva esclusioni inutilizzate e filtrava per basename. Il gate passa e l’inventario delle sue occorrenze ammesse coincide con i file elencati. Il controllo `ratchet-sql.sh` ha inoltre evidenziato entry stale e file nuovi da classificare; non è stato aggiornato automaticamente. | Completare l’inventario degli altri ratchet/allowlist e classificare ogni nuova entry del baseline SQL prima di rigenerarlo. Owner: CI/governance + store owners. |
 | F21 — architettura legacy | **Parziale** | I caller di `completion.NewReconcileSupervisor`, `Run` e `CompletionStore.ScanCompletionCandidates` risultano test-only; il bootstrap usa `reconcile.RunPeriodically` con `BuildReconciliationRegistry`. È però ancora referenziata la telemetria del vecchio supervisor in `alerts/spec-4-reconcile-deadline.yml` e `docs/metrics-catalog.md`. | Migrare alert/catalogo ai contatori del reconciler attivo; poi rivalutare rimozione e passare `scripts/ci/pre-removal-verify.sh`. Owner: reconciliation/observability. |
 
 ## Decisione
 
 Il ticket resta aperto. F07 è chiuso; F08 è esplicitamente non giustificato al
-momento; F09, F11, F13, F16, F18 e F21 sono parziali; F12, F14, F15, F17,
-F19 e F20 richiedono ancora evidenza o lavoro. La chiusura del ticket richiede
+momento; F09, F11, F13, F16, F18, F20 e F21 sono parziali; F12, F14, F15,
+F17 e F19 richiedono ancora evidenza o lavoro. La chiusura del ticket richiede
 di completare questi passi, aggiornare questa tabella con commit e risultati,
 e poi eseguire il gate full-module prima di qualsiasi rimozione di helper o
 simboli esportati.
