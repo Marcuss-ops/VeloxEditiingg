@@ -133,6 +133,9 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		var artifactSizeBytes int64
 		if h.store != nil {
 			a, aErr := h.store.GetPrimaryReadyArtifactForClient(ctx, jobID, clientID)
+			if aErr != nil && !errors.Is(aErr, sql.ErrNoRows) {
+				logM2MPollEnrichmentFailure("artifact", jobID, aErr)
+			}
 			if aErr == nil {
 				if a != nil {
 					artifactSHA256 = a.SHA256
@@ -166,6 +169,9 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		var attemptSnapshot *store.TaskAttemptSnapshot
 		if h.store != nil {
 			snap, sErr := h.store.GetLatestTaskAttemptForJobForClient(ctx, jobID, clientID)
+			if sErr != nil && !errors.Is(sErr, sql.ErrNoRows) {
+				logM2MPollEnrichmentFailure("attempt", jobID, sErr)
+			}
 			if sErr == nil && snap != nil {
 				attemptSnapshot = snap
 				workerID = snap.WorkerID
@@ -325,6 +331,11 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, resp)
 	}
+}
+
+func logM2MPollEnrichmentFailure(field, jobID string, err error) {
+	pipelineLog("M2M_POLL_ENRICHMENT_DEGRADED field=%s job_hash=%s err=%v",
+		field, logHashShort(jobID), err)
 }
 
 func nullableJobTimestamp(raw string) any {
