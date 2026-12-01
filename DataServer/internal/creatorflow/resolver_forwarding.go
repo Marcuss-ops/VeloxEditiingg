@@ -12,6 +12,7 @@ import (
 
 	"velox-server/internal/forwardingcontract"
 	"velox-server/internal/storecore"
+	"velox-shared/contract"
 	"velox-shared/contract/domain"
 )
 
@@ -39,7 +40,7 @@ func (r *Resolver) PersistPendingRemoteForwarding(
 		return nil, domain.NewInvalidPayload("source_provider/source_job_id", "required", "source provider and source job id are required")
 	}
 	if targetExecutorID == "" {
-		targetExecutorID = "video.assemble.copy.v1"
+		targetExecutorID = contract.VideoAssemblyCopyExecutorID
 	}
 	if !supportedTargetExecutorID(targetExecutorID) {
 		return nil, domain.NewInvalidPayload("target_executor_id", "unsupported", "unsupported video assembly executor")

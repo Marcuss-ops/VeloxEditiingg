@@ -15,6 +15,7 @@ import (
 	"velox-server/internal/jobs/enqueue"
 	"velox-server/internal/remoteengine"
 	"velox-server/internal/routing"
+	"velox-shared/contract"
 	"velox-shared/contract/deliveryplan"
 )
 
@@ -119,7 +120,7 @@ func (s *Service) StartOrPersistForwarding(ctx context.Context, rawPayload map[s
 		// (and the UNIQUE constraint on creator_forwardings converges
 		// on one row across retries).
 		sourceJobID := firstString(workerPayload, "job_id", "trace_id", "id")
-		targetExecID := "video.assemble.copy.v1"
+		targetExecID := contract.VideoAssemblyCopyExecutorID
 		fwdKey := routing.FormatForwardingKey("remote_engine", sourceJobID, targetExecID).String()
 		workerPayload[routing.KeyForwardingKey] = fwdKey
 
@@ -184,7 +185,7 @@ func (s *Service) StartOrPersistForwarding(ctx context.Context, rawPayload map[s
 	// PR-forwarding-runner: persist a durable forwarding record instead of
 	// spawning a volatile goroutine. The CreatorForwardingRunner picks up
 	// PENDING rows on its next tick and handles polling + forwarding.
-	targetExecutorID := "video.assemble.copy.v1"
+	targetExecutorID := contract.VideoAssemblyCopyExecutorID
 	forwardingID := "cf_" + uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := s.forwardRepo.InsertCreatorForwarding(ctx, &forwardingcontract.CreatorForwarding{

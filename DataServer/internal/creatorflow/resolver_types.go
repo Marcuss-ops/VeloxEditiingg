@@ -3,13 +3,14 @@ package creatorflow
 import (
 	"fmt"
 
+	"velox-shared/contract"
 	"velox-shared/contract/assembly"
 	"velox-shared/publication"
 )
 
 func supportedTargetExecutorID(id string) bool {
 	switch id {
-	case "video.assemble.copy.v1":
+	case contract.VideoAssemblyCopyExecutorID:
 		return true
 	default:
 		return false

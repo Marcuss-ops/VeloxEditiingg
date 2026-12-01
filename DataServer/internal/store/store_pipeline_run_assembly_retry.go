@@ -96,7 +96,7 @@ func (s *SQLiteStore) RetryFailedAssembly(ctx context.Context, runID, clientID s
 	if taskStatus != string(taskgraph.StatusFailed) && taskStatus != string(taskgraph.StatusTimedOut) {
 		return AssemblyRetryResult{}, ErrAssemblyRetryNotEligible
 	}
-	if executorID != specExecutorID || executorID != "video.assemble.copy.v1" {
+	if executorID != specExecutorID || executorID != contract.VideoAssemblyCopyExecutorID {
 		return AssemblyRetryResult{}, ErrAssemblyRetryNotEligible
 	}
 	if err := statemachine.DefaultRegistry().Validate(statemachine.DomainTask, taskStatus, string(taskgraph.StatusReady), statemachine.ActorOperator); err != nil {

@@ -62,6 +62,7 @@ import (
 	"velox-server/internal/jobs/enqueue"
 	"velox-server/internal/routing"
 	"velox-server/internal/telemetry"
+	"velox-shared/contract"
 	"velox-shared/contract/deliveryplan"
 	"velox-shared/contract/domain"
 
@@ -200,7 +201,7 @@ func (r *Resolver) Resolve(ctx context.Context, req ResolveRequest) (*ResolveOut
 	}
 	targetExecutor := strings.TrimSpace(req.TargetExecutorID)
 	if targetExecutor == "" {
-		targetExecutor = "video.assemble.copy.v1"
+		targetExecutor = contract.VideoAssemblyCopyExecutorID
 	}
 	if !supportedTargetExecutorID(targetExecutor) {
 		return nil, domain.NewInvalidPayload("target_executor_id", "unsupported", "unsupported video assembly executor")

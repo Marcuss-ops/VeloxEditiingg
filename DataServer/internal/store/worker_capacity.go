@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"velox-shared/contract"
 )
 
 // WorkerCapacityRow is the lease-store projection used by scheduling and
@@ -149,7 +151,8 @@ func (s *SQLiteStore) GetWorkerPhaseCapacity(ctx context.Context, workerID strin
 		}
 		out.ActiveSlots += count
 		switch {
-		case executorID == "video.assemble.copy.v1" || strings.HasPrefix(executorID, "video.assemble.copy.v1@"):
+		case executorID == contract.VideoAssemblyCopyExecutorID ||
+			strings.HasPrefix(executorID, contract.VideoAssemblyCopyExecutorID+"@"):
 			out.ActiveRender += count
 		case executorID == "asset_prefetch" || len(executorID) > 14 && executorID[:14] == "asset_prefetch@":
 			out.ActivePrefetch += count
@@ -214,7 +217,8 @@ func (s *SQLiteStore) GetWorkerPhaseCapacities(ctx context.Context, workerIDs []
 		row.WorkerID = workerID
 		row.ActiveSlots += count
 		switch {
-		case executorID == "video.assemble.copy.v1" || strings.HasPrefix(executorID, "video.assemble.copy.v1@"):
+		case executorID == contract.VideoAssemblyCopyExecutorID ||
+			strings.HasPrefix(executorID, contract.VideoAssemblyCopyExecutorID+"@"):
 			row.ActiveRender += count
 		case executorID == "asset_prefetch" || len(executorID) > 14 && executorID[:14] == "asset_prefetch@":
 			row.ActivePrefetch += count

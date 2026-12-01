@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"velox-server/internal/creatorflow"
+	"velox-shared/contract"
 )
 
 // submitCreateJob preserves the creatorflow and enqueue submission branches
@@ -29,7 +30,7 @@ func (s *Service) submitCreateJob(ctx context.Context, cmd CreateJobCmd, payload
 			IntakeSource:     creatorflow.IntakeSourceInstaedit,
 			SourceProvider:   "instaedit_bff",
 			SourceJobID:      sourceID,
-			TargetExecutorID: "video.assemble.copy.v1",
+			TargetExecutorID: contract.VideoAssemblyCopyExecutorID,
 			Payload:          payload,
 		}).Prepare()
 		resolved, submitErr := s.submission.Submit(ctx, *submission)
