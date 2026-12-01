@@ -50,7 +50,7 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 	defer source.Reader.Close()
 
 	// 2. Stage bytes to temp file while computing SHA-256
-	ext := extensionFromName(source.SuggestedName, source.MIMEType)
+	ext := extensionFromName(source.MIMEType)
 	stagingPath, err := s.blobStore.StagingPath("assets", "pending", ext)
 	if err != nil {
 		return nil, fmt.Errorf("staging path: %w", err)

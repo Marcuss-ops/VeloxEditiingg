@@ -2,15 +2,11 @@ package assets
 
 import "strings"
 
-// media_extension.go owns the media-extension inference helper.
-// ResolveAndRegister (in registration.go) calls into it to derive
-// the on-disk file extension from the source's suggested name or
-// MIME type before staging the asset bytes.
+// media_extension.go owns the MIME-based media-extension inference helper.
+// ResolveAndRegister calls it before staging the asset bytes.
 
-// extensionFromName returns a system-selected extension. The name argument
-// is retained for call-site compatibility, but remote/provider names are
-// untrusted and must never influence a filesystem suffix.
-func extensionFromName(_ string, mimeType string) string {
+// extensionFromName returns a system-selected extension from the MIME type.
+func extensionFromName(mimeType string) string {
 	mimeType = strings.ToLower(strings.TrimSpace(mimeType))
 	switch {
 	case strings.HasPrefix(mimeType, "audio/mpeg"):
