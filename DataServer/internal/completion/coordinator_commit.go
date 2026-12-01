@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"velox-server/internal/outbox"
 	"velox-server/internal/repository"
 )
 
@@ -52,8 +53,8 @@ func (c *coordinator) CommitAttempt(ctx context.Context, commitID string) (*Comm
 			return fmt.Errorf("completion.CommitAttempt: jobs CAS: %w", mapStoreCompletionError(err))
 		}
 		payload := `{"commit_id":"` + commitID + `","attempt_id":"` + row.AttemptID + `","job_id":"` + row.JobID + `"}`
-		if err := tx.InsertCompletionOutbox(ctx, "ce_"+commitID, "task", row.TaskID, "commit_protocol.committed", payload, now); err != nil {
-			return fmt.Errorf("completion.CommitAttempt: outbox_events insert: %w", err)
+		if err := tx.InsertCompletionAudit(ctx, "ce_"+commitID, "task", row.TaskID, string(outbox.EventCompletionCommitted), payload, now); err != nil {
+			return fmt.Errorf("completion.CommitAttempt: audit event insert: %w", err)
 		}
 		snapshot, err := tx.GetCompletionResult(ctx, commitID)
 		if err != nil {

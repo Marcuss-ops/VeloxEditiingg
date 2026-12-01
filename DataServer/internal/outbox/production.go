@@ -1,9 +1,9 @@
 // Package outbox — canonical production surface for the registry.
 //
-// This file declares the contract that links producers (callers of
-// EmitOutboxTx / outbox.Store.Insert) to the registry wired in
+// This file declares the contract that links dispatchable producers (callers
+// of EmitOutboxTx / outbox.Store.Insert) to the registry wired in
 // cmd/server. The completeness test in completeness_test.go asserts
-// every entry in KnownEventTypes has a registered handler in
+// every dispatchable entry in KnownEventTypes has a handler in
 // ProductionRegistry, and no handler exists for event_types nobody
 // emits. Together these properties guarantee the dispatcher's
 // "no handler → FAILED" branch is reachable ONLY for events that have
@@ -36,9 +36,10 @@ import (
 	"velox-server/internal/alerts"
 )
 
-// knownEventTypes is the canonical, hand-maintained list of every
-// event_type a production producer may emit (via EmitOutboxTx or
-// outbox.Store.Insert).
+// knownEventTypes is the registry-completeness view of event types that
+// production producers may dispatch. Audit-only facts are cataloged by the
+// shared domain EventType values and KnownAuditEventTypes; InsertAudit never
+// queues them.
 //
 // Scope: events registered INSIDE outbox.ProductionRegistry() (the
 // package-internal completion exhaustiveness check in
@@ -72,10 +73,10 @@ import (
 // A "no handler" failure in the outbox-package completeness test
 // names the exact event_type and the file/line that needs editing.
 var knownEventTypes = []string{
-	"JOB_FAILED",
+	string(EventJobFailed),
 }
 
-// KnownEventTypes returns a defensive copy of the production event catalog.
+// KnownEventTypes returns a defensive copy of production dispatchable events.
 // Callers must not be able to mutate the registry contract used by the
 // completeness checks and operator diagnostics.
 func KnownEventTypes() []string {
@@ -270,7 +271,7 @@ func buildProductionRegistry() *Registry {
 	// a transient condition we want to retry forever). Notification
 	// delivery failures are transient: returning nil here would make
 	// the dispatcher mark JOB_FAILED PROCESSED while the alert was lost.
-	MustRegisterFunc(reg, "JOB_FAILED", func(ctx context.Context, e Event) error {
+	MustRegisterFunc(reg, string(EventJobFailed), func(ctx context.Context, e Event) error {
 		var p struct {
 			JobID     string `json:"job_id"`
 			ErrorCode string `json:"error_code"`

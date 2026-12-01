@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"velox-server/internal/taskgraph"
+	"velox-shared/contract/domain"
 	"velox-shared/taskcontract"
 )
 
@@ -217,7 +218,7 @@ func (r *SQLiteTaskRepository) failRuntimeFinalization(ctx context.Context, task
 	if err != nil {
 		return false, fmt.Errorf("runtime finalization failure outbox payload: %w", err)
 	}
-	if err := dialect.EmitOutboxTx(ctx, tx, "job", jobID, "JOB_FAILED", event); err != nil {
+	if err := dialect.EmitOutboxTx(ctx, tx, "job", jobID, string(domain.EventJobFailed), event); err != nil {
 		return false, fmt.Errorf("runtime finalization failure outbox: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

@@ -12,6 +12,7 @@ import (
 	"velox-server/internal/deliverycontract"
 	"velox-server/internal/deliverystore"
 	"velox-server/internal/jobs"
+	"velox-server/internal/outbox"
 	"velox-server/internal/repository"
 	"velox-shared/contract"
 	"velox-shared/contract/deliveryplan"
@@ -136,7 +137,7 @@ func (r *sqliteCompletionTx) CommitPreparedWindow(ctx context.Context, p reposit
 	if err := r.MarkCompletionTaskSucceeded(ctx, f.TaskID, f.AttemptID, f.WorkerID, f.LeaseID, now); err != nil {
 		return "", err
 	}
-	if err := r.InsertCompletionOutbox(ctx, "ce_"+commitID, "task", f.TaskID, "commit_protocol.committed", `{"kind":"prepared_window","commit_id":"`+commitID+`","attempt_id":"`+f.AttemptID+`","job_id":"`+jobID+`"}`, now); err != nil {
+	if err := r.InsertCompletionAudit(ctx, "ce_"+commitID, "task", f.TaskID, string(outbox.EventCompletionCommitted), `{"kind":"prepared_window","commit_id":"`+commitID+`","attempt_id":"`+f.AttemptID+`","job_id":"`+jobID+`"}`, now); err != nil {
 		return "", err
 	}
 	return commitID, nil
@@ -464,10 +465,19 @@ func (r *sqliteCompletionTx) InsertCompletionDeliveries(ctx context.Context, job
 	return nil
 }
 
-func (r *sqliteCompletionTx) InsertCompletionOutbox(ctx context.Context, eventID, aggregateType, aggregateID, eventType, payloadJSON, now string) error {
-	_, err := r.tx.ExecContext(ctx, `INSERT OR IGNORE INTO outbox_events (event_id,aggregate_type,aggregate_id,event_type,payload_json,status,available_at,attempt_count,created_at) VALUES (?,?,?,?,?,'PENDING',?,0,?)`, eventID, aggregateType, aggregateID, eventType, payloadJSON, now, now)
+func (r *sqliteCompletionTx) InsertCompletionAudit(ctx context.Context, eventID, aggregateType, aggregateID, eventType, payloadJSON, now string) error {
+	occurredAt, err := time.Parse(time.RFC3339Nano, now)
 	if err != nil {
-		return fmt.Errorf("store: completion outbox insert: %w", err)
+		return fmt.Errorf("store: completion audit timestamp: %w", err)
+	}
+	if err := outbox.InsertAuditTx(ctx, r.tx, eventID, outbox.InsertParams{
+		AggregateType: aggregateType,
+		AggregateID:   aggregateID,
+		EventType:     eventType,
+		Payload:       []byte(payloadJSON),
+		AvailableAt:   occurredAt,
+	}); err != nil {
+		return fmt.Errorf("store: completion audit insert: %w", err)
 	}
 	return nil
 }

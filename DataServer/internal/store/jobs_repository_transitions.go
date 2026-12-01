@@ -16,6 +16,7 @@ import (
 
 	"velox-server/internal/jobs"
 	"velox-server/internal/statemachine"
+	"velox-shared/contract/domain"
 )
 
 // ── jobs.Writer ─────────────────────────────────────────────────────────
@@ -130,7 +131,7 @@ func (b *baseJobRepository) Fail(ctx context.Context, id, reason string) error {
 	// error; the transaction must rollback so the FAILED status flip
 	// does NOT persist (callers see the error and can re-attempt after
 	// wiring outbox).
-	if outboxErr := p.EmitOutboxTx(ctx, tx, "job", id, "JOB_FAILED", payload); outboxErr != nil {
+	if outboxErr := p.EmitOutboxTx(ctx, tx, "job", id, string(domain.EventJobFailed), payload); outboxErr != nil {
 		return fmt.Errorf("fail %s: %w", id, outboxErr)
 	}
 
@@ -222,7 +223,7 @@ func (b *baseJobRepository) FailWithCode(ctx context.Context, id, errorCode, rea
 	if err != nil {
 		return fmt.Errorf("failwithcode payload: %w", err)
 	}
-	if outboxErr := p.EmitOutboxTx(ctx, tx, "job", id, "JOB_FAILED", payload); outboxErr != nil {
+	if outboxErr := p.EmitOutboxTx(ctx, tx, "job", id, string(domain.EventJobFailed), payload); outboxErr != nil {
 		return fmt.Errorf("failwithcode %s: %w", id, outboxErr)
 	}
 	if err := tx.Commit(); err != nil {

@@ -105,3 +105,16 @@ func TestProductionRegistry_ExactlyOneHandlerPerEvent(t *testing.T) {
 	}()
 	_ = outbox.ProductionRegistry()
 }
+
+func TestProductionRegistry_AuditOnlyEventsHaveNoHandler(t *testing.T) {
+	auditTypes := outbox.KnownAuditEventTypes()
+	if len(auditTypes) == 0 {
+		t.Fatal("KnownAuditEventTypes is empty; audit/dispatch policy is not declared")
+	}
+	reg := outbox.ProductionRegistry()
+	for _, eventType := range auditTypes {
+		if _, err := reg.Lookup(string(eventType)); err == nil {
+			t.Errorf("audit-only event %q has a dispatcher handler", eventType)
+		}
+	}
+}

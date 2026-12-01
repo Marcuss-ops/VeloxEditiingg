@@ -103,6 +103,50 @@ func TestClaimSkipsLegacyEventsWithoutID(t *testing.T) {
 	}
 }
 
+func TestInsertAuditStoresProcessedFactOutsideDispatcherQueue(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	occurredAt := time.Date(2026, 11, 30, 12, 34, 56, 123456789, time.UTC)
+	store.NowFn = func() time.Time { return occurredAt }
+	store.IDGen = func() string { return "audit-quarantine-1" }
+	id, err := store.InsertAudit(ctx, store.DB, outbox.InsertParams{
+		AggregateType: "artifact",
+		AggregateID:   "artifact-1",
+		EventType:     string(outbox.EventArtifactQuarantined),
+		Payload:       []byte(`{"artifact_id":"artifact-1"}`),
+		AvailableAt:   occurredAt,
+	})
+	if err != nil {
+		t.Fatalf("InsertAudit: %v", err)
+	}
+	if id != "audit-quarantine-1" {
+		t.Fatalf("event id = %q", id)
+	}
+	var status, availableAt, createdAt, processedAt string
+	var attempts int
+	if err := store.DB.QueryRow(`SELECT status,available_at,created_at,processed_at,attempt_count FROM outbox_events WHERE event_id=?`, id).
+		Scan(&status, &availableAt, &createdAt, &processedAt, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	wantAt := occurredAt.Format(time.RFC3339Nano)
+	if status != "PROCESSED" || availableAt != wantAt || createdAt != wantAt || processedAt != wantAt || attempts != 0 {
+		t.Fatalf("audit row = status:%s available:%s created:%s processed:%s attempts:%d", status, availableAt, createdAt, processedAt, attempts)
+	}
+	claimed, err := store.Claim(ctx, "dispatcher", occurredAt.Add(time.Minute), 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 0 {
+		t.Fatalf("Claim returned audit-only rows: %+v", claimed)
+	}
+	if err := store.DB.QueryRow(`SELECT status FROM outbox_events WHERE event_id=?`, id).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "PROCESSED" {
+		t.Fatalf("audit status after Claim = %q, want PROCESSED", status)
+	}
+}
+
 // stubHandler records every Handle call; tests inspect invocations to
 // verify the dispatcher's behavior without coupling to real-world
 // business logic.

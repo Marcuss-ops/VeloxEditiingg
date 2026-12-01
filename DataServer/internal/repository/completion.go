@@ -42,7 +42,9 @@ type CompletionTx interface {
 	MarkCompletionTaskSucceeded(ctx context.Context, taskID, attemptID, workerID, leaseID, now string) error
 	MarkCompletionJobSucceededIfTasksDone(ctx context.Context, jobID, now string) error
 	InsertCompletionDeliveries(ctx context.Context, jobID, now string) error
-	InsertCompletionOutbox(ctx context.Context, eventID, aggregateType, aggregateID, eventType, payloadJSON, now string) error
+	// InsertCompletionAudit retains completion lifecycle facts without placing
+	// them on the dispatcher's command queue.
+	InsertCompletionAudit(ctx context.Context, eventID, aggregateType, aggregateID, eventType, payloadJSON, now string) error
 	FindCompletionAttempt(ctx context.Context, commitID string) (*CompletionAttemptRow, error)
 	GetCompletionResult(ctx context.Context, commitID string) (*CompletionCommitResult, error)
 }

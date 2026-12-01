@@ -107,6 +107,52 @@ func (s *Store) Insert(ctx context.Context, txn Executor, p InsertParams) (strin
 	return id, nil
 }
 
+// InsertAudit records a lifecycle fact that is retained for audit/retention
+// queries but has no dispatcher side effect. Audit event types are closed and
+// must be classified in event_types.go; the row is born PROCESSED atomically.
+func (s *Store) InsertAudit(ctx context.Context, txn Executor, p InsertParams) (string, error) {
+	id := s.newID()
+	if err := InsertAuditTx(ctx, txn, id, p); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// InsertAuditTx writes a known audit-only event inside the caller's
+// transaction. available_at, created_at, and processed_at are the same
+// durable occurrence timestamp, so an audit fact is never claimable.
+func InsertAuditTx(ctx context.Context, txn Executor, eventID string, p InsertParams) error {
+	if txn == nil {
+		return fmt.Errorf("outbox: audit insert requires the producer transaction")
+	}
+	if eventID == "" || p.EventType == "" || p.AggregateType == "" || p.AggregateID == "" {
+		return ErrInvalidEvent
+	}
+	if !isAuditOnlyEventType(EventType(p.EventType)) {
+		return fmt.Errorf("outbox: event type %q is not classified audit-only", p.EventType)
+	}
+	if len(p.Payload) == 0 {
+		p.Payload = []byte("{}")
+	}
+	if !json.Valid(p.Payload) {
+		return fmt.Errorf("outbox: payload is not valid JSON")
+	}
+	at := p.AvailableAt
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	atText := at.UTC().Format(time.RFC3339Nano)
+	_, err := txn.ExecContext(ctx, `INSERT OR IGNORE INTO outbox_events
+		(event_id, aggregate_type, aggregate_id, event_type, payload_json,
+		 status, available_at, processed_at, created_at)
+		VALUES (?, ?, ?, ?, ?, 'PROCESSED', ?, ?, ?)`,
+		eventID, p.AggregateType, p.AggregateID, p.EventType, string(p.Payload), atText, atText, atText)
+	if err != nil {
+		return fmt.Errorf("outbox audit insert: %w", err)
+	}
+	return nil
+}
+
 // Enqueue is a thin wrapper around Insert so callers can hand a
 // fully-built InsertParams to the store without duplicating validation.
 // Returns the generated event_id when the row commits cleanly.

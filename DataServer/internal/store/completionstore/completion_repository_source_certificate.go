@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"velox-server/internal/outbox"
 	"velox-server/internal/repository"
 	"velox-shared/contract"
 )
@@ -68,7 +69,7 @@ func (r *sqliteCompletionTx) CommitSourceCertificate(ctx context.Context, p repo
 	if err := r.MarkCompletionTaskSucceeded(ctx, f.TaskID, f.AttemptID, f.WorkerID, f.LeaseID, p.Now); err != nil {
 		return "", err
 	}
-	if err := r.InsertCompletionOutbox(ctx, "ce_"+commitID, "task", f.TaskID, "commit_protocol.committed", `{"kind":"source_certificate","commit_id":"`+commitID+`","attempt_id":"`+f.AttemptID+`","job_id":"`+p.JobID+`"}`, p.Now); err != nil {
+	if err := r.InsertCompletionAudit(ctx, "ce_"+commitID, "task", f.TaskID, string(outbox.EventCompletionCommitted), `{"kind":"source_certificate","commit_id":"`+commitID+`","attempt_id":"`+f.AttemptID+`","job_id":"`+p.JobID+`"}`, p.Now); err != nil {
 		return "", err
 	}
 	return commitID, nil

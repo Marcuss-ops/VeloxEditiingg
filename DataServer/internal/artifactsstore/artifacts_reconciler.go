@@ -165,22 +165,14 @@ func (r *ArtifactReconcilerRepository) QuarantineReadyArtifact(ctx context.Conte
 		return fmt.Errorf("artifactsstore: quarantine payload: %w", err)
 	}
 	auditStore := outbox.NewStore(r.db)
-	auditStore.NowFn = func() time.Time { return now }
-	eventID, err := auditStore.Insert(ctx, tx, outbox.InsertParams{
+	if _, err := auditStore.InsertAudit(ctx, tx, outbox.InsertParams{
 		AggregateType: "artifact",
 		AggregateID:   artifactID,
-		EventType:     "ARTIFACT_QUARANTINED",
+		EventType:     string(outbox.EventArtifactQuarantined),
 		Payload:       payload,
 		AvailableAt:   now,
-	})
-	if err != nil {
+	}); err != nil {
 		return fmt.Errorf("artifactsstore: quarantine audit insert: %w", err)
-	}
-	// This row records the durable quarantine time for retention. There is no
-	// dispatcher handler for it, so it must not enter the command queue.
-	if _, err := tx.ExecContext(ctx, `UPDATE outbox_events SET status='PROCESSED', processed_at=? WHERE event_id=?`,
-		now.UTC().Format(time.RFC3339Nano), eventID); err != nil {
-		return fmt.Errorf("artifactsstore: quarantine audit status: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("artifactsstore: quarantine commit: %w", err)

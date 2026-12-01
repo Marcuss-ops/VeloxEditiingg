@@ -8,6 +8,8 @@ package statemachine
 import (
 	"fmt"
 	"sort"
+
+	"velox-shared/contract/domain"
 )
 
 // Domain identifies one persisted lifecycle owned by the platform.
@@ -136,26 +138,26 @@ func DefaultRegistry() *Registry {
 	add(DomainJob, "PENDING", "LEASED", ActorScheduler, nil, "JOB_LEASED", false)
 	add(DomainJob, "PENDING", "RUNNING", ActorScheduler, nil, "JOB_STARTED", false)
 	add(DomainJob, "PENDING", "RETRY_WAIT", ActorScheduler, nil, "JOB_RETRY_SCHEDULED", false)
-	add(DomainJob, "PENDING", "FAILED", ActorSystem, nil, "JOB_FAILED", false)
+	add(DomainJob, "PENDING", "FAILED", ActorSystem, nil, string(domain.EventJobFailed), false)
 	add(DomainJob, "PENDING", "CANCELLED", ActorOperator, nil, "JOB_CANCELLED", false)
 	add(DomainJob, "LEASED", "RUNNING", ActorScheduler, []string{InvariantTaskAttemptPair}, "JOB_STARTED", false)
-	add(DomainJob, "LEASED", "FAILED", ActorSystem, nil, "JOB_FAILED", false)
+	add(DomainJob, "LEASED", "FAILED", ActorSystem, nil, string(domain.EventJobFailed), false)
 	add(DomainJob, "LEASED", "CANCELLED", ActorOperator, nil, "JOB_CANCELLED", false)
 	add(DomainJob, "RUNNING", "AWAITING_ARTIFACT", ActorSystem, []string{InvariantTaskAttemptPair}, "JOB_AWAITING_ARTIFACT", false)
 	add(DomainJob, "RUNNING", "SUCCEEDED", ActorArtifactFinalizer, []string{InvariantJobTaskConvergence, InvariantArtifactReadyBlob}, "JOB_SUCCEEDED", false)
-	add(DomainJob, "RUNNING", "FAILED", ActorSystem, nil, "JOB_FAILED", false)
+	add(DomainJob, "RUNNING", "FAILED", ActorSystem, nil, string(domain.EventJobFailed), false)
 	add(DomainJob, "RUNNING", "RETRY_WAIT", ActorScheduler, nil, "JOB_RETRY_SCHEDULED", false)
 	add(DomainJob, "RUNNING", "CANCELLED", ActorOperator, nil, "JOB_CANCELLED", false)
 	add(DomainJob, "AWAITING_ARTIFACT", "SUCCEEDED", ActorArtifactFinalizer, []string{InvariantJobTaskConvergence, InvariantArtifactReadyBlob}, "JOB_SUCCEEDED", false)
 	add(DomainJob, "AWAITING_ARTIFACT", "DELIVERING", ActorArtifactFinalizer, []string{InvariantArtifactReadyBlob}, "JOB_DELIVERING", false)
 	add(DomainJob, "RUNNING", "DELIVERING", ActorArtifactFinalizer, []string{InvariantArtifactReadyBlob}, "JOB_DELIVERING", false)
 	add(DomainJob, "DELIVERING", "SUCCEEDED", ActorDeliveryRunner, []string{InvariantJobTaskConvergence, InvariantArtifactReadyBlob, InvariantDeliveryRemoteID}, "JOB_SUCCEEDED", false)
-	add(DomainJob, "DELIVERING", "FAILED", ActorDeliveryRunner, nil, "JOB_FAILED", false)
+	add(DomainJob, "DELIVERING", "FAILED", ActorDeliveryRunner, nil, string(domain.EventJobFailed), false)
 	add(DomainJob, "DELIVERING", "CANCELLED", ActorOperator, nil, "JOB_CANCELLED", false)
-	add(DomainJob, "AWAITING_ARTIFACT", "FAILED", ActorArtifactFinalizer, nil, "JOB_FAILED", false)
+	add(DomainJob, "AWAITING_ARTIFACT", "FAILED", ActorArtifactFinalizer, nil, string(domain.EventJobFailed), false)
 	add(DomainJob, "AWAITING_ARTIFACT", "CANCELLED", ActorOperator, nil, "JOB_CANCELLED", false)
 	add(DomainJob, "RETRY_WAIT", "PENDING", ActorScheduler, nil, "JOB_REQUEUED", false)
-	add(DomainJob, "RETRY_WAIT", "FAILED", ActorScheduler, nil, "JOB_FAILED", false)
+	add(DomainJob, "RETRY_WAIT", "FAILED", ActorScheduler, nil, string(domain.EventJobFailed), false)
 	add(DomainJob, "RETRY_WAIT", "CANCELLED", ActorOperator, nil, "JOB_CANCELLED", false)
 	add(DomainJob, "FAILED", "PENDING", ActorOperator, nil, "JOB_MANUAL_RETRY", false)
 	idempotent(DomainJob, []string{"PENDING", "LEASED", "RUNNING", "AWAITING_ARTIFACT", "DELIVERING", "RETRY_WAIT", "SUCCEEDED", "FAILED", "CANCELLED"})
@@ -186,8 +188,8 @@ func DefaultRegistry() *Registry {
 	add(DomainArtifact, "STAGING", "VERIFYING", ActorArtifactFinalizer, nil, "ARTIFACT_VERIFYING", false)
 	add(DomainArtifact, "STAGING", "FAILED", ActorArtifactFinalizer, nil, "ARTIFACT_FAILED", false)
 	add(DomainArtifact, "VERIFYING", "READY", ActorArtifactFinalizer, []string{InvariantArtifactReadyBlob}, "ARTIFACT_READY", false)
-	add(DomainArtifact, "VERIFYING", "QUARANTINED", ActorArtifactFinalizer, nil, "ARTIFACT_QUARANTINED", false)
-	add(DomainArtifact, "READY", "QUARANTINED", ActorSystem, nil, "ARTIFACT_QUARANTINED", false)
+	add(DomainArtifact, "VERIFYING", "QUARANTINED", ActorArtifactFinalizer, nil, string(domain.EventArtifactQuarantined), false)
+	add(DomainArtifact, "READY", "QUARANTINED", ActorSystem, nil, string(domain.EventArtifactQuarantined), false)
 	add(DomainArtifact, "FAILED", "DELETED", ActorSystem, nil, "ARTIFACT_DELETED", false)
 	add(DomainArtifact, "QUARANTINED", "DELETED", ActorSystem, nil, "ARTIFACT_DELETED", false)
 	add(DomainArtifact, "DELETED", "DELETED", ActorSystem, nil, "", true)
