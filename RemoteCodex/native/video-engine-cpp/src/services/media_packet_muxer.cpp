@@ -440,7 +440,6 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
             .registry = segment.registry,
             .media_type = AVMEDIA_TYPE_VIDEO,
             .metadata_certified = segment.metadata_certified,
-            .normalized = segment.normalized,
             .transform_required = segment.transform_required,
             .legacy_required = segment.legacy_required,
             .target_signature = plan.video_target_signature

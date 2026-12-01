@@ -21,7 +21,6 @@ struct CursorSegment {
     InputSessionRegistry* registry{nullptr};
     AVMediaType media_type{AVMEDIA_TYPE_UNKNOWN};
     bool metadata_certified{false};
-    bool normalized{false};
     bool transform_required{false};
     bool legacy_required{false};
     const MediaSignature* target_signature{nullptr};
