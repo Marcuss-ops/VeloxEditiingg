@@ -12,8 +12,8 @@
 # on the worker is only an admission gate — it does NOT convert legacy jobs.
 #
 # THREE ACCEPTANCE CHECKS
-#   A. output.profile_id is velox-h264-fmp4-stream-v1 on the submitted plan
-#      (the profile the worker fast-path and video.assemble.copy.v1 require).
+#   A. output.profile_id selects the registered fragmented-MP4 profile
+#      (the profile the worker fast-path and packet-copy executor require).
 #   B. artifact.safe_offset_bytes > 0 was observed WHILE the render was still
 #      running (artifact.finalized != 1) — the progressive-upload win that
 #      justified fMP4. Requires VELOX_ADMIN_TOKEN (operator read side).
@@ -61,7 +61,14 @@
 #                   already terminal when polling started, artifact not ready)
 set -uo pipefail
 
-FMP4_PROFILE_ID="velox-h264-fmp4-stream-v1"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+FMP4_PROFILE_ID="$(sed -nE 's/^[[:space:]]*CanonicalVideoProfileFMP4StreamV1 = "([^"]+)".*/\1/p' \
+  "${REPO_ROOT}/shared/contract/canonical_video_profile.go" | head -n1)"
+[[ -n "$FMP4_PROFILE_ID" ]] || {
+  printf 'PRECONDITION: canonical fMP4 profile ID is unavailable from shared/contract\n' >&2
+  exit 2
+}
 
 PLAN=""
 JOB_ID=""
