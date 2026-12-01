@@ -143,60 +143,67 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 	var errMu sync.Mutex
 	var firstErr error
 	const maxConcurrentResolves = 8
-	sem := make(chan struct{}, maxConcurrentResolves)
-	for index, envelope := range assetEnvelopes {
-		index, envelope := index, envelope
+	workerCount := min(maxConcurrentResolves, len(assetEnvelopes))
+	jobs := make(chan int)
+	for worker := 0; worker < workerCount; worker++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-resolveCtx.Done():
-				return
-			}
-			defer func() { <-sem }()
-			if resolveCtx.Err() != nil {
-				return
-			}
-			if sparse, hit, sparseErr := w.resolveCertifiedSparseAsset(resolveCtx, plan, planAssets[index], sourceURLs[index]); sparseErr != nil {
-				errMu.Lock()
-				if firstErr == nil {
-					firstErr = sparseErr
-					cancelResolves()
+			for index := range jobs {
+				if resolveCtx.Err() != nil {
+					return
 				}
-				errMu.Unlock()
-				return
-			} else if hit {
-				sparseMu.Lock()
-				sparseBindings[planAssets[index].AssetID] = sparse
-				sparseMu.Unlock()
-				return
-			}
-			resolvedPayload, resolveErr := w.resolveCommonAssetPayloadMutable(resolveCtx, map[string]interface{}{
-				"assets": []interface{}{envelope},
-			})
-			if resolveErr != nil {
-				errMu.Lock()
-				if firstErr == nil {
-					firstErr = fmt.Errorf("asset %d: %w", index, resolveErr)
-					cancelResolves()
+				if sparse, hit, sparseErr := w.resolveCertifiedSparseAsset(resolveCtx, plan, planAssets[index], sourceURLs[index]); sparseErr != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = sparseErr
+						cancelResolves()
+					}
+					errMu.Unlock()
+					return
+				} else if hit {
+					sparseMu.Lock()
+					sparseBindings[planAssets[index].AssetID] = sparse
+					sparseMu.Unlock()
+					continue
 				}
-				errMu.Unlock()
-				return
-			}
-			items, ok := resolvedPayload["assets"].([]interface{})
-			if !ok || len(items) != 1 {
-				errMu.Lock()
-				if firstErr == nil {
-					firstErr = fmt.Errorf("asset %d: resolver returned invalid result", index)
-					cancelResolves()
+				resolvedPayload, resolveErr := w.resolveCommonAssetPayloadMutable(resolveCtx, map[string]interface{}{
+					"assets": []interface{}{assetEnvelopes[index]},
+				})
+				if resolveErr != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = fmt.Errorf("asset %d: %w", index, resolveErr)
+						cancelResolves()
+					}
+					errMu.Unlock()
+					return
 				}
-				errMu.Unlock()
-				return
+				items, ok := resolvedPayload["assets"].([]interface{})
+				if !ok || len(items) != 1 {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = fmt.Errorf("asset %d: resolver returned invalid result", index)
+						cancelResolves()
+					}
+					errMu.Unlock()
+					return
+				}
+				resolvedAssets[index] = items[0]
 			}
-			resolvedAssets[index] = items[0]
 		}()
 	}
+	for index := range assetEnvelopes {
+		select {
+		case jobs <- index:
+		case <-resolveCtx.Done():
+			break
+		}
+		if resolveCtx.Err() != nil {
+			break
+		}
+	}
+	close(jobs)
 	wg.Wait()
 	if firstErr != nil {
 		return nil, fmt.Errorf("compiled render plan v2: resolve assets: %w", firstErr)
