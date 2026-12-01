@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,30 @@ func copyOnlyPlan(videoSHA, audioSHA string, videoSize, audioSize int64) *contra
 			{AssetID: "video", SHA256: videoSHA, SizeBytes: videoSize, Kind: "prepared_video_fragment", MIME: "video/mp4", DurationUS: 1_000_000, Width: 1920, Height: 1080, ProfileID: contract.CanonicalVideoProfileIDV1, FrameCount: 24, TimelineRevision: 7, TimelineSHA256: timelineSHA, TimelineStartFrame: 0, FirstFrameKeyframe: true, ClosedGOP: true},
 			{AssetID: "audio", SHA256: audioSHA, SizeBytes: audioSize, Kind: "final_audio", MIME: "audio/mp4", DurationUS: 1_000_000},
 		},
+	}
+}
+
+func BenchmarkValidateCopyOnlyPlan_ReusedPreparedAsset194Segments(b *testing.B) {
+	const segmentCount = 194
+	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	plan := copyOnlyPlan(sha, sha, 1024, 512)
+	segments := make([]contract.VideoSegmentV2, segmentCount)
+	for i := range segments {
+		segments[i] = contract.VideoSegmentV2{
+			SegmentID: fmt.Sprintf("segment-%03d", i), AssetID: "video", SHA256: sha,
+			TimelineStartFrame: int64(i * 24), FrameCount: 24, SourceInUS: 0, SourceDurationUS: 1_000_000,
+		}
+	}
+	plan.VideoTracks[0].Segments = segments
+	plan.Assets[0].TimelineStartFrame = int64((segmentCount - 1) * 24)
+	plan.DurationUS = segmentCount * 1_000_000
+	plan.FinalAudio.DurationUS = plan.DurationUS
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := validateCopyOnlyPlan(plan); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
