@@ -63,7 +63,17 @@ func (r *rangeReader) ensureVerifiedRange(offset, length int64) error {
 			return io.ErrUnexpectedEOF
 		}
 		digest := sha256.Sum256(data)
-		if hex.EncodeToString(digest[:]) != r.integrity.SHA256[chunk] {
+		var encoded [sha256.Size * 2]byte
+		hex.Encode(encoded[:], digest[:])
+		expected := r.integrity.SHA256[chunk]
+		matches := true
+		for i, b := range encoded {
+			if b != expected[i] {
+				matches = false
+				break
+			}
+		}
+		if !matches {
 			return fmt.Errorf("mediarange: block %d SHA-256 does not match source certificate", chunk)
 		}
 		if _, err := r.chunkFile.WriteAt(data, start); err != nil {
