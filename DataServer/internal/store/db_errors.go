@@ -17,9 +17,15 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 
 	"velox-server/internal/storecore"
 )
+
+// IsNoRows reports whether a repository lookup produced no matching row.
+// Callers should use this instead of importing database/sql to inspect a
+// store error, keeping driver details behind the persistence boundary.
+func IsNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
 // Shared error sentinels, re-exported with identity preserved so errors.Is
 // checks against store.<Sentinel> and storecore.<Sentinel> target the same

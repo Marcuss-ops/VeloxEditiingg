@@ -5,9 +5,10 @@ package deliverycontract
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
+
+	"velox-server/internal/storecore"
 )
 
 // ErrNoExplicitPlan identifies a delivery operation without a per-job plan.
@@ -29,7 +30,7 @@ type DeliveryDestination struct {
 // DeliveryPlanResolver resolves the explicit targets for one artifact.
 type DeliveryPlanResolver interface {
 	ResolveDestinations(context.Context, string, string) ([]DeliveryDestination, error)
-	ResolveDestinationsTx(context.Context, *sql.Tx, string, string) ([]DeliveryDestination, error)
+	ResolveDestinationsTx(context.Context, storecore.DBTX, string, string) ([]DeliveryDestination, error)
 }
 
 // DeliveryStatus is the canonical lifecycle of one delivery attempt. It is

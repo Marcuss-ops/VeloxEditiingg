@@ -15,7 +15,6 @@ package pipeline
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -104,7 +103,7 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 			if gErr == nil && job == nil {
 				gErr = errors.New("job lookup returned no result")
 			}
-			if gErr != nil && !errors.Is(gErr, sql.ErrNoRows) {
+			if gErr != nil && !store.IsNoRows(gErr) {
 				c.JSON(http.StatusInternalServerError, gin.H{
 					"ok":      false,
 					"error":   "store_failure",
@@ -133,7 +132,7 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		var artifactSizeBytes int64
 		if h.store != nil {
 			a, aErr := h.store.GetPrimaryReadyArtifactForClient(ctx, jobID, clientID)
-			if aErr != nil && !errors.Is(aErr, sql.ErrNoRows) {
+			if aErr != nil && !store.IsNoRows(aErr) {
 				logM2MPollEnrichmentFailure("artifact", jobID, aErr)
 			}
 			if aErr == nil {
@@ -169,7 +168,7 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		var attemptSnapshot *store.TaskAttemptSnapshot
 		if h.store != nil {
 			snap, sErr := h.store.GetLatestTaskAttemptForJobForClient(ctx, jobID, clientID)
-			if sErr != nil && !errors.Is(sErr, sql.ErrNoRows) {
+			if sErr != nil && !store.IsNoRows(sErr) {
 				logM2MPollEnrichmentFailure("attempt", jobID, sErr)
 			}
 			if sErr == nil && snap != nil {

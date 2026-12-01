@@ -7,6 +7,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"velox-server/internal/deliverycontract"
+	"velox-server/internal/storecore"
 )
 
 type completionPlanResolverStub struct{}
@@ -15,7 +16,7 @@ func (completionPlanResolverStub) ResolveDestinations(context.Context, string, s
 	return nil, deliverycontract.ErrResolverNotConfigured
 }
 
-func (completionPlanResolverStub) ResolveDestinationsTx(context.Context, *sql.Tx, string, string) ([]deliverycontract.DeliveryDestination, error) {
+func (completionPlanResolverStub) ResolveDestinationsTx(context.Context, storecore.DBTX, string, string) ([]deliverycontract.DeliveryDestination, error) {
 	return []deliverycontract.DeliveryDestination{{
 		DestinationID: "destination-1",
 		PublicationID: "pub-1",

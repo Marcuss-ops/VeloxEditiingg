@@ -12,6 +12,7 @@ import (
 
 	"velox-server/internal/artifacts"
 	"velox-server/internal/artifactsstore"
+	"velox-server/internal/storecore"
 )
 
 const testSHA256 = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
@@ -109,6 +110,6 @@ func (r *zeroBudgetResolver) ResolveDestinations(context.Context, string, string
 	return r.dests, nil
 }
 
-func (r *zeroBudgetResolver) ResolveDestinationsTx(context.Context, *sql.Tx, string, string) ([]artifacts.DeliveryDestination, error) {
+func (r *zeroBudgetResolver) ResolveDestinationsTx(context.Context, storecore.DBTX, string, string) ([]artifacts.DeliveryDestination, error) {
 	return r.dests, nil
 }

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"velox-server/internal/deliverycontract"
+	"velox-server/internal/storecore"
 	"velox-server/internal/telemetry"
 )
 
@@ -85,7 +86,7 @@ func (r *SQLiteDeliveryPlanResolver) ResolveDestinations(ctx context.Context, jo
 
 // ResolveDestinationsTx reads the same plan on the finalizer's transaction.
 // It avoids waiting for another pool connection and observes one snapshot.
-func (r *SQLiteDeliveryPlanResolver) ResolveDestinationsTx(ctx context.Context, tx *sql.Tx, jobID, artifactID string) ([]deliverycontract.DeliveryDestination, error) {
+func (r *SQLiteDeliveryPlanResolver) ResolveDestinationsTx(ctx context.Context, tx storecore.DBTX, jobID, artifactID string) ([]deliverycontract.DeliveryDestination, error) {
 	if r == nil || tx == nil {
 		return nil, deliverycontract.ErrResolverNotConfigured
 	}

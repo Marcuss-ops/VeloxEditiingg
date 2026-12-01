@@ -149,9 +149,9 @@ func TestReconciler_QuarantinedArtifactRetentionDeletesOnlyExpiredLocalBlobs(t *
 		require.NoError(t, err)
 		_, err = env.db.Exec(`INSERT INTO outbox_events (
 			event_id, aggregate_type, aggregate_id, event_type, payload_json,
-			status, available_at, created_at
-		) VALUES (?, 'artifact', ?, 'ARTIFACT_QUARANTINED', '{}', 'PROCESSED', ?, ?)`,
-			"quarantine-"+artifact.id, artifact.id, artifact.quarantinedAt, artifact.quarantinedAt)
+			status, available_at, processed_at, created_at
+		) VALUES (?, 'artifact', ?, 'ARTIFACT_QUARANTINED', '{}', 'PROCESSED', ?, ?, ?)`,
+			"quarantine-"+artifact.id, artifact.id, artifact.quarantinedAt, artifact.quarantinedAt, artifact.quarantinedAt)
 		require.NoError(t, err)
 	}
 	rec := setupReconcilerEnv(t, env)

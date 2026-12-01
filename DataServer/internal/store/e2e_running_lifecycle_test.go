@@ -2,13 +2,13 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"testing"
 	"time"
 
 	"velox-server/internal/artifactsstore"
 	"velox-server/internal/deliverycontract"
+	"velox-server/internal/storecore"
 	"velox-server/internal/taskattempts"
 	"velox-server/internal/taskgraph"
 	"velox-server/internal/taskoutput_artifacts"
@@ -20,7 +20,7 @@ func (r e2eRunningLifecycleResolver) ResolveDestinations(context.Context, string
 	return []deliverycontract.DeliveryDestination{{DestinationID: r.destinationID, MaxAttempts: 1}}, nil
 }
 
-func (r e2eRunningLifecycleResolver) ResolveDestinationsTx(context.Context, *sql.Tx, string, string) ([]deliverycontract.DeliveryDestination, error) {
+func (r e2eRunningLifecycleResolver) ResolveDestinationsTx(context.Context, storecore.DBTX, string, string) ([]deliverycontract.DeliveryDestination, error) {
 	return []deliverycontract.DeliveryDestination{{DestinationID: r.destinationID, MaxAttempts: 1}}, nil
 }
 

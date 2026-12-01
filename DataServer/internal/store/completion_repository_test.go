@@ -11,6 +11,7 @@ import (
 	"velox-server/internal/repository"
 	"velox-server/internal/store/completionstore"
 	"velox-server/internal/store/migrations"
+	"velox-server/internal/storecore"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -21,7 +22,7 @@ func (noCompletionDeliveryPlan) ResolveDestinations(context.Context, string, str
 	return nil, deliverycontract.ErrNoExplicitPlan
 }
 
-func (noCompletionDeliveryPlan) ResolveDestinationsTx(context.Context, *sql.Tx, string, string) ([]deliverycontract.DeliveryDestination, error) {
+func (noCompletionDeliveryPlan) ResolveDestinationsTx(context.Context, storecore.DBTX, string, string) ([]deliverycontract.DeliveryDestination, error) {
 	return nil, deliverycontract.ErrNoExplicitPlan
 }
 

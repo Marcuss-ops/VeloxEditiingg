@@ -8,6 +8,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"velox-server/internal/deliverycontract"
+	"velox-server/internal/storecore"
 )
 
 type counterPlanResolver struct {
@@ -21,7 +22,7 @@ func (r *counterPlanResolver) ResolveDestinations(context.Context, string, strin
 	panic("not used")
 }
 
-func (r *counterPlanResolver) ResolveDestinationsTx(_ context.Context, _ *sql.Tx, jobID, artifactID string) ([]deliverycontract.DeliveryDestination, error) {
+func (r *counterPlanResolver) ResolveDestinationsTx(_ context.Context, _ storecore.DBTX, jobID, artifactID string) ([]deliverycontract.DeliveryDestination, error) {
 	r.jobID, r.artifactID = jobID, artifactID
 	return r.destinations, r.err
 }
