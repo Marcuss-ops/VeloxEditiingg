@@ -9,8 +9,11 @@
 
 #include <cctype>
 #include <algorithm>
+#include <charconv>
+#include <cstdint>
 #include <regex>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace velox {
@@ -254,6 +257,23 @@ inline double extractJsonNumberValue(const std::string& json, const std::string&
     } catch (...) {
         return fallback;
     }
+}
+
+// Parses an integer JSON scalar without routing through floating point or
+// allocating a temporary string. Callers handling protocol integers should
+// fail closed when this returns false.
+inline bool extractJsonInt64Value(const std::string& json, const std::string& key,
+                                  int64_t& value) {
+    size_t start = 0;
+    size_t end = 0;
+    if (!detail::findMemberValue(json, key, start, end)) return false;
+    detail::skipWhitespace(json, start, end);
+    while (end > start && std::isspace(static_cast<unsigned char>(json[end - 1]))) --end;
+    if (start >= end) return false;
+    const char* first = json.data() + start;
+    const char* last = json.data() + end;
+    const auto result = std::from_chars(first, last, value);
+    return result.ec == std::errc{} && result.ptr == last;
 }
 
 inline bool extractJsonBoolValue(const std::string& json, const std::string& key, bool fallback = false) {

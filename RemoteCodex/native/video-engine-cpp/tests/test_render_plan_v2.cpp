@@ -21,6 +21,7 @@
 #include "velox/services/file_utils.hpp"
 #include "velox/services/io_counters.hpp"
 #include "velox/services/media_probe.hpp"
+#include "json_utils.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -148,6 +149,15 @@ void testParserUnit(const fs::path& clipA, const fs::path& clipB,
                     const fs::path& audio) {
     std::cerr << "── parser unit: int64 frames/us are the source of truth ──\n";
 
+    int64_t exact_integer = 0;
+    expect(velox::json::extractJsonInt64Value(
+               "{\"value\":9007199254740993}", "value", exact_integer) &&
+               exact_integer == 9'007'199'254'740'993LL,
+           "JSON int64 extraction preserves values beyond double precision");
+    expect(!velox::json::extractJsonInt64Value(
+               "{\"value\":1.5}", "value", exact_integer),
+           "JSON int64 extraction rejects fractional values");
+
     const std::string valid = v2Envelope("v2-unit", "/tmp/v2-unit-out.mp4",
                                          clipA.string(), clipB.string(),
                                          audio.string());
@@ -229,6 +239,18 @@ void testParserUnit(const fs::path& clipA, const fs::path& clipB,
         audio.string(), "FINAL_AUDIO_COPY", ",\"duration_seconds\":0.8");
     expect(!parseRenderPlan(floatSegment).has_value(),
            "V2 segment carrying float duration_seconds fails closed");
+
+    std::string fractionalDuration = v2Envelope(
+        "v2-fractional", "/tmp/v2-fractional.mp4", clipA.string(),
+        clipB.string(), audio.string());
+    const auto durationPosition = fractionalDuration.find("\"duration_us\":1600000");
+    if (durationPosition != std::string::npos) {
+        fractionalDuration.replace(durationPosition,
+                                   std::string("\"duration_us\":1600000").size(),
+                                   "\"duration_us\":1600000.5");
+    }
+    expect(!parseRenderPlan(fractionalDuration).has_value(),
+           "fractional duration_us is rejected at the V2 boundary");
 
     std::cerr << "── parser unit: non-contiguous placement rejected ──\n";
     // A copy-only packet pipeline appends segments sequentially; a gap in

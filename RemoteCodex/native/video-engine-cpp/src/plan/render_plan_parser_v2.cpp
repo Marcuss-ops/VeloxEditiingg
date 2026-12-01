@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -65,14 +66,11 @@ std::unordered_map<std::string, CertifiedAsset> parseAssetCertificates(
         asset.mime = ju::extractJsonStringValue(object, "mime");
         asset.profile_id = ju::extractJsonStringValue(object, "profile_id");
         asset.timeline_sha256 = ju::extractJsonStringValue(object, "timeline_sha256");
-        asset.duration_us = static_cast<int64_t>(
-            ju::extractJsonNumberValue(object, "duration_us", 0.0));
-        asset.frame_count = static_cast<int64_t>(
-            ju::extractJsonNumberValue(object, "frame_count", 0.0));
-        asset.timeline_revision = static_cast<int64_t>(
-            ju::extractJsonNumberValue(object, "timeline_revision", 0.0));
-        asset.timeline_start_frame = static_cast<int64_t>(
-            ju::extractJsonNumberValue(object, "timeline_start_frame", -1.0));
+        ju::extractJsonInt64Value(object, "duration_us", asset.duration_us);
+        ju::extractJsonInt64Value(object, "frame_count", asset.frame_count);
+        ju::extractJsonInt64Value(object, "timeline_revision", asset.timeline_revision);
+        asset.timeline_start_frame = -1;
+        ju::extractJsonInt64Value(object, "timeline_start_frame", asset.timeline_start_frame);
         asset.first_frame_keyframe = ju::hasJsonKey(object, "first_frame_keyframe") &&
             ju::extractJsonBoolValue(object, "first_frame_keyframe");
         asset.closed_gop = ju::hasJsonKey(object, "closed_gop") &&
@@ -122,10 +120,29 @@ std::optional<RenderPlan> parseRenderPlanV2(
         std::cerr << "errore: CompiledRenderPlanV2 requires an output block\n";
         return std::nullopt;
     }
-    plan.canvas.width = static_cast<int>(ju::extractJsonNumberValue(outputBlock, "width", 0.0));
-    plan.canvas.height = static_cast<int>(ju::extractJsonNumberValue(outputBlock, "height", 0.0));
-    plan.canvas.fps_num = static_cast<int>(ju::extractJsonNumberValue(outputBlock, "fps_num", 0.0));
-    plan.canvas.fps_den = static_cast<int>(ju::extractJsonNumberValue(outputBlock, "fps_den", 0.0));
+    int64_t width = 0;
+    int64_t height = 0;
+    int64_t fps_num = 0;
+    int64_t fps_den = 0;
+    if (!ju::extractJsonInt64Value(outputBlock, "width", width) ||
+        !ju::extractJsonInt64Value(outputBlock, "height", height) ||
+        !ju::extractJsonInt64Value(outputBlock, "fps_num", fps_num) ||
+        !ju::extractJsonInt64Value(outputBlock, "fps_den", fps_den) ||
+        width < std::numeric_limits<int>::min() ||
+        height < std::numeric_limits<int>::min() ||
+        fps_num < std::numeric_limits<int>::min() ||
+        fps_den < std::numeric_limits<int>::min() ||
+        width > std::numeric_limits<int>::max() ||
+        height > std::numeric_limits<int>::max() ||
+        fps_num > std::numeric_limits<int>::max() ||
+        fps_den > std::numeric_limits<int>::max()) {
+        std::cerr << "errore: CompiledRenderPlanV2 output dimensions and frame rate must be integers\n";
+        return std::nullopt;
+    }
+    plan.canvas.width = static_cast<int>(width);
+    plan.canvas.height = static_cast<int>(height);
+    plan.canvas.fps_num = static_cast<int>(fps_num);
+    plan.canvas.fps_den = static_cast<int>(fps_den);
     if (plan.canvas.width <= 0 || plan.canvas.height <= 0 ||
         plan.canvas.fps_num <= 0 || plan.canvas.fps_den <= 0) {
         std::cerr << "errore: CompiledRenderPlanV2 output must carry positive "
@@ -161,12 +178,19 @@ std::optional<RenderPlan> parseRenderPlanV2(
     const bool canonical_output = output_profile.has_value();
     const std::string timeline_sha256 = ju::extractJsonStringValue(
         jsonStr, "timeline_sha256");
-    const int64_t timeline_revision = static_cast<int64_t>(
-        ju::extractJsonNumberValue(jsonStr, "timeline_revision", 0.0));
+    int64_t timeline_revision = 0;
+    if (ju::hasJsonKey(jsonStr, "timeline_revision") &&
+        !ju::extractJsonInt64Value(jsonStr, "timeline_revision", timeline_revision)) {
+        std::cerr << "errore: CompiledRenderPlanV2 timeline_revision must be an integer\n";
+        return std::nullopt;
+    }
     const auto certified_assets = parseAssetCertificates(jsonStr);
 
-    const int64_t duration_us = static_cast<int64_t>(
-        ju::extractJsonNumberValue(jsonStr, "duration_us", 0.0));
+    int64_t duration_us = 0;
+    if (!ju::extractJsonInt64Value(jsonStr, "duration_us", duration_us)) {
+        std::cerr << "errore: CompiledRenderPlanV2 requires integer duration_us\n";
+        return std::nullopt;
+    }
     if (duration_us <= 0) {
         std::cerr << "errore: CompiledRenderPlanV2 requires positive duration_us\n";
         return std::nullopt;
@@ -242,14 +266,13 @@ std::optional<RenderPlan> parseRenderPlanV2(
         }
         TimelineItem item;
         item.scene_id = ju::extractJsonStringValue(segmentStr, "segment_id");
-        item.timeline_start_frame = static_cast<int64_t>(
-            ju::extractJsonNumberValue(segmentStr, "timeline_start_frame", -1.0));
-        item.frame_count = static_cast<int64_t>(
-            ju::extractJsonNumberValue(segmentStr, "frame_count", 0.0));
-        item.source_in_us = static_cast<int64_t>(
-            ju::extractJsonNumberValue(segmentStr, "source_in_us", -1.0));
-        item.source_duration_us = static_cast<int64_t>(
-            ju::extractJsonNumberValue(segmentStr, "source_duration_us", 0.0));
+        if (!ju::extractJsonInt64Value(segmentStr, "timeline_start_frame", item.timeline_start_frame) ||
+            !ju::extractJsonInt64Value(segmentStr, "frame_count", item.frame_count) ||
+            !ju::extractJsonInt64Value(segmentStr, "source_in_us", item.source_in_us) ||
+            !ju::extractJsonInt64Value(segmentStr, "source_duration_us", item.source_duration_us)) {
+            std::cerr << "errore: CompiledRenderPlanV2 segment timing fields must be integers\n";
+            return std::nullopt;
+        }
         const std::string assetId = ju::extractJsonStringValue(segmentStr, "asset_id");
         if (item.timeline_start_frame < 0 || item.frame_count <= 0 ||
             item.source_in_us < 0 || item.source_duration_us <= 0 || assetId.empty()) {
@@ -337,8 +360,11 @@ std::optional<RenderPlan> parseRenderPlanV2(
             return std::nullopt;
         }
         const std::string assetId = ju::extractJsonStringValue(audioBlock, "asset_id");
-        const int64_t audioDurationUS = static_cast<int64_t>(
-            ju::extractJsonNumberValue(audioBlock, "duration_us", 0.0));
+        int64_t audioDurationUS = 0;
+        if (!ju::extractJsonInt64Value(audioBlock, "duration_us", audioDurationUS)) {
+            std::cerr << "errore: CompiledRenderPlanV2 final_audio duration_us must be an integer\n";
+            return std::nullopt;
+        }
         const std::string* path = bindingPathFor(bindingPaths, assetId);
         if (assetId.empty() || path == nullptr || path->empty() || audioDurationUS <= 0) {
             std::cerr << "errore: CompiledRenderPlanV2 final_audio requires "
