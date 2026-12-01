@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace velox::plan::detail {
@@ -52,8 +53,9 @@ bool canonicalPacketCopyOutput(
         ju::extractJsonNumberValue(output, "time_base_den") == profile.time_base_den;
 }
 
-std::vector<CertifiedAsset> parseAssetCertificates(const std::string& json) {
-    std::vector<CertifiedAsset> assets;
+std::unordered_map<std::string, CertifiedAsset> parseAssetCertificates(
+    const std::string& json) {
+    std::unordered_map<std::string, CertifiedAsset> assets;
     const auto block = ju::extractArrayBlock(json, "assets");
     for (const auto& object : ju::splitTopLevelObjects(block)) {
         CertifiedAsset asset;
@@ -75,17 +77,18 @@ std::vector<CertifiedAsset> parseAssetCertificates(const std::string& json) {
             ju::extractJsonBoolValue(object, "first_frame_keyframe");
         asset.closed_gop = ju::hasJsonKey(object, "closed_gop") &&
             ju::extractJsonBoolValue(object, "closed_gop");
-        if (!asset.asset_id.empty()) assets.push_back(std::move(asset));
+        if (!asset.asset_id.empty()) {
+            assets.try_emplace(asset.asset_id, std::move(asset));
+        }
     }
     return assets;
 }
 
-const CertifiedAsset* findAsset(const std::vector<CertifiedAsset>& assets,
+const CertifiedAsset* findAsset(
+                                const std::unordered_map<std::string, CertifiedAsset>& assets,
                                 const std::string& asset_id) {
-    for (const auto& asset : assets) {
-        if (asset.asset_id == asset_id) return &asset;
-    }
-    return nullptr;
+    const auto it = assets.find(asset_id);
+    return it == assets.end() ? nullptr : &it->second;
 }
 
 bool certifiedVideoAsset(const CertifiedAsset* asset,
