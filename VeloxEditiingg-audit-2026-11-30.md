@@ -74,9 +74,12 @@ I test mirati Master e Producer per le modifiche sopra passano. `make
 verify-fast` passa nel Producer; `make verify-main` e `make verify-agent`
 restano limitati da failure preesistenti di ambiente/fixture non appartenenti
 ai package modificati (media fixture mancante, `libcuda.so.1` e `mediasampler`).
-Una richiesta HTTP GET di sola lettura al Master `51.91.11.36:8000` del
-2026-12-01 ha restituito `403 public access forbidden` con indicazione che il
-Master è raggiungibile solo dalla rete privata InstaEdit/VPN o da IP autorizzati;
-non è stato tentato alcun bypass. Non sono stati eseguiti deployment, query al
-worker, accessi VPN o benchmark 2→5→10; il goal tecnico rimane aperto fino alle
-verifiche elencate e all’accesso autorizzato alla rete privata.
+
+### Deploy worker canary — 2026-12-01
+
+- La workflow [Worker image release](https://github.com/Marcuss-ops/VeloxEditiingg/actions/runs/46661138670) è conclusa con successo sul commit `67306dcdfa08`; test race, build/push, firma, digest verification e certificazione risultano verdi. Digest pubblicato: `ghcr.io/marcuss-ops/velox-worker@sha256:5d16df0da819e14c0c1758fb99dc83db006a87b1ce367fbc1b09ecb8fe99c80f`.
+- `fleetctl status` ha mostrato un solo worker connesso: `host_57_129_132_133` (`velox_worker_57_129_132_133`), inizialmente `HEALTHY`, `0/4` job, digest precedente `cced632b…`. `fleetctl update` tramite l’API locale autorizzata del Master ha restituito `SUCCEEDED` (`operation_id=1961992d-9280-403a-a17a-5873c3878a04`). `fleetctl inspect` dopo il deploy conferma `CONNECTED`, `HEALTHY`, `0/4` e `digest_match=true` sul digest nuovo.
+- Lo smoke Level-D successivo è fallito (`operation_id=eb93f982-4b14-41ec-8e55-ebc7967e7c05`) durante il download dell’asset: HTTP 404. La riga Master per l’asset `e03b99c8d0c6…` è `READY`/`local`, ma il file indicato da `storage_key` manca nel container `velox-server`; la directory `storage/assets` contiene zero file. La sorgente `drive_deferred` punta inoltre a un file Drive il cui metadata GET restituisce 404. Lo stesso asset ha avuto smoke 404 il 28 e 30 novembre, prima di questo deploy; è quindi un problema preesistente del dato sorgente, non evidenza che l’immagine abbia fallito il bootstrap.
+- Il canary resta connesso e sano; non ho aggiornato altri worker. Al momento non risultano altri worker connessi e nessun job reale è riuscito dopo questo deploy. Smoke valido e primo job riuscito restano gate necessari prima di dichiarare completato il rollout.
+
+La richiesta HTTP pubblica al Master `51.91.11.36:8000` continua a restituire `403 public access forbidden`; le verifiche di rollout sono state eseguite dal canale locale autorizzato del Master, senza stampare o inserire nel payload il token di servizio. Il benchmark produttivo 2→5→10 lingue e le altre prove E2E della tabella restano aperti.
