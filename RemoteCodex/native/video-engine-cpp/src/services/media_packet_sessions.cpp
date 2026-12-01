@@ -358,12 +358,12 @@ bool InputSession::sourceWindowStartsOnKeyframe(int input_stream_index,
     return found;
 }
 
-bool InputSessionRegistry::preopenAsync(OpenRequest request) {
+void InputSessionRegistry::preopenAsync(OpenRequest request) {
     constexpr std::size_t k_open_workers = 2;
     const std::string key = request.path.lexically_normal().string();
-    if (pending_opens_.find(key) != pending_opens_.end()) return true;
+    if (pending_opens_.find(key) != pending_opens_.end()) return;
     auto existing = sessions_.find(key);
-    if (existing != sessions_.end() && existing->second->demuxer().isOpen()) return true;
+    if (existing != sessions_.end() && existing->second->demuxer().isOpen()) return;
     // Reuse a tiny attempt-scoped pool: look-ahead can overlap video and
     // audio opens without creating a thread per path or joining at a segment
     // boundary. The registry drains queued opens before the pool is destroyed.
@@ -389,7 +389,6 @@ bool InputSessionRegistry::preopenAsync(OpenRequest request) {
         open_tasks_.push_back(OpenTask{std::move(request), session_ptr, std::move(state)});
     }
     open_ready_.notify_one();
-    return true;
 }
 
 } // namespace velox::media::packet
