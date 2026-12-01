@@ -307,6 +307,31 @@ func (w *Worker) resolveVerifiedAssetReference(ctx context.Context, reference st
 	if metadata.ID == "" {
 		metadata.ID = assetID
 	}
+	if metadata.Kind == "" {
+		metadata.Kind = refKind
+	}
+	return w.resolveVerifiedAssetReferenceParsed(ctx, reference, assetID, refKind, metadata, field)
+}
+
+// resolveVerifiedAssetReferenceWithMetadata keeps typed callers on the same
+// canonical scheme, integrity, cache and download path without manufacturing
+// a generic JSON envelope and metadata index for a single already-typed asset.
+func (w *Worker) resolveVerifiedAssetReferenceWithMetadata(ctx context.Context, reference string, metadata assetMetadata, field string) (string, error) {
+	assetID, refKind, bridged := parseVeloxAssetReference(reference)
+	if !bridged {
+		return "", fmt.Errorf("common asset resolver: %s: raw URL or local path rejected; use velox-asset:// (local) or velox-drive:// (deferred Drive)", field)
+	}
+	if !validAssetReferenceID(assetID) {
+		return "", fmt.Errorf("common asset resolver: %s: invalid velox asset reference", field)
+	}
+	return w.resolveVerifiedAssetReferenceParsed(ctx, reference, assetID, refKind, metadata, field)
+}
+
+func (w *Worker) resolveVerifiedAssetReferenceParsed(ctx context.Context, reference, assetID string,
+	refKind assetref.RefKind, metadata assetMetadata, field string) (string, error) {
+	if metadata.ID == "" {
+		metadata.ID = assetID
+	}
 	// The self-sufficient wire scheme is the kind authority. Index
 	// metadata (from manifest declarations) may carry a kind for the
 	// same reference; it is consistent by construction today but kept

@@ -18,13 +18,12 @@ import (
 )
 
 // resolveCompiledRenderPlanAssets is an adapter/orchestrator around the
-// existing common asset resolver. It deliberately does not download bytes or
-// write cache rows itself: resolveCommonAssetPayload owns that verified path.
+// canonical common asset resolver. It deliberately does not download bytes or
+// write cache rows itself: resolveVerifiedAssetReference owns that verified path.
 //
-// The synthetic payload exists only in memory so the common resolver can
-// consume the typed V2 references. Local paths returned by that resolver are
-// projected into runtimeassets.Bindings and never written back into the
-// canonical CompiledRenderPlanV2 JSON.
+// V2 references are already typed, so this adapter uses the common resolver's
+// typed single-reference entry point. Local paths are projected into
+// runtimeassets.Bindings and never written back into the canonical plan JSON.
 func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID string, payload map[string]interface{}) (runtimeassets.Bindings, error) {
 	if payload == nil {
 		return nil, fmt.Errorf("compiled render plan v2: payload is required")
@@ -65,9 +64,9 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 			})
 		}
 	}
-	assetEnvelopes := make([]interface{}, 0, len(planAssets))
 	assetCacheKeys := make([]string, 0, len(planAssets))
 	sourceURLs := make([]string, 0, len(planAssets))
+	assetReferences := make([]string, 0, len(planAssets))
 	seenIdentities := make(map[string]string, len(planAssets))
 	runtimeDriveIDs := compiledRuntimeDriveFileIDs(payload["runtime_assets"])
 	runtimeDriveSources := compiledRuntimeDriveSourceURIs(payload["runtime_assets"])
@@ -114,22 +113,14 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 		}
 		assetCacheKeys = append(assetCacheKeys, identity)
 		sourceURLs = append(sourceURLs, sourceURL)
-		assetEnvelopes = append(assetEnvelopes, map[string]interface{}{
-			"asset_id":   identity,
-			"uri":        uri,
-			"kind":       asset.Kind,
-			"sha256":     asset.SHA256,
-			"size_bytes": asset.SizeBytes,
-		})
+		assetReferences = append(assetReferences, uri)
 	}
-	// The common resolver walks slices serially. Resolve each plan item through
-	// that same resolver concurrently so the downloader's bounded pool is
-	// actually used for V2 plans. The manager still coalesces duplicate keys;
-	// the result slice remains ordered and every item keeps the same validation
-	// and integrity-verification path as before.
+	// Resolve typed plan items through the common single-reference path with a
+	// fixed worker pool. This avoids generic envelope maps while keeping
+	// validation, cache coalescing and integrity verification centralized.
 	resolveCtx, cancelResolves := context.WithCancel(ctx)
 	defer cancelResolves()
-	resolvedAssets := make([]interface{}, len(assetEnvelopes))
+	resolvedAssets := make([]string, len(planAssets))
 	sparseBindings := make(runtimeassets.Bindings)
 	var sparseMu sync.Mutex
 	keepSparse := false
@@ -143,7 +134,7 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 	var errMu sync.Mutex
 	var firstErr error
 	const maxConcurrentResolves = 8
-	workerCount := min(maxConcurrentResolves, len(assetEnvelopes))
+	workerCount := min(maxConcurrentResolves, len(planAssets))
 	jobs := make(chan int)
 	for worker := 0; worker < workerCount; worker++ {
 		wg.Add(1)
@@ -167,9 +158,16 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 					sparseMu.Unlock()
 					continue
 				}
-				resolvedPayload, resolveErr := w.resolveCommonAssetPayloadMutable(resolveCtx, map[string]interface{}{
-					"assets": []interface{}{assetEnvelopes[index]},
-				})
+				asset := planAssets[index]
+				reference := assetReferences[index]
+				metadata := assetMetadata{}
+				if asset.SHA256 != "" && asset.SizeBytes > 0 {
+					metadata.SHA256 = asset.SHA256
+					metadata.SizeBytes = asset.SizeBytes
+				}
+				resolvedPath, resolveErr := w.resolveVerifiedAssetReferenceWithMetadata(
+					withCacheAccessContext(resolveCtx, "", cacheRole("assets[0].uri")),
+					reference, metadata, "assets[0].uri")
 				if resolveErr != nil {
 					errMu.Lock()
 					if firstErr == nil {
@@ -179,21 +177,11 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 					errMu.Unlock()
 					return
 				}
-				items, ok := resolvedPayload["assets"].([]interface{})
-				if !ok || len(items) != 1 {
-					errMu.Lock()
-					if firstErr == nil {
-						firstErr = fmt.Errorf("asset %d: resolver returned invalid result", index)
-						cancelResolves()
-					}
-					errMu.Unlock()
-					return
-				}
-				resolvedAssets[index] = items[0]
+				resolvedAssets[index] = resolvedPath
 			}
 		}()
 	}
-	for index := range assetEnvelopes {
+	for index := range planAssets {
 		select {
 		case jobs <- index:
 		case <-resolveCtx.Done():
@@ -217,12 +205,8 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 			bindings[asset.AssetID] = binding
 			continue
 		}
-		resolved, ok := resolvedAssets[index].(map[string]interface{})
-		if !ok {
-			return nil, fmt.Errorf("compiled render plan v2: resolved assets[%d] is %T, want object", index, resolvedAssets[index])
-		}
-		path, ok := resolved["uri"].(string)
-		if !ok || strings.TrimSpace(path) == "" || strings.HasPrefix(path, "velox-") {
+		path := resolvedAssets[index]
+		if strings.TrimSpace(path) == "" || strings.HasPrefix(path, "velox-") {
 			return nil, fmt.Errorf("compiled render plan v2: assets[%d] did not resolve to a local path", index)
 		}
 		info, err := os.Stat(path)
@@ -232,14 +216,8 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 			}
 			return nil, fmt.Errorf("compiled render plan v2: assets[%d] local path invalid: %w", index, err)
 		}
-		sha := asset.SHA256
-		if resolvedSHA, ok := resolved["sha256"].(string); ok && strings.TrimSpace(resolvedSHA) != "" {
-			sha = strings.TrimPrefix(strings.TrimSpace(resolvedSHA), "sha256:")
-		}
+		sha := strings.TrimPrefix(strings.TrimSpace(asset.SHA256), "sha256:")
 		size := asset.SizeBytes
-		if resolvedSize, ok := resolved["size_bytes"].(float64); ok && resolvedSize > 0 {
-			size = int64(resolvedSize)
-		}
 		if info.Size() > 0 {
 			size = info.Size()
 		}
