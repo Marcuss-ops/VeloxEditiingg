@@ -207,6 +207,34 @@ func findInternalRoot(t *testing.T) string {
 	return ""
 }
 
+func assertAllowlistMatches(t *testing.T, root, name string, entries map[string]bool, pattern *regexp.Regexp) {
+	t.Helper()
+	for rel, allowed := range entries {
+		if !allowed {
+			continue
+		}
+		path := filepath.Join(root, rel)
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("%s exemption %q is stale: read failed: %v", name, rel, err)
+			continue
+		}
+		if !pattern.Match(stripGoComments(source)) {
+			t.Errorf("%s exemption %q is stale: the guarded pattern no longer matches", name, rel)
+		}
+	}
+}
+
+// TestAuditAllowlistEntriesMatch prevents ghost files and exemptions that
+// silently stopped protecting a live SQL fragment. Every allowlist entry
+// must exist and still contain the exact pattern the scanner skips.
+func TestAuditAllowlistEntriesMatch(t *testing.T) {
+	root := findInternalRoot(t)
+	assertAllowlistMatches(t, root, "SUCCEEDED writer", allowedWriters, forbiddenSUCCEEDEDWrite)
+	assertAllowlistMatches(t, root, "SUCCEEDED test fixture", allowedTestFiles, forbiddenSUCCEEDEDWrite)
+	assertAllowlistMatches(t, root, "job_attempts fixture", allowedJobAttemptsLegacyWriters, forbiddenJobAttemptsWrite)
+}
+
 func TestArtifactsProductionHasNoDatabaseOwnership(t *testing.T) {
 	root := findInternalRoot(t)
 	artifactsDir := filepath.Join(root, "internal", "artifacts")
