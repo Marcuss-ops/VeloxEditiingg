@@ -70,13 +70,13 @@ type rangeReader struct {
 	integrity   *contract.VideoSourceChunksV1
 	chunkFile   *os.File
 	blockBuffer []byte
-	verified    map[int64]bool
 	ctx         context.Context
 	client      *http.Client
 	url         string
 	size        int64
 	downloaded  int64
 	limit       int64
+	verified    [contract.VideoSourceMaxChunks / 64]uint64
 }
 
 func (r *rangeReader) readRemoteAt(offset int64, buf []byte) (int, error) {

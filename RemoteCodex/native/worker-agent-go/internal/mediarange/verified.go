@@ -46,7 +46,8 @@ func (r *rangeReader) ensureVerifiedRange(offset, length int64) error {
 	first, last := offset/contract.VideoSourceChunkSize,
 		(offset+length-1)/contract.VideoSourceChunkSize
 	for chunk := first; chunk <= last; chunk++ {
-		if r.verified[chunk] {
+		word, bit := uint64(chunk)/64, uint64(chunk)%64
+		if r.verified[word]&(uint64(1)<<bit) != 0 {
 			continue
 		}
 		start := chunk * contract.VideoSourceChunkSize
@@ -79,7 +80,7 @@ func (r *rangeReader) ensureVerifiedRange(offset, length int64) error {
 		if _, err := r.chunkFile.WriteAt(data, start); err != nil {
 			return err
 		}
-		r.verified[chunk] = true
+		r.verified[word] |= uint64(1) << bit
 	}
 	return nil
 }
@@ -109,6 +110,5 @@ func (r *rangeReader) enableIntegrity(proof *contract.VideoSourceChunksV1, direc
 	r.integrity = proof
 	r.chunkFile = cache
 	r.blockBuffer = make([]byte, contract.VideoSourceChunkSize)
-	r.verified = make(map[int64]bool)
 	return func() { cache.Close(); os.Remove(cache.Name()) }, nil
 }
