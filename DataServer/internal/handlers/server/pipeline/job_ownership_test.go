@@ -17,7 +17,6 @@ import (
 	"velox-server/internal/forwardingcontract"
 	"velox-server/internal/forwardingstore"
 	"velox-server/internal/jobs/enqueue"
-	"velox-server/internal/pipelineruns"
 	"velox-server/internal/store"
 )
 
@@ -170,65 +169,6 @@ func assertIndistinguishableJobNotFound(t *testing.T, firstStatus int, firstBody
 	}
 	if firstBody["message"] != secondBody["message"] {
 		t.Fatalf("cross-client and missing messages differ: %v vs %v", firstBody["message"], secondBody["message"])
-	}
-}
-
-func TestPipelineRunStatus_M2MOwnershipUsesIndistinguishable404(t *testing.T) {
-	db, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "velox.db"))
-	if err != nil {
-		t.Fatalf("sqlite store: %v", err)
-	}
-	ctx := context.Background()
-	if _, err := db.Forwarding().InsertCreatorForwarding(ctx, &forwardingcontract.CreatorForwarding{
-		ForwardingID:     "cf-pipeline-owned",
-		ExternalClientID: "client-a",
-		SourceProvider:   "remote_engine",
-		SourceJobID:      "remote-owned",
-		TargetExecutorID: JobSubmitTargetExecutorID,
-		Status:           string(forwardingcontract.CFStatusPending),
-	}); err != nil {
-		t.Fatalf("insert forwarding: %v", err)
-	}
-	if _, err := db.InsertPipelineRun(ctx, &pipelineruns.PipelineRun{
-		ID:                   "run-owned-by-client-a",
-		RequestID:            "request-owned-by-client-a",
-		IdempotencyKey:       "idem-pipeline-owned",
-		Status:               pipelineruns.StatusRemoteQueued,
-		ForwardingID:         "cf-pipeline-owned",
-		RemoteProvider:       "remote_engine",
-		RemoteJobID:          "remote-owned",
-		RequestedPayloadJSON: "{}",
-	}); err != nil {
-		t.Fatalf("insert pipeline run: %v", err)
-	}
-
-	h := &Handlers{store: db}
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.GET("/api/v1/pipeline-runs/:id", func(c *gin.Context) {
-		c.Set(m2mCtxKeyClientID, c.GetHeader("X-Test-M2M-Client"))
-		h.PipelineRunStatus()(c)
-	})
-	request := func(clientID, runID string) (int, map[string]any) {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/pipeline-runs/"+runID, nil)
-		req.Header.Set("X-Test-M2M-Client", clientID)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		var body map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-			t.Fatalf("decode pipeline response: %v; body=%s", err, w.Body.String())
-		}
-		return w.Code, body
-	}
-	ownerStatus, ownerBody := request("client-a", "run-owned-by-client-a")
-	if ownerStatus != http.StatusOK || ownerBody["id"] != "run-owned-by-client-a" {
-		t.Fatalf("owner status/body = %d/%v, want 200/run-owned-by-client-a", ownerStatus, ownerBody)
-	}
-	otherStatus, otherBody := request("client-b", "run-owned-by-client-a")
-	missingStatus, missingBody := request("client-b", "run-does-not-exist")
-	if otherStatus != http.StatusNotFound || missingStatus != http.StatusNotFound || otherBody["error"] != missingBody["error"] {
-		t.Fatalf("cross-client/missing = %d/%v and %d/%v, want indistinguishable 404", otherStatus, otherBody, missingStatus, missingBody)
 	}
 }
 

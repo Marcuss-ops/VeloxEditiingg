@@ -37,16 +37,6 @@
 //	forwarding.go      — forwardPipelineResultToWorker + firstStringResolver.
 //	logging.go (this)  — package doc + package-internal [PIPELINE]
 //	                     logger (pipelineLog).
-//	pipeline_create.go     — CreatePipelineRun handler
-//	                         (request-shape mapper).
-//	pipeline_run_status.go — PipelineRunStatus handler.
-//	pipeline_run_actions.go    — lookupPipelineRun + CancelPipelineRun +
-//	                             errPipelineRunNotFound (shared run plumbing).
-//	pipeline_run_submit.go     — RetryPipelineRun (submit phase).
-//	pipeline_run_progress.go   — PipelineRunTimeline + eventTimestamp
-//	                             (advancement phase).
-//	pipeline_run_completion.go — PipelineRunArtifacts + PipelineRunDeliveries
-//	                             (completion phase).
 package pipeline
 
 import (
