@@ -372,7 +372,6 @@ int main(int argc, char** argv) {
                    repeatResult.audio_packets == result.audio_packets &&
                    repeatResult.duration_us == result.duration_us &&
                    repeatResult.max_buffered_packets == result.max_buffered_packets &&
-                   repeatResult.packet_heap_allocations == result.packet_heap_allocations &&
                    repeatResult.global_sort_ms == result.global_sort_ms &&
                    repeatInspected.video_packets == inspected.video_packets &&
                    repeatInspected.audio_packets == inspected.audio_packets,

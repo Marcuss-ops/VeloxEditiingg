@@ -311,8 +311,6 @@ int main() {
     expect(muxResult.audio_packets > 0, "packet mux writes audio packets");
     expect(muxResult.max_buffered_packets >= 1 && muxResult.max_buffered_packets <= 2,
            "canonical mux reports bounded packet buffering");
-    expect(muxResult.packet_heap_allocations == 0,
-           "canonical mux reports no per-packet heap slot allocations");
     expect(muxResult.global_sort_ms == 0,
            "canonical mux reports no global packet sort");
     expect(fs::exists(output), "packet mux publishes the output atomically");
@@ -348,7 +346,6 @@ int main() {
            "repeated bounded mux request succeeds deterministically");
     const auto deterministicPackets = inspectPackets(deterministicOutput);
     expect(deterministicResult.max_buffered_packets == muxResult.max_buffered_packets &&
-               deterministicResult.packet_heap_allocations == muxResult.packet_heap_allocations &&
                deterministicResult.global_sort_ms == muxResult.global_sort_ms &&
                deterministicResult.video_packets == muxResult.video_packets &&
                deterministicResult.audio_packets == muxResult.audio_packets &&

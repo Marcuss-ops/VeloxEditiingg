@@ -317,11 +317,9 @@ void checkOutput(const fs::path& output,
     expect(result.output_size_bytes > 0, label + ": mux reports a non-empty output");
     expect(fs::file_size(output) == result.output_size_bytes,
            label + ": published file size matches the sink size");
-    expect(result.max_buffered_packets >= 1 && result.max_buffered_packets <= 4,
-           label + ": bounded mux buffers at most 4 packets (actual=" +
+    expect(result.max_buffered_packets >= 1 && result.max_buffered_packets <= 2,
+           label + ": bounded mux buffers at most 2 packets (actual=" +
                std::to_string(result.max_buffered_packets) + ")");
-    expect(result.packet_heap_allocations == 0,
-           label + ": bounded mux allocates no per-packet heap objects");
     expect(result.global_sort_ms == 0,
            label + ": bounded mux performs no global packet sort");
     expect(!result.backward_seek_seen || !result.sha256_valid,

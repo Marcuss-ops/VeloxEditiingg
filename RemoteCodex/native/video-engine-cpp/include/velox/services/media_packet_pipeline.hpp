@@ -90,11 +90,10 @@ struct CopyOnlyMuxResult {
     // bytes. Both are zero on a clean append-only write.
     int64_t backward_seek_count{0};
     int64_t backward_seek_bytes{0};
-    // Certified bounded-path telemetry. The canonical mux uses two reusable
-    // pending slots (video and audio), performs no global sort, and never
-    // allocates a heap packet slot per packet.
+    // Certified bounded-path telemetry. The canonical mux uses one reusable
+    // pending slot per cursor (video and optional audio) and performs no
+    // global sort. Heap allocation counts are not measured here.
     int64_t max_buffered_packets{0};
-    int64_t packet_heap_allocations{0};
     int64_t global_sort_ms{0};
     // trailer_to_publish_us measures the time from av_write_trailer
     // completion to publishAtomic completion (fsync + rename + dir fsync).

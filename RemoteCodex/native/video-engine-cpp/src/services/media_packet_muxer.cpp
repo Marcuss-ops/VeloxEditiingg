@@ -488,6 +488,8 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
     packet::TimestampState audioState;
     packet::AudioTimelineCursor audio(std::move(audioSegments), audioState);
     if (!video.prime(error) || !audio.prime(error)) return fail(result, error);
+    int64_t maxBufferedPackets = static_cast<int64_t>(video.hasPacket()) +
+        static_cast<int64_t>(audio.hasPacket());
     while (video.hasPacket() || audio.hasPacket()) {
         const bool takeVideo = !audio.hasPacket() ||
             (video.hasPacket() && video.current().sort_dts <= audio.current().sort_dts);
@@ -500,6 +502,9 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
             ++result->audio_packets;
             if (!audio.advance(error)) return fail(result, error);
         }
+        maxBufferedPackets = std::max(maxBufferedPackets,
+            static_cast<int64_t>(video.hasPacket()) +
+                static_cast<int64_t>(audio.hasPacket()));
     }
     const bool needsAudio = plan.audio.has_value() || std::any_of(
         plan.segments.begin(), plan.segments.end(), [](const auto& segment) {
@@ -522,8 +527,7 @@ bool writeStreamingOutput(UniqueOutputContext& output, const PreparedCopyMuxPlan
     result->backward_seek_count = sinkResult.backward_seek_count;
     result->backward_seek_bytes = sinkResult.backward_seek_bytes;
     result->file_data_synced = sinkResult.file_data_synced;
-    result->max_buffered_packets = 1;
-    result->packet_heap_allocations = 0;
+    result->max_buffered_packets = maxBufferedPackets;
     result->global_sort_ms = 0;
     output->pb = nullptr;
     output.reset();
