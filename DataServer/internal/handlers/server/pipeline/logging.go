@@ -47,7 +47,6 @@
 //	                             (advancement phase).
 //	pipeline_run_completion.go — PipelineRunArtifacts + PipelineRunDeliveries
 //	                             (completion phase).
-//	pipeline_run_validator.go — ValidateCreateRequest + ValidationError.
 package pipeline
 
 import (
