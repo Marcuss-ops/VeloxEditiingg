@@ -37,3 +37,42 @@ Il full-module gate è passato su `311addc4` (`go vet ./...`, `go build ./...`,
 mirate successive sono annotate nelle righe interessate. Qualunque successiva
 rimozione di helper o simboli esportati deve passare nuovamente il gate
 full-module prima del push, come richiesto da `AGENTS.md`.
+
+## Addendum — Producer ↔ Master ↔ Remote Worker (2026-12-01)
+
+Verificato sul codice e sui test dopo i commit Master `d3e36e81` e `9fad4d91`
+e i commit Producer `f4669ec1e` e `59d8fe457`. I ticket aperti sono stati
+ricontrollati via GitHub il 2026-12-01; nessuna issue risulta creata oggi.
+
+| Area | Stato | Evidenza | Criterio ancora necessario |
+| --- | --- | --- | --- |
+| Receipt/consegna Drive | **Parziale: codice integrato, deploy non configurato/certificato** | Il Master espone URL Drive, file ID, SHA-256, dimensione e `delivery_status` solo dopo delivery verificata. Il Producer invia `delivery_plan` con il solo `destination_id`, attende `delivery_status=SUCCEEDED` e salta download/upload del file finale quando la receipt è verificata. OAuth/credenziali restano nel servizio Drive del Master; non vanno nel payload. `VELOX_FINAL_JOB_DRIVE_DESTINATION_ID` è vuota per default e non è stata trovata nei file di deploy del Producer. | Registrare/configurare una destinazione Drive valida sul Master, valorizzare l'ID opaco nel deployment Producer e verificare live receipt, hash e zero byte MP4 scaricati/ricaricati. Nessun token Instagram/Google nel payload. |
+| Queue telemetry/prefetch | **Fix sorgente pubblicato; evidenza produzione mancante** | `d3e36e81` limita la proiezione al FutureAssetPlan corrente e alla task identity, filtra progress stale, evita kind/state vuoti e distingue dimensione, byte rete/cache/duplicati e cancellazioni intenzionali. I test pipeline/store pertinenti passano. | Confrontare i contatori con trace reali, verificare che i job terminali siano stabili e zero entry ambigue nei job multilingua. |
+| CAS tra job/lingue | **Architettura predisposta; cache live non certificata** | Worker usa blob SHA-256 e `assetCacheDir` ricavata da cache/state/work dir; compose prevede mount persistente dello state. Nessun accesso Docker/SSH al worker 57 in questo follow-up, quindi mount effettivo, spazio, eviction e identità tra le 10 lingue non sono osservati. | Misurare cold/warm e asset invarianti su 2→5→10 lingue, con conteggi eviction e byte riutilizzati sul worker realmente deployato. |
+| PREPARE/FINALIZE | **Codice presente; capability non certificata live** | Master annuncia `overlay_projection_finalize` solo con dipendenze wired e worker connesso compatibile; Producer controlla capability prima del PREPARE split. Il toggle Producer rimane opt-in. | Verificare capability live e testare reservation, prefetch anticipato, replay, timeout, restart e cancellazione prima di abilitare il toggle in produzione. |
+| `worker_timing` | **Semantica null/zero corretta nel codice** | I campi senza evidenza restano null; gli zeri misurati restano zero. Master e Producer conservano la distinzione nella receipt. Test mirati passano. | Confrontare le fasi applicabili con trace live per copy-only, mixed e transcode; non dichiarare completezza telemetrica dal solo schema. |
+| Remote cancellation | **Propagazione persistente implementata; E2E non certificata** | `9fad4d91` persiste il cancel e accoda `cancel_job` al worker dell'ultimo tentativo, con riconciliazione se il job è già terminalmente cancellato; test di store/worker passano. | Cancellare un render attivo live, osservare ACK/termination del subprocess, rilascio risorse e nessun task orfano dopo reconnect. |
+| Stock/background | **Aperto** | La selezione stock certificata e le prepared windows esistono; non è stata effettuata in questo follow-up una certificazione live dei background plate `drive-background-01..04`, finestre stock non allineate o render da 20 minuti. | Ripristinare/verificare gli asset Drive mancanti, testare keyframe/profilo/packet-copy e certificare output audio-video sui casi lunghi. `background.mode=none` resta una scelta esplicita, non un fallback silenzioso. |
+
+### Stato issue GitHub
+
+- [#42](https://github.com/Marcuss-ops/VeloxEditiingg/issues/42) è stato
+  chiuso il 2026-12-01: `runtime_finalize.go` è 459 LOC; il test pipeline
+  passa (43,7 s) e `scripts/ci/check-loc-thresholds.sh` passa. Il primo run LOC
+  includeva un Markdown locale non tracciato, escluso temporaneamente e
+  ripristinato intatto durante la verifica.
+- [#40](https://github.com/Marcuss-ops/VeloxEditiingg/issues/40) resta aperto
+  soltanto per l'evidenza HTTP status/`Content-Range` su sorgente immutabile;
+  non è stata acquisita nuova evidenza di rete.
+- [#37](https://github.com/Marcuss-ops/VeloxEditiingg/issues/37) resta aperto
+  per benchmark di throughput, costo per video e confronto misurato storage/
+  capacità; il codice aggiornato non sostituisce queste misure.
+- [#8](https://github.com/Marcuss-ops/VeloxEditiingg/issues/8) è un workstream
+  legacy generale e non è chiudibile sulla base di questo follow-up.
+
+I test mirati Master e Producer per le modifiche sopra passano. `make
+verify-fast` passa nel Producer; `make verify-main` e `make verify-agent`
+restano limitati da failure preesistenti di ambiente/fixture non appartenenti
+ai package modificati (media fixture mancante, `libcuda.so.1` e `mediasampler`).
+Non sono stati eseguiti deployment, accessi live ai server o benchmark
+2→5→10; il goal tecnico rimane quindi aperto fino alle verifiche elencate.
