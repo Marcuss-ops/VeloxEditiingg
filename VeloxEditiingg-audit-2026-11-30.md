@@ -1,6 +1,6 @@
 # Audit tecnico e prestazionale — stato follow-up
 
-Aggiornamento: 2026-12-01, fino al commit `312a3b67`.
+Aggiornamento: 2026-12-01, fino al commit `6656b12c`.
 Ticket: [#44](https://github.com/Marcuss-ops/VeloxEditiingg/issues/44).
 
 Questo report registra lo stato verificato dei follow-up e separa i fix
@@ -14,7 +14,7 @@ soddisfatto per intero.
 | F08 — fault-injection mux | **Parziale / non giustificato** | F07 ha chiuso il difetto concreto di reinserimento in coda. Non è emerso un seam naturale per il test mux E2E. | Non introdurre seam artificiale. Riaprire se il test può attraversare il mux di produzione o se emerge un rischio residuo concreto. |
 | F09 — identità profili/executor | **Parziale** | `da564b95` centralizza placement e retry dell’assembly su `contract.VideoAssemblyCopyExecutorID`, incluso il parametro SQL; gli ID persistiti non sono stati riscritti. | Completare l’inventario/pin di rollout e confermare la compatibilità dei mapping LibAV specifici. Owner: pipeline/worker. |
 | F11 — risorse media | **Parziale** | `930e1c3b` rimuove il pending record dopo il successo. I benchmark in `docs/benchmarks/architecture-audit-2026-11-27.md` misurano il percorso copy-only e SQLite; non forniscono una misura rappresentativa di FD/memoria per tutti i workload media. | Misurare FD, memoria e tempi su workload rappresentativi prima di cambiare normalizzazione/lookup per-path. Owner: worker/media runtime. |
-| F12 — copie/path per segmento | **Aperto, evidenza insufficiente** | Il ticket non registra un fix o una misura conclusiva. | Tracciare copie e risoluzioni per segmento su workload rappresentativo; cambiare ownership/layout solo con misura e test di correttezza. Owner: worker/data plane. |
+| F12 — copie/path per segmento | **Chiuso** | Il percorso `validateBindings` verifica ogni dichiarazione/asset una volta, poi controlla i riferimenti dei segmenti via mappa; `marshalCopyOnlyWire` materializza la mappa path una volta dai binding. Nessuna copia di file o ri-hash per segmento. `6656b12c` aggiunge il benchmark di validazione per 194 segmenti che riusano un prepared asset, coerente con la dimensione osservata nei render production: 157.914–162.556 µs/op, 480 B/op, 2 allocazioni/op (cinque run da 2 s). Il test package passa. | Nessuno; non cambiare layout/ownership per questo percorso senza un nuovo profilo che indichi un hotspot. |
 | F13 — parsing JSON/envelope | **Parziale** | `b754784f` aggiunge decodifica `\\uXXXX` e surrogate UTF-8 nel parser nativo; i test controllano key/path Unicode, surrogate pair e rifiuto di surrogate isolati. `8f274f72` aggiunge `BenchmarkDecodeCompiledRenderPlanV2Payload`, che misura l’intero confine worker (hash envelope, strict decode, semantic e canonical validation): 36,2–39,0 µs/op, 11.183–11.186 B/op, 71 allocazioni/op su Haswell amd64, cinque run da 2 s. Non emerge un costo tale da giustificare un refactor senza prova di parse ripetuti per richiesta. | Completare la matrice di parità del parser C++ rispetto al JSON canonico prodotto dal worker Go, includendo duplicate key, escapes e tipi numerici. Owner: native bindings/worker. |
 | F14 — envelope non-V2 | **Chiuso** | Il contratto condiviso tratta l’assenza di entrambi i campi V2 come payload legacy (`nil, nil`) e rifiuta envelope V2 parziali/malformati. `312a3b67` aggiunge test ai due consumer V2-only: asset resolution richiede un piano (tranne il contratto distinto source-certificate) e il copy executor rifiuta il payload legacy prima del rendering. Il parser native `parseRenderPlan` accetta V1 solo nel percorso legacy esplicito, separato dal `CompiledRenderPlanV2` copy-only. | Nessuno; mantenere distinti i due ingressi legacy V1 e V2. |
 | F15 — allocazioni request/header | **Aperto, evidenza insufficiente** | Nessun benchmark o fix conclusivo registrato. | Profilare allocazioni su workload rappresentativo; intervenire solo su un hotspot misurato. Owner: worker transport. |
@@ -28,8 +28,8 @@ soddisfatto per intero.
 ## Decisione
 
 Il ticket resta aperto. F07 è chiuso; F08 è esplicitamente non giustificato al
-momento; F09, F11, F13, F16, F18, F20 e F21 sono parziali; F12, F15, F17
-e F19 richiedono ancora evidenza o lavoro. Il full-module gate è passato
+momento; F09, F11, F13, F16, F18, F20 e F21 sono parziali; F15, F17 e F19
+richiedono ancora evidenza o lavoro. Il full-module gate è passato
 su `311addc4` (`go vet ./...`, `go build ./...`, `go test -count=1 ./...`);
 anche `scripts/ci/ratchet-sql.sh` passa. La chiusura del ticket richiede
 di completare questi passi, aggiornare questa tabella con commit e risultati,
