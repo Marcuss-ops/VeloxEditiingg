@@ -1346,6 +1346,13 @@ components:
                 drive_file_id:
                     description: Present only after a successful Drive delivery.
                     type: string
+                finalized_at:
+                    description: |
+                        Time the runtime payload became executable after PREPARE/FINALIZE.
+                        Null for jobs that do not use split finalization.
+                    format: date-time
+                    nullable: true
+                    type: string
                 failure_code:
                     description: |
                         Worker-reported error code of the failed attempt (or
@@ -1462,6 +1469,14 @@ components:
                                 - none
                             type: string
                     type: object
+                queue_ms:
+                    description: |
+                        Time from job submission to worker lease for ordinary jobs,
+                        or from successful FINALIZE to worker lease for split jobs.
+                        Null when the required lifecycle boundary is unavailable.
+                    format: int64
+                    nullable: true
+                    type: integer
                 status:
                     description: |
                         jobs.Status (canonical render state) when the jobs row

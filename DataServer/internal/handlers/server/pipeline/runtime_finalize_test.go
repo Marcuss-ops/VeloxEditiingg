@@ -274,6 +274,11 @@ func TestRuntimeFinalizationProcessorCommitsBeforeNotifying(t *testing.T) {
 	if store.payload["runtime_finalize_idempotency_key"] != "finalize-1" {
 		t.Fatalf("idempotency key = %v", store.payload["runtime_finalize_idempotency_key"])
 	}
+	if value, ok := store.payload[runtimeFinalizeCompletedAtKey].(string); !ok || value == "" {
+		t.Fatalf("finalize completion timestamp = %v, want RFC3339 timestamp", store.payload[runtimeFinalizeCompletedAtKey])
+	} else if _, err := time.Parse(time.RFC3339Nano, value); err != nil {
+		t.Fatalf("finalize completion timestamp %q is invalid: %v", value, err)
+	}
 	if store.executorID != contract.VideoAssemblyCopyExecutorID {
 		t.Fatalf("final executor = %q, want %q", store.executorID, contract.VideoAssemblyCopyExecutorID)
 	}

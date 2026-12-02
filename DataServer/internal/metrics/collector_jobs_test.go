@@ -109,6 +109,35 @@ func TestJobQueueFamiliesInvertTimestampsAreDropped(t *testing.T) {
 	}
 }
 
+func TestJobQueueSplitFinalizationExcludesPrepareTime(t *testing.T) {
+	reg := NewRegistry()
+	c := NewCollector(reg)
+	created := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	finalized := created.Add(3 * time.Minute)
+	started := finalized.Add(15 * time.Second)
+	completed := started.Add(time.Minute)
+	c.RecordJobCompletion(jobs.CompletionRecord{
+		ID:             "job-split",
+		Status:         jobs.StatusSucceeded,
+		CreatedAt:      created,
+		QueueStartedAt: finalized,
+		StartedAt:      started,
+		CompletedAt:    completed,
+	})
+	c.RecordJobCompletion(jobs.CompletionRecord{
+		ID:                 "job-split-legacy",
+		Status:             jobs.StatusSucceeded,
+		CreatedAt:          created,
+		HasRuntimeFinalize: true,
+		StartedAt:          completed,
+		CompletedAt:        completed.Add(time.Minute),
+	})
+	out := dumpFamily(t, reg, "velox_job_e2e_duration_seconds")
+	if !strings.Contains(out, `velox_job_e2e_duration_seconds_sum{phase="queue"} 15`) || !strings.Contains(out, `velox_job_e2e_duration_seconds_count{phase="queue"} 1`) {
+		t.Fatalf("split queue includes PREPARE time instead of FINALIZE→start:\n%s", out)
+	}
+}
+
 // TestSupervisor_StampsJobQueueAndCountsCompletionOnce: an attempt-
 // quiet tick (no newly-terminal attempt) must still refresh the queue
 // gauges, and the terminal-job completion must be counted exactly once

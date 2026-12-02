@@ -79,9 +79,16 @@ func TestQueueSnapshotEmptyQueueIsZero(t *testing.T) {
 // completed).
 func TestRecentTerminalJobsUsesCompletionWatermarkAndOrder(t *testing.T) {
 	s, repo := openTransitionTestDB(t)
+	if _, err := s.db.Exec(`
+		CREATE TABLE tasks(task_id TEXT PRIMARY KEY, job_id TEXT NOT NULL);
+		CREATE TABLE task_specs(task_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL);
+	`); err != nil {
+		t.Fatalf("create task spec schema: %v", err)
+	}
 	created := time.Date(2026, 9, 28, 11, 0, 0, 0, time.UTC)
 	started := created.Add(time.Minute)
 	succeeded := started.Add(4 * time.Minute)
+	finalized := created.Add(45 * time.Second)
 
 	insert := func(id, status string, c, st, done time.Time) {
 		t.Helper()
@@ -97,6 +104,20 @@ func TestRecentTerminalJobsUsesCompletionWatermarkAndOrder(t *testing.T) {
 	insert("cancelled", "CANCELLED", created, started, succeeded.Add(2*time.Minute))
 	insert("old", "SUCCEEDED", created, started, succeeded.Add(-time.Hour))
 	insert("still-running", "RUNNING", created, started, time.Time{})
+	if _, err := s.db.Exec(`INSERT INTO tasks(task_id,job_id) VALUES('task-first','first')`); err != nil {
+		t.Fatalf("insert split task: %v", err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO task_specs(task_id,payload_json) VALUES('task-first',?)`,
+		`{"runtime_finalize_idempotency_key":"finalize-1","runtime_finalize_completed_at":"`+finalized.Format(time.RFC3339Nano)+`"}`); err != nil {
+		t.Fatalf("insert split task spec: %v", err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO tasks(task_id,job_id) VALUES('task-second','second')`); err != nil {
+		t.Fatalf("insert legacy split task: %v", err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO task_specs(task_id,payload_json) VALUES('task-second',?)`,
+		`{"runtime_finalize_idempotency_key":"legacy-finalize"}`); err != nil {
+		t.Fatalf("insert legacy split task spec: %v", err)
+	}
 
 	records, err := repo.RecentTerminalJobs(context.Background(), succeeded.Add(-time.Second), 10)
 	if err != nil {
@@ -115,5 +136,11 @@ func TestRecentTerminalJobsUsesCompletionWatermarkAndOrder(t *testing.T) {
 	if !rec.CreatedAt.Equal(created) || !rec.StartedAt.Equal(started) || !rec.CompletedAt.Equal(succeeded) {
 		t.Errorf("timestamps = %v → %v → %v, want %v → %v → %v",
 			rec.CreatedAt, rec.StartedAt, rec.CompletedAt, created, started, succeeded)
+	}
+	if !rec.QueueStartedAt.Equal(finalized) || !rec.HasRuntimeFinalize {
+		t.Errorf("queue start = %v, want split FINALIZE completion %v", rec.QueueStartedAt, finalized)
+	}
+	if !records[1].QueueStartedAt.IsZero() || !records[1].HasRuntimeFinalize {
+		t.Errorf("legacy split queue boundary = %v / %t, want missing timestamp with split marker", records[1].QueueStartedAt, records[1].HasRuntimeFinalize)
 	}
 }

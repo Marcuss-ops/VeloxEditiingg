@@ -21,6 +21,7 @@ const (
 	runtimeFinalizeRequestKey         = "runtime_finalize_request"
 	runtimeFinalizeStatusKey          = "runtime_finalize_status"
 	runtimeFinalizeErrorKey           = "runtime_finalize_error"
+	runtimeFinalizeCompletedAtKey     = "runtime_finalize_completed_at"
 	runtimePrepareTaskIDsKey          = "runtime_prepare_task_ids"
 	runtimePrepareTasksKey            = "runtime_prepare_window_tasks"
 	runtimePrepareWindowReuseKey      = "runtime_prepare_window_reuse"
@@ -449,6 +450,7 @@ func buildRuntimeFinalizePatch(
 	}
 	patch["runtime_assets_pending"] = false
 	patch["runtime_finalize_idempotency_key"] = req.IdempotencyKey
+	patch[runtimeFinalizeCompletedAtKey] = time.Now().UTC().Format(time.RFC3339Nano)
 	patch[runtimeFinalizeStatusKey] = runtimeFinalizeSucceeded
 	patch[runtimeFinalizeRequestKey] = nil
 	patch[runtimeFinalizeErrorKey] = nil

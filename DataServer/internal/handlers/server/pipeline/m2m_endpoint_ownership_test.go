@@ -154,6 +154,9 @@ func TestGetSubmittedJob_OwnerSeesScopedEnrichment(t *testing.T) {
 	if ownerBody["created_at"] != createdAt || ownerBody["started_at"] != leaseAt || ownerBody["completed_at"] != completedAt {
 		t.Fatalf("top-level timestamps = created:%v leased:%v completed:%v", ownerBody["created_at"], ownerBody["started_at"], ownerBody["completed_at"])
 	}
+	if ownerBody["finalized_at"] != nil || ownerBody["queue_ms"] != float64(37876) {
+		t.Fatalf("ordinary job queue boundary = finalized:%v queue_ms:%v, want null/37876", ownerBody["finalized_at"], ownerBody["queue_ms"])
+	}
 	timing, ok := ownerBody["worker_timing"].(map[string]any)
 	if !ok {
 		t.Fatalf("worker_timing = %T, want object", ownerBody["worker_timing"])
@@ -178,6 +181,21 @@ func TestGetSubmittedJob_OwnerSeesScopedEnrichment(t *testing.T) {
 	}
 	if otherBody["message"] != missingBody["message"] {
 		t.Fatalf("cross-client/missing messages differ: %v vs %v", otherBody["message"], missingBody["message"])
+	}
+}
+
+func TestM2MQueueMSUsesFinalizeBoundaryForSplitJobs(t *testing.T) {
+	created := "2026-12-02T12:37:50Z"
+	finalized := "2026-12-02T12:40:50Z"
+	leased := "2026-12-02T12:40:55Z"
+	if got := m2mQueueMS(created, finalized, leased, true); got != int64(5000) {
+		t.Fatalf("split queue_ms = %v, want 5000 (FINALIZE→lease)", got)
+	}
+	if got := m2mQueueMS(created, "", leased, true); got != nil {
+		t.Fatalf("split queue_ms without finalized_at = %v, want null", got)
+	}
+	if got := m2mQueueMS(created, "", leased, false); got != int64(185000) {
+		t.Fatalf("ordinary queue_ms = %v, want 185000 (submit→lease)", got)
 	}
 }
 

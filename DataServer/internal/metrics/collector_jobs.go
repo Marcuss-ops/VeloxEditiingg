@@ -23,7 +23,8 @@
 // histogram carries the phase attribution the waterfall has per attempt
 // but Prometheus never had per job:
 //
-//	phase=queue   created_at → started_at   (submit → first execution start)
+//	phase=queue   created_at → started_at for ordinary jobs; FINALIZE →
+//	              started_at for split PREPARE/FINALIZE jobs
 //	phase=execute started_at → completed_at (execution + delivery)
 //	phase=total   created_at → completed_at (submit → terminal)
 //
@@ -75,7 +76,7 @@ func (c *Collector) initJobFamilies() {
 	)
 	c.jobE2EDuration = NewHistogramFamily(
 		"velox_job_e2e_duration_seconds",
-		"Job end-to-end duration by lifecycle phase: queue (submit to first execution start), execute (execution start to terminal), total (submit to terminal)",
+		"Job end-to-end duration by lifecycle phase: queue (submit to worker lease; split jobs start after FINALIZE), execute (execution start to terminal), total (submit to terminal)",
 		[]string{"phase"},
 		jobE2ESecondsBuckets,
 	)
@@ -114,7 +115,11 @@ func (c *Collector) RecordJobCompletion(record jobs.CompletionRecord) {
 	case jobs.StatusFailed:
 		c.jobFailedTotal.Inc([]string{}, 1)
 	}
-	c.observeJobStage("queue", record.CreatedAt, record.StartedAt)
+	queueStart := record.QueueStartedAt
+	if queueStart.IsZero() && !record.HasRuntimeFinalize {
+		queueStart = record.CreatedAt
+	}
+	c.observeJobStage("queue", queueStart, record.StartedAt)
 	c.observeJobStage("execute", record.StartedAt, record.CompletedAt)
 	c.observeJobStage("total", record.CreatedAt, record.CompletedAt)
 }

@@ -27,16 +27,18 @@ type QueueSnapshot struct {
 }
 
 // CompletionRecord is one terminal job's lifecycle timestamps on the
-// MASTER clock. It is the raw input for the end-to-end job latency
-// histogram: CreatedAt → StartedAt is the queue wait, StartedAt →
-// CompletedAt the execution, CreatedAt → CompletedAt the full
-// submit→terminal span. Zero timestamps mean the column was never
-// written; consumers must treat those stages as unknown rather than
-// fabricate a duration.
+// MASTER clock. QueueStartedAt is the point at which the executable task
+// became available; for split PREPARE/FINALIZE jobs this is after FINALIZE,
+// while ordinary jobs fall back to CreatedAt. StartedAt → CompletedAt is
+// execution and CreatedAt → CompletedAt is the full submit→terminal span.
+// Zero timestamps mean the boundary was never written; consumers must treat
+// those stages as unknown rather than fabricate a duration.
 type CompletionRecord struct {
-	ID          string
-	Status      JobStatus
-	CreatedAt   time.Time
-	StartedAt   time.Time
-	CompletedAt time.Time
+	ID                 string
+	Status             JobStatus
+	CreatedAt          time.Time
+	QueueStartedAt     time.Time
+	HasRuntimeFinalize bool
+	StartedAt          time.Time
+	CompletedAt        time.Time
 }

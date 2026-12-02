@@ -338,6 +338,16 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 				}
 			}
 		}
+		finalizedAt := ""
+		hasRuntimeFinalize := false
+		if runtimeTaskPayload != nil {
+			finalizedAt, _ = runtimeTaskPayload[runtimeFinalizeCompletedAtKey].(string)
+			if key, ok := runtimeTaskPayload["runtime_finalize_idempotency_key"].(string); ok && strings.TrimSpace(key) != "" {
+				hasRuntimeFinalize = true
+			}
+		}
+		resp["finalized_at"] = nullableJobTimestamp(finalizedAt)
+		resp["queue_ms"] = m2mQueueMS(createdAt, finalizedAt, leaseAt, hasRuntimeFinalize)
 		if h.store != nil {
 			assetProgress, progressErr := h.store.ListAssetDownloadProgressForJobForClient(ctx, jobID, clientID)
 			if progressErr == nil {
@@ -418,6 +428,29 @@ func nullableJobTimestamp(raw string) any {
 		}
 	}
 	return raw
+}
+
+// m2mQueueMS measures only time spent waiting for a worker after the job
+// became executable. Split jobs start this interval when FINALIZE commits;
+// if a legacy split payload lacks that boundary, keep the metric unknown
+// rather than charging PREPARE/overlay-render time to the Master queue.
+func m2mQueueMS(createdAt, finalizedAt, leasedAt string, hasRuntimeFinalize bool) any {
+	queueStartedAt := strings.TrimSpace(createdAt)
+	if hasRuntimeFinalize {
+		queueStartedAt = strings.TrimSpace(finalizedAt)
+		if queueStartedAt == "" {
+			return nil
+		}
+	}
+	start, startErr := time.Parse(time.RFC3339Nano, queueStartedAt)
+	if startErr != nil {
+		return nil
+	}
+	end, endErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(leasedAt))
+	if endErr != nil || end.Before(start) {
+		return nil
+	}
+	return end.Sub(start).Milliseconds()
 }
 
 func encodeFPS(frames *int64, encodeMS *float64) any {

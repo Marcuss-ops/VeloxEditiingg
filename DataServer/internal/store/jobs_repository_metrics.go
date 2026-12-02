@@ -61,6 +61,19 @@ func (b *baseJobRepository) RecentTerminalJobs(ctx context.Context, since time.T
 		SELECT job_id,
 		       UPPER(COALESCE(status,'')),
 		       COALESCE(created_at,''),
+		       COALESCE((
+		           SELECT MAX(json_extract(spec.payload_json, '$.runtime_finalize_completed_at'))
+		           FROM tasks task
+		           JOIN task_specs spec ON spec.task_id = task.task_id
+		           WHERE task.job_id = jobs.job_id
+		             AND COALESCE(json_extract(spec.payload_json, '$.runtime_finalize_idempotency_key'),'') <> ''
+		       ),''),
+		       COALESCE((
+		           SELECT MAX(CASE WHEN COALESCE(json_extract(spec.payload_json, '$.runtime_finalize_idempotency_key'),'') <> '' THEN 1 ELSE 0 END)
+		           FROM tasks task
+		           JOIN task_specs spec ON spec.task_id = task.task_id
+		           WHERE task.job_id = jobs.job_id
+		       ),0),
 		       COALESCE(started_at,''),
 		       COALESCE(completed_at,'')
 		FROM jobs
@@ -76,17 +89,20 @@ func (b *baseJobRepository) RecentTerminalJobs(ctx context.Context, since time.T
 	var out []jobs.CompletionRecord
 	for rows.Next() {
 		var (
-			id, status, createdAt, startedAt, completedAt string
+			id, status, createdAt, queueStartedAt, startedAt, completedAt string
 		)
-		if err := rows.Scan(&id, &status, &createdAt, &startedAt, &completedAt); err != nil {
+		var hasRuntimeFinalize int
+		if err := rows.Scan(&id, &status, &createdAt, &queueStartedAt, &hasRuntimeFinalize, &startedAt, &completedAt); err != nil {
 			return nil, fmt.Errorf("recent terminal jobs scan: %w", err)
 		}
 		out = append(out, jobs.CompletionRecord{
-			ID:          id,
-			Status:      jobs.JobStatus(status),
-			CreatedAt:   parseTimeOrZero(createdAt),
-			StartedAt:   parseTimeOrZero(startedAt),
-			CompletedAt: parseTimeOrZero(completedAt),
+			ID:                 id,
+			Status:             jobs.JobStatus(status),
+			CreatedAt:          parseTimeOrZero(createdAt),
+			QueueStartedAt:     parseTimeOrZero(queueStartedAt),
+			HasRuntimeFinalize: hasRuntimeFinalize != 0,
+			StartedAt:          parseTimeOrZero(startedAt),
+			CompletedAt:        parseTimeOrZero(completedAt),
 		})
 	}
 	if err := rows.Err(); err != nil {
