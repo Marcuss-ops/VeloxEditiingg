@@ -72,13 +72,17 @@ func futureAssetManifests(payload []byte) []futureasset.AssetManifest {
 					}
 					break
 				}
-				if uri == "" && source.DriveFileID != "" {
-					uri = "https://drive.google.com/uc?export=download&id=" + source.DriveFileID
+				driveDeferred := strings.TrimSpace(source.DriveFileID) != "" || isDeferredDriveSourceURI(uri)
+				if isDeferredDriveSourceURI(uri) {
+					// Drive credentials remain on the Master. An empty locator tells
+					// the worker to fetch this asset through its authenticated Master
+					// bridge instead of downloading a Drive URL anonymously.
+					uri = ""
 				}
 				if strings.TrimSpace(uri) != "" {
 					uri = paths.NormalizeDriveURL(uri)
 				}
-				if source.SHA256 != "" && source.SizeBytes > 0 || uri != "" && source.AssetID != "" && source.SizeBytes > 0 {
+				if source.SHA256 != "" && source.SizeBytes > 0 || driveDeferred && source.AssetID != "" && source.SizeBytes > 0 {
 					return []futureasset.AssetManifest{{AssetKey: key, AssetID: source.AssetID, SHA256: source.SHA256, SizeBytes: source.SizeBytes, Role: "video_prepare_source", SourceURI: uri}}
 				}
 				return nil
@@ -153,14 +157,18 @@ func futureAssetManifests(payload []byte) []futureasset.AssetManifest {
 			}
 			if sourceURI == "" {
 				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawURL)), "velox-drive://") {
-					sourceURI = "https://drive.google.com/uc?export=download&id=" + strings.TrimSpace(rawURL[len("velox-drive://"):])
+					sourceURI = strings.TrimSpace(rawURL)
 				} else if driveID, err := assetref.ParseDriveFileID(rawURL); err == nil {
-					sourceURI = "https://drive.google.com/uc?export=download&id=" + driveID.String()
+					sourceURI = "velox-drive://" + driveID.String()
 				}
 			}
-			// Producers may provide Drive's human-facing /file/d/.../view
-			// locator in source_uri. FutureAssetPlan must carry a byte endpoint;
-			// otherwise the worker receives HTML and can never certify the asset.
+			driveFileID, _ := node["drive_file_id"].(string)
+			driveDeferred := strings.TrimSpace(driveFileID) != "" || isDeferredDriveSourceURI(sourceURI) || isDeferredDriveSourceURI(rawURL)
+			if isDeferredDriveSourceURI(sourceURI) {
+				// Do not put an unauthenticated Drive URL on the worker control
+				// plane. A blank SourceURI selects the authenticated Master bridge.
+				sourceURI = ""
+			}
 			if sourceURI != "" {
 				sourceURI = paths.NormalizeDriveURL(sourceURI)
 			}
@@ -168,11 +176,10 @@ func futureAssetManifests(payload []byte) []futureasset.AssetManifest {
 				assetID = key
 			}
 			// A deferred Drive manifest is intentionally not content-addressed
-			// yet: the worker owns the direct Drive transfer and computes the
-			// immutable SHA-256 before PREPARED. It is admitted only with a
-			// trusted source locator and a positive Drive-reported size.
+			// yet: the worker resolves it through the authenticated Master asset
+			// bridge and computes the immutable SHA-256 before PREPARED.
 			complete := sha != "" && size > 0
-			deferred := sourceURI != "" && assetID != "" && size > 0
+			deferred := (sourceURI != "" || driveDeferred) && assetID != "" && size > 0
 			if key != "" && (complete || deferred) {
 				role, _ := node["role"].(string)
 				seen[key] = futureasset.AssetManifest{AssetKey: key, AssetID: assetID, SHA256: sha, SizeBytes: size, Role: role, SourceURI: sourceURI}
@@ -193,14 +200,27 @@ func futureAssetManifests(payload []byte) []futureasset.AssetManifest {
 	return out
 }
 
+func isDeferredDriveSourceURI(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	ref, err := assetref.Parse(raw)
+	if err == nil && ref.IsDeferredDrive() {
+		return true
+	}
+	_, err = assetref.ParseDriveFileID(raw)
+	return err == nil
+}
+
 func asInterfaceSlice(value interface{}) []interface{} {
 	items, _ := value.([]interface{})
 	return items
 }
 
-// futureAssetRuntimeBindings joins FINALIZE's direct byte locators to the
-// producer-compiled plan by asset_id. The plan intentionally carries only
-// immutable identity; worker-only source URIs remain in runtime_assets.
+// futureAssetRuntimeBindings joins trusted non-Drive byte locators to the
+// producer-compiled plan by asset_id. Drive assets are omitted so the worker
+// resolves them through the authenticated Master asset bridge.
 func futureAssetRuntimeBindings(root interface{}) (map[string]string, map[string]string) {
 	sourceURIs := make(map[string]string)
 	planAssetKeys := make(map[string]string)
@@ -239,6 +259,9 @@ func futureAssetRuntimeBindings(root interface{}) (map[string]string, map[string
 						if !strings.HasPrefix(lowerURI, "https://") && !strings.HasPrefix(lowerURI, "http://") {
 							uri = ""
 						}
+					}
+					if isDeferredDriveSourceURI(uri) {
+						continue
 					}
 					if strings.TrimSpace(id) != "" && strings.TrimSpace(uri) != "" {
 						sourceURIs[strings.TrimSpace(id)] = strings.TrimSpace(uri)

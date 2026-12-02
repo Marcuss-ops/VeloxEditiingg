@@ -27,6 +27,7 @@ import (
 	"velox-server/internal/forwardingstore"
 	"velox-server/internal/store"
 	"velox-server/internal/taskgraph"
+	"velox-shared/assetref"
 )
 
 // The endpoint is M2M-only and fails closed: a missing middleware client
@@ -375,9 +376,19 @@ func driveDeliveryReceipt(ctx context.Context, db *store.SQLiteStore, jobID, cli
 			continue
 		}
 		candidate := gin.H{"delivery_status": string(delivery.Status)}
-		if string(delivery.Status) == "SUCCEEDED" && strings.TrimSpace(delivery.RemoteID) != "" && strings.TrimSpace(delivery.RemoteURL) != "" && sha256 != "" && size > 0 {
+		if string(delivery.Status) == "SUCCEEDED" && strings.TrimSpace(delivery.RemoteID) != "" && sha256 != "" && size > 0 {
+			driveRef, refErr := assetref.NewDeferredDrive(delivery.RemoteID)
+			if refErr != nil {
+				// A provider receipt with an invalid Drive identity cannot be
+				// consumed by the Producer's deferred-Drive bridge.
+				selected = candidate
+				continue
+			}
 			candidate["drive_file_id"] = delivery.RemoteID
-			candidate["artifact_url"] = delivery.RemoteURL
+			candidate["artifact_url"] = driveRef.Wire()
+			if remoteURL := strings.TrimSpace(delivery.RemoteURL); remoteURL != "" {
+				candidate["drive_web_url"] = remoteURL
+			}
 			candidate["sha256"] = sha256
 			candidate["artifact_size_bytes"] = size
 			return candidate

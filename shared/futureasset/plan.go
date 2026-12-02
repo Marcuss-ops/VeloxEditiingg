@@ -53,9 +53,10 @@ type AssetManifest struct {
 	SizeBytes int64
 	MIMEType  string
 	Role      string
-	// SourceURI is a worker-only byte locator. It is sent for deferred
-	// provider assets (currently Drive) so the worker can fetch the bytes
-	// directly; the Master never materializes the source during planning.
+	// SourceURI is an optional worker-only byte locator for a trusted direct
+	// source. Deferred Drive assets leave it empty so the worker uses the
+	// authenticated Master asset bridge instead of fetching Google Drive URLs
+	// without credentials.
 	SourceURI string
 }
 
@@ -181,8 +182,8 @@ func Build(in PlannerInput) (Plan, error) {
 					return Plan{}, fmt.Errorf("futureasset: prefetch asset %q in job %q lacks sha256/size", asset.AssetKey, job.JobID)
 				}
 				if asset.SHA256 == "" {
-					if strings.TrimSpace(asset.SourceURI) == "" {
-						return Plan{}, fmt.Errorf("futureasset: deferred asset %q in job %q lacks source_uri", asset.AssetKey, job.JobID)
+					if strings.TrimSpace(asset.AssetID) == "" {
+						return Plan{}, fmt.Errorf("futureasset: deferred asset %q in job %q lacks asset_id", asset.AssetKey, job.JobID)
 					}
 					deferred = true
 				}
@@ -269,7 +270,7 @@ func (p Plan) Validate() error {
 		seenTasks[job.TaskID] = struct{}{}
 		seenAssets := make(map[string]struct{}, len(job.Assets))
 		for _, asset := range job.Assets {
-			if asset.AssetKey == "" || asset.AssetID == "" || asset.SizeBytes <= 0 || strings.TrimSpace(asset.SourceURI) == "" {
+			if asset.AssetKey == "" || asset.AssetID == "" || asset.SizeBytes <= 0 {
 				return fmt.Errorf("futureasset: deferred job %q contains incomplete source manifest", job.JobID)
 			}
 			if _, exists := seenAssets[asset.AssetKey]; exists {

@@ -11,11 +11,10 @@ import (
 	"velox-worker-agent/internal/downloader"
 )
 
-// hydrateDeferredFutureAssetPlan is the worker-side source resolver. The
-// Master sends only a Drive locator and the trusted byte size; this method
-// downloads the source directly on the selected worker, verifies the bytes,
-// and turns the result into the strict content-addressed manifest consumed by
-// the normal FutureAsset scheduler.
+// hydrateDeferredFutureAssetPlan is the worker-side source resolver. Drive
+// locators are resolved through the authenticated Master asset bridge; the
+// worker verifies the returned bytes and turns them into the strict
+// content-addressed manifest consumed by the normal FutureAsset scheduler.
 func (w *Worker) hydrateDeferredFutureAssetPlan(ctx context.Context, plan futureasset.Plan) (futureasset.Plan, error) {
 	if len(plan.DeferredJobs) == 0 {
 		return plan, nil

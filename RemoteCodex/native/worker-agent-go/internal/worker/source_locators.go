@@ -1,11 +1,20 @@
 package worker
 
-import "strings"
+import (
+	"strings"
+
+	"velox-shared/assetref"
+)
 
 // rememberSourceLocator records the direct provider locator delivered by a
 // trusted FutureAssetPlan. It contains no credentials and never performs I/O.
 func (w *Worker) rememberSourceLocator(assetID, sourceURI string) {
 	if w == nil || strings.TrimSpace(assetID) == "" || strings.TrimSpace(sourceURI) == "" {
+		return
+	}
+	if isDeferredDriveSourceURI(sourceURI) {
+		// Google Drive URLs require the Master-held credential. Never retain
+		// them as unauthenticated direct worker sources.
 		return
 	}
 	w.sourceLocatorMu.Lock()
@@ -14,6 +23,19 @@ func (w *Worker) rememberSourceLocator(assetID, sourceURI string) {
 		w.sourceLocators = make(map[string]string)
 	}
 	w.sourceLocators[strings.TrimSpace(assetID)] = strings.TrimSpace(sourceURI)
+}
+
+func isDeferredDriveSourceURI(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	ref, err := assetref.Parse(raw)
+	if err == nil && ref.IsDeferredDrive() {
+		return true
+	}
+	_, err = assetref.ParseDriveFileID(raw)
+	return err == nil
 }
 
 func (w *Worker) sourceLocator(assetID string) string {

@@ -105,9 +105,9 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 				runtimeDriveSources[strings.TrimSpace(asset.AssetKey)],
 				runtimeDriveSources[driveID],
 			)
-			if sourceURI == "" {
-				sourceURI = "https://drive.google.com/uc?export=download&id=" + url.QueryEscape(driveID)
-			}
+			// Drive media is downloaded through the authenticated Master
+			// asset bridge. The worker must not request Drive directly without
+			// the Master-held credential.
 			w.rememberSourceLocator(identity, sourceURI)
 			sourceURL = sourceURI
 		}
@@ -228,8 +228,7 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 				return nil, fmt.Errorf("compiled render plan v2: assets[%d] could not verify downloaded Drive bytes: %w", index, hashErr)
 			}
 			sha, size = computedSHA, computedSize
-			if expectedSHA := strings.TrimPrefix(strings.TrimSpace(asset.SHA256), "sha256:");
-				expectedSHA != "" && !strings.EqualFold(sha, expectedSHA) {
+			if expectedSHA := strings.TrimPrefix(strings.TrimSpace(asset.SHA256), "sha256:"); expectedSHA != "" && !strings.EqualFold(sha, expectedSHA) {
 				return nil, fmt.Errorf("compiled render plan v2: assets[%d] downloaded Drive SHA-256 does not match the plan", index)
 			}
 			if asset.SizeBytes > 0 && size != asset.SizeBytes {
@@ -286,9 +285,6 @@ func (w *Worker) resolveSingleVideoSource(ctx context.Context, payload map[strin
 			return nil, fmt.Errorf("%s: Drive source %q has no drive_file_id", operation, asset.AssetID)
 		}
 		sourceURI := compiledRuntimeDriveSourceURIs(payload["runtime_assets"])[driveID]
-		if sourceURI == "" {
-			sourceURI = "https://drive.google.com/uc?export=download&id=" + url.QueryEscape(driveID)
-		}
 		w.rememberSourceLocator(identity, sourceURI)
 		uri = "velox-drive://" + identity
 	}
@@ -461,7 +457,7 @@ func compiledRuntimeDriveSourceURIs(raw interface{}) map[string]string {
 	byIdentity := make(map[string]string, len(assets)*3)
 	for _, asset := range assets {
 		sourceURI := strings.TrimSpace(asset.SourceURI)
-		if sourceURI == "" {
+		if sourceURI == "" || isDeferredDriveSourceURI(sourceURI) {
 			continue
 		}
 		for _, identity := range []string{asset.AssetID, asset.AssetKey, asset.DriveFileID} {
