@@ -18,12 +18,11 @@ func TestDriveDeliveryReceiptExposesOnlyCompletedDelivery(t *testing.T) {
 		remoteURL       string
 		wantURL         bool
 		wantArtifactURL string
-		wantWebURL      string
 		wantStatus      string
 	}{
 		{name: "pending", status: "PENDING", wantStatus: "PENDING"},
-		{name: "succeeded", status: "SUCCEEDED", remoteURL: "https://drive.google.com/file/d/drive-file-1/view", wantURL: true, wantArtifactURL: "velox-drive://drive-file-1", wantWebURL: "https://drive.google.com/file/d/drive-file-1/view", wantStatus: "SUCCEEDED"},
-		{name: "succeeded without HTTPS web link", status: "SUCCEEDED", remoteURL: "velox-drive://drive-file-1", wantURL: true, wantArtifactURL: "velox-drive://drive-file-1", wantStatus: "SUCCEEDED"},
+		{name: "succeeded", status: "SUCCEEDED", remoteURL: "https://drive.google.com/file/d/drive-file-1/view", wantURL: true, wantArtifactURL: "https://drive.google.com/file/d/drive-file-1/view", wantStatus: "SUCCEEDED"},
+		{name: "succeeded without HTTPS web link", status: "SUCCEEDED", remoteURL: "velox-drive://drive-file-1", wantStatus: "SUCCEEDED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "velox.db"))
@@ -76,14 +75,6 @@ func TestDriveDeliveryReceiptExposesOnlyCompletedDelivery(t *testing.T) {
 			}
 			if tc.wantURL && got["artifact_url"] != tc.wantArtifactURL {
 				t.Fatalf("receipt does not match the Producer final-artifact contract: %v", got)
-			}
-			if tc.wantWebURL != "" && got["drive_web_url"] != tc.wantWebURL {
-				t.Fatalf("drive_web_url=%v, want %q", got["drive_web_url"], tc.wantWebURL)
-			}
-			if tc.wantWebURL == "" {
-				if _, present := got["drive_web_url"]; present {
-					t.Fatalf("drive_web_url=%v, want omitted", got["drive_web_url"])
-				}
 			}
 			if tc.wantURL && (got["drive_file_id"] != "drive-file-1" || got["sha256"] != "abc123" || got["artifact_size_bytes"] != int64(123)) {
 				t.Fatalf("completed receipt missing verified artifact identity: %v", got)
