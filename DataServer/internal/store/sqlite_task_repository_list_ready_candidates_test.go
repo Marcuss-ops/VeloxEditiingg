@@ -222,6 +222,35 @@ func TestSQLiteTaskRepository_ListReadyCandidatesExcludesRuntimeAssetsPending(t 
 	}
 }
 
+func TestSQLiteTaskRepository_FutureTaskCandidateByJobIDIncludesPendingRuntimeAssets(t *testing.T) {
+	r, db := openCandidatesTestDB(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	seedCandidateTask(t, db, "T-prepare", "J-prepare", 2, "PENDING", false, "", "scene.composite.v1", 1, t0)
+	payload := `{"runtime_assets_pending":true,"runtime_assets":[{"asset_id":"stock-base","size_bytes":1024}]}`
+	if _, err := db.ExecContext(ctx, `INSERT INTO task_specs(task_id,payload_json) VALUES(?,?)`, "T-prepare", payload); err != nil {
+		t.Fatal(err)
+	}
+
+	candidate, found, err := r.FutureTaskCandidateByJobID(ctx, "J-prepare")
+	if err != nil {
+		t.Fatalf("FutureTaskCandidateByJobID: %v", err)
+	}
+	if !found {
+		t.Fatal("pending PREPARE task was not returned for future-asset prefetch")
+	}
+	if candidate.TaskID != "T-prepare" || candidate.JobID != "J-prepare" || candidate.Executor.ID != "scene.composite.v1" {
+		t.Fatalf("candidate=%+v; want pending PREPARE task identity and executor", candidate)
+	}
+	manifest, err := r.FutureTaskPayload(ctx, candidate.TaskID)
+	if err != nil {
+		t.Fatalf("FutureTaskPayload: %v", err)
+	}
+	if string(manifest) != payload {
+		t.Fatalf("PREPARE payload=%s; want persisted base manifest %s", manifest, payload)
+	}
+}
+
 func TestSQLiteTaskRepository_ListReadyCandidatesPageReachesBeyondInitialWindow(t *testing.T) {
 	r, db := openCandidatesTestDB(t)
 	ctx := context.Background()
