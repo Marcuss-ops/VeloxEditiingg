@@ -274,10 +274,11 @@ type Worker struct {
 
 	// Active task executions: keyed by taskID for collision-free multi-task DAGs.
 	// taskIDsByJob provides the reverse-lookup needed for CancelJob.
-	activeTasks   map[string]*ActiveTaskExecution
-	activeTasksMu sync.RWMutex
-	earlyUploads  sync.Map            // task_id -> *earlyUploadState; render/upload overlap
-	taskIDsByJob  map[string][]string // jobID → []taskID
+	activeTasks         map[string]*ActiveTaskExecution
+	activeTasksMu       sync.RWMutex
+	earlyUploads        sync.Map            // task_id -> *earlyUploadState; render/upload overlap
+	resumeUploadCancels sync.Map            // task_id -> context.CancelFunc for in-flight spool retries
+	taskIDsByJob        map[string][]string // jobID → []taskID
 
 	// Per-phase occupancy counters. Updated under activeTasksMu when tasks
 	// transition phases (start/render/publish/done). These replace the flat

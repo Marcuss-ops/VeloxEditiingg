@@ -62,6 +62,7 @@ func TestCancelJobRejectsEarlyUploadSpoolBeforePublicationOwnsIt(t *testing.T) {
 	}
 
 	taskCtx, cancel := context.WithCancel(ctx)
+	resumeCtx, cancelResume := context.WithCancel(ctx)
 	w := &Worker{
 		logger:       logger.New(logger.InfoLevel, io.Discard),
 		outputSpool:  store,
@@ -74,12 +75,16 @@ func TestCancelJobRejectsEarlyUploadSpoolBeforePublicationOwnsIt(t *testing.T) {
 	w.earlyUploads.Store("task-early-cancel", &earlyUploadState{
 		worker: w, spoolID: entry.SpoolID,
 	})
+	w.resumeUploadCancels.Store("task-early-cancel", context.CancelFunc(cancelResume))
 
 	if !w.cancelJob("job-early-cancel") {
 		t.Fatal("cancelJob returned false for active task")
 	}
 	if taskCtx.Err() != context.Canceled {
 		t.Fatalf("task context error = %v, want context.Canceled", taskCtx.Err())
+	}
+	if resumeCtx.Err() != context.Canceled {
+		t.Fatalf("resume context error = %v, want context.Canceled", resumeCtx.Err())
 	}
 	got, err := store.Get(ctx, entry.SpoolID)
 	if err != nil {

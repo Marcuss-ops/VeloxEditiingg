@@ -313,12 +313,33 @@ func (w *Worker) scheduleDeclarationRetry(ctx context.Context, entries []spool.S
 }
 
 func (w *Worker) resumeArtifactUpload(ctx context.Context, entry spool.SpoolEntry) {
+	resumeCtx, cancel := context.WithCancel(ctx)
+	w.resumeUploadCancels.Store(entry.TaskID, context.CancelFunc(cancel))
+	defer func() {
+		w.resumeUploadCancels.Delete(entry.TaskID)
+		cancel()
+	}()
+	ctx = resumeCtx
+
 	release, ok := w.tryAcquireResumePublishers([]string{entry.SpoolID})
 	if !ok {
 		// Local contention is expected while foreground publication is active.
 		return
 	}
 	defer release()
+
+	// The loop may have queued this row just before foreground cancellation
+	// rejected it. Re-read after publishing the cancel function so either the
+	// cancellation stops an already-started retry or this check observes the
+	// terminal spool state before starting another network request.
+	current, err := w.outputSpool.Get(ctx, entry.SpoolID)
+	if err != nil {
+		return
+	}
+	if current.Status != spool.StatusUploadPending && current.Status != spool.StatusUploading && current.Status != spool.StatusUploaded {
+		return
+	}
+	entry = *current
 
 	if entry.UploadTargetJSON == "" {
 		// No persisted target (plan never stashed). Nothing to re-drive;
