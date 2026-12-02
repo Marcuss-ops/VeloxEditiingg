@@ -65,6 +65,13 @@ func (w *Worker) uploadDeclaredArtifacts(ctx context.Context, pte *PendingTaskEx
 		}
 		if err != nil {
 			w.logArtifactProtocol("ARTIFACT_TRANSFER_FAILED", pte, started, plan.GetCommitId(), target.ArtifactID, target.UploadID, map[string]interface{}{"artifact_type": ref.Type, "error": err.Error()})
+			// A job cancellation or deadline is terminal for this output. Do not
+			// spill it into the durable retry queue: publishArtifactsV1's defer
+			// rejects the spool row, preventing the background resume loop from
+			// uploading an artifact after the Master has cancelled its job.
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil, fmt.Errorf("worker artifact upload: transfer %q cancelled: %w", ref.Type, err)
+			}
 			w.spillVolatileToNVMe(ctx, entries[i])
 			resumable[entries[i].SpoolID] = true
 			if recErr := w.outputSpool.RecordUploadFailure(ctx, entries[i].SpoolID, err.Error(), time.Now().Add(uploadResumeBackoff(0))); recErr != nil {

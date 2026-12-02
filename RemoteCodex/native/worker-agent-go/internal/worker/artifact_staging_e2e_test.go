@@ -117,6 +117,7 @@ func (t *stagingE2ETransport) Close() error { return nil }
 type recordingUploadTransport struct {
 	path  string
 	bytes int64
+	err   error
 }
 
 func (t *recordingUploadTransport) ID() string { return "staging-e2e.v1" }
@@ -124,6 +125,9 @@ func (t *recordingUploadTransport) ID() string { return "staging-e2e.v1" }
 func (t *recordingUploadTransport) Capabilities() publisher.CapabilitySet { return nil }
 
 func (t *recordingUploadTransport) Upload(_ context.Context, req publisher.UploadRequest) (*publisher.UploadResult, error) {
+	if t.err != nil {
+		return nil, t.err
+	}
 	data, err := os.ReadFile(req.LocalPath)
 	if err != nil {
 		return nil, err
@@ -131,6 +135,41 @@ func (t *recordingUploadTransport) Upload(_ context.Context, req publisher.Uploa
 	t.path = req.LocalPath
 	t.bytes = int64(len(data))
 	return &publisher.UploadResult{UploadID: req.Target.UploadID, UploadedBytes: int64(len(data))}, nil
+}
+
+func TestCancelledArtifactUploadIsRejectedInsteadOfResumed(t *testing.T) {
+	stagingDir := t.TempDir()
+	artifactDir := t.TempDir()
+	resolver := spillTestResolver(t, stagingDir, artifactDir)
+	outputPath := filepath.Join(artifactDir, "cancelled-output.mp4")
+	if err := os.WriteFile(outputPath, []byte(stagingE2ERenderBytes), 0o640); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
+
+	w, store, _, uploader := stagingE2EWorker(t, resolver, artifactDir)
+	uploader.err = context.Canceled
+	pte, report := stagingE2EReportAndPTE("task-cancelled-publish", "job-cancelled-publish", "attempt-cancelled-publish", outputPath)
+	if err := w.publishArtifactsV1(context.Background(), pte, report); err == nil {
+		t.Fatal("publishArtifactsV1 unexpectedly succeeded after upload cancellation")
+	}
+
+	entries, err := store.ListByAttempt(context.Background(), pte.TaskID, pte.AttemptID)
+	if err != nil {
+		t.Fatalf("ListByAttempt: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("spool entries = %d, want 1", len(entries))
+	}
+	if entries[0].Status != spool.StatusRejected {
+		t.Fatalf("cancelled output spool status = %q, want REJECTED", entries[0].Status)
+	}
+	candidates, err := store.ListUploadResumeCandidates(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("ListUploadResumeCandidates: %v", err)
+	}
+	if len(candidates) != 0 {
+		t.Fatalf("cancelled output remained resumable: %#v", candidates)
+	}
 }
 
 // stagingE2EWorker builds the full worker composition for the staging e2e
