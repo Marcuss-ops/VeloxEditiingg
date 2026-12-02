@@ -31,12 +31,19 @@ func (w *Worker) hydrateDeferredFutureAssetPlan(ctx context.Context, plan future
 		job := sourceJob
 		job.Assets = make([]futureasset.AssetManifest, 0, len(sourceJob.Assets))
 		for _, source := range sourceJob.Assets {
-			w.rememberSourceLocator(source.AssetID, source.SourceURI)
+			sourceURI := strings.TrimSpace(source.SourceURI)
+			if isDeferredDriveSourceURI(sourceURI) {
+				// Older Masters may still put a Drive HTTPS URL in the plan.
+				// Force those locators through the authenticated Master bridge
+				// even during a rolling upgrade.
+				sourceURI = ""
+			}
+			w.rememberSourceLocator(source.AssetID, sourceURI)
 			resolved, err := resolver.Resolve(ctx, downloader.DownloadRequest{
 				JobID: sourceJob.JobID, TaskID: sourceJob.TaskID, WorkerID: w.config.WorkerID,
 				AssetKey: assetref.AssetKey(source.AssetKey), AssetID: source.AssetID,
 				Role: downloader.RoleFromString(source.Role), Source: "worker_direct_source",
-				SourceURI: source.SourceURI, SizeBytes: source.SizeBytes, MIMEType: source.MIMEType,
+				SourceURI: sourceURI, SizeBytes: source.SizeBytes, MIMEType: source.MIMEType,
 				Priority: downloader.DefaultPriority,
 			})
 			if err != nil {
@@ -50,7 +57,7 @@ func (w *Worker) hydrateDeferredFutureAssetPlan(ctx context.Context, plan future
 			contentKeys[source.AssetKey] = canonicalKey
 			job.Assets = append(job.Assets, futureasset.AssetManifest{
 				AssetKey: canonicalKey, AssetID: source.AssetID, SHA256: sha,
-				SizeBytes: resolved.SizeBytes, MIMEType: source.MIMEType, Role: source.Role, SourceURI: source.SourceURI,
+				SizeBytes: resolved.SizeBytes, MIMEType: source.MIMEType, Role: source.Role, SourceURI: sourceURI,
 			})
 		}
 		hydrated.PrefetchJobs = append(hydrated.PrefetchJobs, job)
