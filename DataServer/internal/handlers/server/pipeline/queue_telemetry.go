@@ -123,7 +123,10 @@ func buildQueueTelemetry(status string, runtimeAssetsPending bool, taskPayload m
 			if eventIndex == latestPlanIndex {
 				enqueuedAt = firstQueueTimestamp(enqueuedAt, queueString(p, "plan_sent_at"), event.Timestamp)
 				for _, key := range queueStringSlice(p["asset_keys"]) {
-					planned[canonicalQueueAssetKey(key, assetAliases)] = true
+					canonical := canonicalQueueAssetKey(key, assetAliases)
+					if canonical != "" {
+						planned[canonical] = true
+					}
 				}
 			}
 		case "prefetch.future_plan_received":

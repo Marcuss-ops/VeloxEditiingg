@@ -71,6 +71,18 @@ func TestBuildQueueTelemetryLabelsUnknownMetadataExplicitly(t *testing.T) {
 	}
 }
 
+func TestBuildQueueTelemetryIgnoresBlankPlannedAssetKeys(t *testing.T) {
+	events := []store.JobEvent{queuePlanEvent(t, "task", "reservation", 1, []string{"", "  ", "asset-valid"})}
+	got := buildQueueTelemetry("RUNNING", false, nil, events, nil, &store.TaskAttemptSnapshot{TaskID: "task"})
+	if got["assets_total"] != 1 {
+		t.Fatalf("assets_total=%v, want 1; blank plan keys must not become phantom assets", got["assets_total"])
+	}
+	assets := got["assets"].([]gin.H)
+	if len(assets) != 1 || assets[0]["asset_id"] != "asset-valid" {
+		t.Fatalf("assets=%v, want only asset-valid", assets)
+	}
+}
+
 func TestBuildQueueTelemetryDeduplicatesAssetIdentityAliasesBySHA(t *testing.T) {
 	const sha = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
 	readyPayload, err := json.Marshal(map[string]interface{}{
