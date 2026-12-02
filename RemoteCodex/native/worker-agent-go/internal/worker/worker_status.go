@@ -107,6 +107,11 @@ func (w *Worker) cancelJob(jobID string) bool {
 		cancel()
 		cancelled++
 	}
+	for _, taskID := range taskIDs {
+		if value, ok := w.earlyUploads.Load(taskID); ok {
+			value.(*earlyUploadState).rejectSpool("job_cancelled", "owning job was cancelled before artifact commit")
+		}
+	}
 	w.logger.Info("[CANCEL] Cancelled %d/%d active tasks and removed %d pending offers for job %s", cancelled, len(taskIDs), pendingCancelled, jobID)
 	return cancelled > 0 || pendingCancelled > 0
 }

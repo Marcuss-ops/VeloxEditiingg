@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -172,11 +173,17 @@ func (s *earlyUploadState) tryStart() {
 				s.disable(fmt.Errorf("early upload: stash spool target: %w", err))
 				return
 			}
+			s.mu.Lock()
+			s.spoolID = entry.SpoolID
+			s.mu.Unlock()
 			if err := s.worker.outputSpool.MarkUploading(s.ctx, entry.SpoolID, 0); err != nil {
 				s.disable(fmt.Errorf("early upload: mark spool uploading: %w", err))
 				return
 			}
-			s.spoolID = entry.SpoolID
+			if s.ctx.Err() != nil {
+				s.rejectSpool("job_cancelled", "job cancelled during early artifact upload setup")
+				return
+			}
 		}
 		s.worker.logger.Info("[ARTIFACT] early upload starting task=%s attempt=%s upload=%s safe_offset=%d", s.pte.TaskID, s.pte.AttemptID, plan.GetUploadId(), progress.SafeOffsetBytes)
 		go s.run(plan, progress)
@@ -272,6 +279,25 @@ func (s *earlyUploadState) disable(err error) {
 		s.cancel()
 	}
 	s.finishOnce.Do(func() { close(s.done) })
+}
+
+// rejectSpool makes a task-scoped early upload terminal when its owning job is
+// cancelled. Early upload may create a spool row while the renderer is still
+// running, before publishArtifactsV1 has taken ownership of that row; in that
+// window the normal publication defer cannot reject it.
+func (s *earlyUploadState) rejectSpool(code, message string) {
+	if s == nil || s.worker == nil || s.worker.outputSpool == nil {
+		return
+	}
+	s.mu.Lock()
+	spoolID := s.spoolID
+	s.mu.Unlock()
+	if spoolID == "" {
+		return
+	}
+	if err := s.worker.outputSpool.MarkRejected(context.Background(), spoolID, code, message); err != nil && !errors.Is(err, spool.ErrCASConflict) && s.worker.logger != nil {
+		s.worker.logger.Warn("[ARTIFACT] reject cancelled early upload spool=%s failed: %v", spoolID, err)
+	}
 }
 
 func (s *earlyUploadState) complete(result *publisher.UploadResult) {
