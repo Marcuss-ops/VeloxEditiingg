@@ -158,6 +158,9 @@ func (s *earlyUploadState) tryStart() {
 			return
 		}
 		if entry != nil {
+			s.mu.Lock()
+			s.spoolID = entry.SpoolID
+			s.mu.Unlock()
 			targetJSON, marshalErr := json.Marshal(publisher.UploadTarget{
 				ArtifactID:  plan.GetArtifactId(),
 				UploadID:    plan.GetUploadId(),
@@ -173,9 +176,6 @@ func (s *earlyUploadState) tryStart() {
 				s.disable(fmt.Errorf("early upload: stash spool target: %w", err))
 				return
 			}
-			s.mu.Lock()
-			s.spoolID = entry.SpoolID
-			s.mu.Unlock()
 			if err := s.worker.outputSpool.MarkUploading(s.ctx, entry.SpoolID, 0); err != nil {
 				s.disable(fmt.Errorf("early upload: mark spool uploading: %w", err))
 				return
