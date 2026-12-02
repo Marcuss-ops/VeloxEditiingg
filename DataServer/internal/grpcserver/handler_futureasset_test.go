@@ -97,7 +97,7 @@ func TestFutureAssetManifestsCarriesDeferredDriveStockWithoutMasterDownload(t *t
 		t.Fatalf("deferred stock manifests=%d, want 10", len(assets))
 	}
 	for _, asset := range assets {
-		if asset.AssetID == "" || asset.AssetKey == "" || asset.SizeBytes <= 0 || asset.SourceURI == "" {
+		if asset.AssetID == "" || asset.AssetKey == "" || asset.SizeBytes <= 0 || asset.SourceURI != "" {
 			t.Fatalf("incomplete deferred stock manifest: %+v", asset)
 		}
 		if asset.SHA256 != "" {
@@ -121,7 +121,7 @@ func TestFutureAssetManifestsDiscoversOverlayDeclaredInPrePayload(t *testing.T) 
 	if len(assets) != 1 {
 		t.Fatalf("overlay manifests=%d, want 1", len(assets))
 	}
-	if got := assets[0]; got.AssetKey != "intro-overlay" || got.AssetID != "intro-overlay" || got.SizeBytes != 4096 || got.SourceURI == "" {
+	if got := assets[0]; got.AssetKey != "intro-overlay" || got.AssetID != "intro-overlay" || got.SizeBytes != 4096 || got.SourceURI != "" {
 		t.Fatalf("overlay manifest=%+v, want deferred overlay asset", got)
 	}
 }
@@ -136,19 +136,14 @@ func TestFutureAssetManifestsUsesDriveLinkForStockAndRuntimeAssets(t *testing.T)
 	if len(assets) != 3 {
 		t.Fatalf("drive_link manifests=%d, want 3: %+v", len(assets), assets)
 	}
-	want := map[string]string{
-		"stock-1":   "https://drive.google.com/uc?export=download&id=stock-1&confirm=t",
-		"overlay-1": "https://drive.google.com/uc?export=download&id=overlay-1&confirm=t",
-		"audio-1":   "https://drive.google.com/uc?export=download&id=audio-1&confirm=t",
-	}
 	for _, asset := range assets {
-		if got := asset.SourceURI; got != want[asset.AssetID] {
-			t.Errorf("asset %s source_uri=%q, want %q", asset.AssetID, got, want[asset.AssetID])
+		if got := asset.SourceURI; got != "" {
+			t.Errorf("asset %s source_uri=%q, want empty URI for authenticated Master bridge", asset.AssetID, got)
 		}
 	}
 }
 
-func TestFutureAssetManifestsNormalizesDriveViewSourceURI(t *testing.T) {
+func TestFutureAssetManifestsRoutesDriveViewSourceURIThroughMasterBridge(t *testing.T) {
 	payload := []byte(`{
 		"runtime_assets": [{
 			"asset_id": "tts-1",
@@ -162,8 +157,8 @@ func TestFutureAssetManifestsNormalizesDriveViewSourceURI(t *testing.T) {
 	if len(assets) != 1 {
 		t.Fatalf("runtime manifests=%d, want 1", len(assets))
 	}
-	if got, want := assets[0].SourceURI, "https://drive.google.com/uc?export=download&id=tts-1&confirm=t"; got != want {
-		t.Fatalf("source_uri=%q, want %q", got, want)
+	if got := assets[0].SourceURI; got != "" {
+		t.Fatalf("source_uri=%q, want empty URI for authenticated Master bridge", got)
 	}
 }
 
@@ -197,7 +192,7 @@ func TestFutureAssetManifestsDiscoversDeferredStockInsideScenesJSON(t *testing.T
 		t.Fatalf("scenes_json deferred stock manifests=%d, want 10", len(assets))
 	}
 	for _, asset := range assets {
-		if asset.AssetID == "" || asset.AssetKey == "" || asset.SizeBytes <= 0 || asset.SourceURI == "" {
+		if asset.AssetID == "" || asset.AssetKey == "" || asset.SizeBytes <= 0 || asset.SourceURI != "" {
 			t.Fatalf("incomplete scenes_json deferred stock manifest: %+v", asset)
 		}
 		if asset.SHA256 != "" {
