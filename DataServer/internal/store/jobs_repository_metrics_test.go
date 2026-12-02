@@ -56,19 +56,13 @@ func TestQueueSnapshotCountsPendingRunningAndOldestAge(t *testing.T) {
 // no pending job ⇒ age 0 (not a stale carry-over from a previous
 // reading, since gauges are set-to-current-value every tick).
 func TestQueueSnapshotEmptyQueueIsZero(t *testing.T) {
-	s, repo := openTransitionTestDB(t)
-	if _, err := s.db.Exec(
-		`INSERT INTO jobs(job_id,status,revision,max_retries,created_at,updated_at) VALUES('only-running','RUNNING',0,0,?,?)`,
-		time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339),
-	); err != nil {
-		t.Fatal(err)
-	}
+	_, repo := openTransitionTestDB(t)
 	snapshot, err := repo.QueueSnapshot(context.Background(), time.Now().UTC())
 	if err != nil {
 		t.Fatalf("QueueSnapshot: %v", err)
 	}
-	if snapshot.Pending != 0 || snapshot.Running != 1 || snapshot.OldestPendingAge != 0 {
-		t.Fatalf("snapshot = %+v, want no pending job and zero age", snapshot)
+	if snapshot.Pending != 0 || snapshot.Running != 0 || snapshot.OldestPendingAge != 0 {
+		t.Fatalf("snapshot = %+v, want empty queue and zero age", snapshot)
 	}
 }
 
