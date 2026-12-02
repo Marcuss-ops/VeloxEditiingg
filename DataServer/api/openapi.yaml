@@ -1312,7 +1312,8 @@ components:
                     description: |
                         Master artifact URL until Drive delivery for the primary
                         artifact is SUCCEEDED and supplies a Drive file identity;
-                        then the verified Drive URL is returned.
+                        then `velox-drive://<file_id>` identifies the already
+                        published artifact so clients do not download it again.
                     type: string
                 attempt_status:
                     description: |
@@ -1345,6 +1346,9 @@ components:
                     type: string
                 drive_file_id:
                     description: Present only after a successful Drive delivery.
+                    type: string
+                drive_web_url:
+                    description: Human-facing HTTPS link for a verified Drive delivery.
                     type: string
                 failure_code:
                     description: |

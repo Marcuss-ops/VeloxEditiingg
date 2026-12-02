@@ -385,13 +385,14 @@ func driveDeliveryReceipt(ctx context.Context, db *store.SQLiteStore, jobID, cli
 				continue
 			}
 			candidate["drive_file_id"] = delivery.RemoteID
+			// The Producer treats HTTP(S) artifact_url values as bytes to
+			// download and persist locally. A Drive delivery is already the
+			// published final artifact, so use its opaque identity locator to
+			// bypass the redundant Master → Producer → Drive transfer. Keep the
+			// human-facing link separate from the machine locator.
+			candidate["artifact_url"] = "velox-drive://" + delivery.RemoteID
 			if remoteURL := strings.TrimSpace(delivery.RemoteURL); strings.HasPrefix(strings.ToLower(remoteURL), "https://") {
-				// The Producer's final-artifact contract recognizes an already
-				// published MP4 only when delivery_status + drive_file_id accompany
-				// an HTTPS artifact_url. velox-drive:// is the input-asset locator;
-				// returning it as artifact_url would make the Producer skip download
-				// but also omit the final_video artifact from its manifest.
-				candidate["artifact_url"] = remoteURL
+				candidate["drive_web_url"] = remoteURL
 			}
 			candidate["sha256"] = sha256
 			candidate["artifact_size_bytes"] = size
