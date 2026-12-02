@@ -13,13 +13,16 @@ import (
 
 func TestDriveDeliveryReceiptExposesOnlyCompletedDelivery(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		status     string
-		wantURL    bool
-		wantStatus string
+		name            string
+		status          string
+		remoteURL       string
+		wantURL         bool
+		wantArtifactURL string
+		wantStatus      string
 	}{
 		{name: "pending", status: "PENDING", wantStatus: "PENDING"},
-		{name: "succeeded", status: "SUCCEEDED", wantURL: true, wantStatus: "SUCCEEDED"},
+		{name: "succeeded", status: "SUCCEEDED", remoteURL: "https://drive.google.com/file/d/drive-file-1/view", wantURL: true, wantArtifactURL: "https://drive.google.com/file/d/drive-file-1/view", wantStatus: "SUCCEEDED"},
+		{name: "succeeded without HTTPS web link", status: "SUCCEEDED", remoteURL: "velox-drive://drive-file-1", wantStatus: "SUCCEEDED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "velox.db"))
@@ -50,7 +53,7 @@ func TestDriveDeliveryReceiptExposesOnlyCompletedDelivery(t *testing.T) {
 			if err := db.Delivery().InsertJobDelivery(&deliverystore.JobDelivery{
 				DeliveryID: "delivery-drive-receipt", ArtifactID: artifactID, DestinationID: "drive-dest",
 				IdempotencyKey: "idempotency-drive-receipt",
-				Status:         deliverycontract.DeliveryStatus(tc.status), RemoteID: "drive-file-1", RemoteURL: "https://drive.google.com/file/d/drive-file-1/view",
+				Status:         deliverycontract.DeliveryStatus(tc.status), RemoteID: "drive-file-1", RemoteURL: tc.remoteURL,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -69,6 +72,9 @@ func TestDriveDeliveryReceiptExposesOnlyCompletedDelivery(t *testing.T) {
 			_, hasURL := got["artifact_url"]
 			if hasURL != tc.wantURL {
 				t.Fatalf("receipt URL present=%t, want %t: %v", hasURL, tc.wantURL, got)
+			}
+			if tc.wantURL && (got["artifact_url"] != tc.wantArtifactURL || got["drive_web_url"] != tc.wantArtifactURL || got["drive_uri"] != "velox-drive://drive-file-1") {
+				t.Fatalf("receipt does not match the Producer final-artifact contract: %v", got)
 			}
 			if tc.wantURL && (got["drive_file_id"] != "drive-file-1" || got["sha256"] != "abc123" || got["artifact_size_bytes"] != int64(123)) {
 				t.Fatalf("completed receipt missing verified artifact identity: %v", got)
