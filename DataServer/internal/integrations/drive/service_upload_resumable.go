@@ -363,7 +363,12 @@ func (s *Service) uploadResumableChunksFrom(
 // initiateResumableUpload creates the session and returns the Location
 // (session URI) that the chunk PUTs target.
 func (s *Service) initiateResumableUpload(ctx context.Context, metaJSON []byte, size int64, token *Token) (string, time.Duration, error) {
-	const initURL = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable"
+	// Request the published URL in the final resumable-upload response. The
+	// relay persists this URL into the verified delivery receipt consumed by
+	// M2M producers; without the field, large artifacts can be uploaded
+	// successfully while the producer still falls back to downloading them
+	// through the Master.
+	const initURL = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, initURL, bytes.NewReader(metaJSON))
 	if err != nil {
 		return "", 0, fmt.Errorf("failed to create resumable init request: %w", err)

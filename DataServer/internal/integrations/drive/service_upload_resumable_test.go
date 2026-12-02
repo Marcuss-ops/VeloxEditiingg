@@ -62,6 +62,9 @@ func TestInitiateResumableSessionCreatesSessionWithoutUploadingBytes(t *testing.
 		switch req.Method {
 		case http.MethodPost:
 			initCount++
+			if got := req.URL.Query().Get("fields"); got != "id,webViewLink" {
+				t.Errorf("resumable response fields = %q, want id,webViewLink", got)
+			}
 			if got := req.Header.Get("X-Upload-Content-Length"); got != "6291456" {
 				t.Errorf("X-Upload-Content-Length = %q, want 6291456", got)
 			}
