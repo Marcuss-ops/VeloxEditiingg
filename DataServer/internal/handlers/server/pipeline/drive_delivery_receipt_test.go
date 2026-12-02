@@ -73,7 +73,7 @@ func TestDriveDeliveryReceiptExposesOnlyCompletedDelivery(t *testing.T) {
 			if hasURL != tc.wantURL {
 				t.Fatalf("receipt URL present=%t, want %t: %v", hasURL, tc.wantURL, got)
 			}
-			if tc.wantURL && (got["artifact_url"] != tc.wantArtifactURL || got["drive_web_url"] != tc.wantArtifactURL || got["drive_uri"] != "velox-drive://drive-file-1") {
+			if tc.wantURL && got["artifact_url"] != tc.wantArtifactURL {
 				t.Fatalf("receipt does not match the Producer final-artifact contract: %v", got)
 			}
 			if tc.wantURL && (got["drive_file_id"] != "drive-file-1" || got["sha256"] != "abc123" || got["artifact_size_bytes"] != int64(123)) {

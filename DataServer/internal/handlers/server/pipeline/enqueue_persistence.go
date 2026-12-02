@@ -377,15 +377,14 @@ func driveDeliveryReceipt(ctx context.Context, db *store.SQLiteStore, jobID, cli
 		}
 		candidate := gin.H{"delivery_status": string(delivery.Status)}
 		if string(delivery.Status) == "SUCCEEDED" && strings.TrimSpace(delivery.RemoteID) != "" && sha256 != "" && size > 0 {
-			driveRef, refErr := assetref.NewDeferredDrive(delivery.RemoteID)
+			_, refErr := assetref.NewDeferredDrive(delivery.RemoteID)
 			if refErr != nil {
 				// A provider receipt with an invalid Drive identity cannot be
-				// consumed by the Producer's deferred-Drive bridge.
+				// consumed by an M2M client as a published Drive artifact.
 				selected = candidate
 				continue
 			}
 			candidate["drive_file_id"] = delivery.RemoteID
-			candidate["drive_uri"] = driveRef.Wire()
 			if remoteURL := strings.TrimSpace(delivery.RemoteURL); strings.HasPrefix(strings.ToLower(remoteURL), "https://") {
 				// The Producer's final-artifact contract recognizes an already
 				// published MP4 only when delivery_status + drive_file_id accompany
@@ -393,7 +392,6 @@ func driveDeliveryReceipt(ctx context.Context, db *store.SQLiteStore, jobID, cli
 				// returning it as artifact_url would make the Producer skip download
 				// but also omit the final_video artifact from its manifest.
 				candidate["artifact_url"] = remoteURL
-				candidate["drive_web_url"] = remoteURL
 			}
 			candidate["sha256"] = sha256
 			candidate["artifact_size_bytes"] = size
