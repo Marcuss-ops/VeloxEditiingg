@@ -62,15 +62,25 @@ production evidence is tracked separately.
   `healthy`, version `1.4.55`, commit `ceaa674d49b1887cb2d67ea1d955ffaf38a2feff`,
   and gRPC started on port 9000; Docker reports the pinned digest above.
 
-- [ ] Verify current live receipts for `job_ec98223d202038b1` and
-  `job_6289f9d6e5426dc2`, including persisted delivery plans and every receipt
-  field, using authorized server access. The repo contains no production bearer
-  credential, and unauthenticated artifact requests return 401.
-- [ ] Capture artifact `HEAD` and `Range: bytes=0-0` status/headers from Master.
+- [x] Inspect the live DB records for `job_ec98223d202038b1` and
+  `job_6289f9d6e5426dc2`. Neither has a persisted delivery plan or delivery
+  row; both artifacts remain `storage_provider=local`, with no Drive receipt.
+  These pre-release jobs therefore confirm the old double-hop behavior; a
+  post-release real job is still needed to certify the new image's delivery.
+- [ ] Capture successful artifact `HEAD` and `Range: bytes=0-0`
+  status/headers from Master. The local admin bearer is rejected with
+  `m2m_token_rejected`; this route requires a `jobs.submit` M2M credential.
 - [ ] Capture #40 Content-Range/status for media fetches and a comparable
-  cold/warm pair; record workload, sizes, and timings.
+  cold/warm pair; record workload, sizes, and timings. Master-side metrics do
+  not include the object-store response headers.
 - [ ] Certify two sequential language jobs with CAS reuse `>=95%` and total
   runtime `<=3m30s` per language, including completed prefetch telemetry.
+  The two inspected production jobs show 78 and 71 cache misses, zero hits,
+  one deferred prefetch event each, and no future-task reservations.
+- [ ] Diagnose repeated `stale_preparation_fence` / `stale_source_certificate_fence`
+  acknowledgements from `host_57_129_132_133` observed after the Master restart
+  at 2026-12-03 09:13 UTC; the worker reconnected, but old task results kept
+  replaying in the journal through 09:17 UTC.
 - [x] Run focused DataServer/worker suites and the full-module gate:
   `bash scripts/ci/pre-removal-verify.sh` passed (`go vet ./...`, `go build
   ./...`, and `go test -count=1 -timeout=15m ./...`); complete worker-agent and
@@ -85,6 +95,8 @@ production evidence is tracked separately.
 - Full gate output: `/tmp/velox-pre-removal-verify.txt` (`OVERALL_RC=0`).
 - Full worker module: `go test -count=1 ./...` passed.
 - Full shared module: `go test -count=1 ./...` passed.
+- Master DB inspection was read-only. `HEAD`/`Range` HTTP probes returned 401
+  because the available admin token is not accepted by the M2M-only job route.
 - The live Master checks remain separate from local code acceptance; this
   checklist does not infer a production 206 or successful Drive receipt from
   local tests.
