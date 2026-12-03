@@ -115,6 +115,40 @@ func TestHandleTaskResultAck_IgnoresIdentityMismatchAndNonTerminalError(t *testi
 	}
 }
 
+func TestHandleTaskResultAck_DeletesOutboxForStaleFences(t *testing.T) {
+	for _, ackError := range []string{"stale_preparation_fence", "stale_source_certificate_fence"} {
+		t.Run(ackError, func(t *testing.T) {
+			store, err := spool.Open(":memory:")
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer store.Close()
+			w := &Worker{
+				config:      &config.WorkerConfig{WorkerID: "worker-stale-fence-ack", ProtocolVersion: controltransport.ProtocolVersionCurrent},
+				logger:      logger.New(logger.InfoLevel, io.Discard),
+				outputSpool: store,
+			}
+			rep := wireTestReporter(w, store)
+			payload, err := proto.Marshal(&pb.TaskResult{TaskId: "task-stale-fence", JobId: "job-stale-fence", AttemptId: "attempt-stale-fence", ReportHash: "hash-stale-fence"})
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if err := store.UpsertTaskResult(context.Background(), "task-stale-fence", "attempt-stale-fence", "hash-stale-fence", payload); err != nil {
+				t.Fatalf("upsert: %v", err)
+			}
+
+			rep.HandleAck(&pb.TaskResultAck{
+				TaskId: "task-stale-fence", JobId: "job-stale-fence",
+				AttemptId: "attempt-stale-fence", Error: ackError,
+			})
+			count, err := store.PendingTaskResultCount(context.Background())
+			if err != nil || count != 0 {
+				t.Fatalf("outbox count after stale-fence ACK = %d, err=%v; want 0", count, err)
+			}
+		})
+	}
+}
+
 func TestHandleTaskResultAck_CachesAckBeforeWaiterRegistration(t *testing.T) {
 	store, err := spool.Open(":memory:")
 	if err != nil {

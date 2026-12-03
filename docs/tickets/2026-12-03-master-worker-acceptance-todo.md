@@ -36,6 +36,10 @@ production evidence is tracked separately.
   persistence, and invalidation cases are covered across DataServer and worker
   tests; `prefetch_completed_at` is set only by a `prefetch_prepared` event.
   Production hit rate remains a live acceptance check below.
+- [x] Treat Master `stale_preparation_fence` and
+  `stale_source_certificate_fence` TaskResult ACKs as terminal in the worker,
+  deleting the rejected result from its durable outbox. Targeted worker tests
+  pass; the production image rollout remains open below.
 - [ ] Certify a real PREPARE reservation → GPU overlay work → FINALIZE sequence
   on the same production worker. Local dual-job tests prove same-worker cache
   prefetch behavior but do not exercise the production GPU overlay pipeline.
@@ -77,10 +81,14 @@ production evidence is tracked separately.
   runtime `<=3m30s` per language, including completed prefetch telemetry.
   The two inspected production jobs show 78 and 71 cache misses, zero hits,
   one deferred prefetch event each, and no future-task reservations.
-- [ ] Diagnose repeated `stale_preparation_fence` / `stale_source_certificate_fence`
-  acknowledgements from `host_57_129_132_133` observed after the Master restart
-  at 2026-12-03 09:13 UTC; the worker reconnected, but old task results kept
-  replaying in the journal through 09:17 UTC.
+- [x] Diagnose the repeated stale-fence acknowledgements from
+  `host_57_129_132_133` after the 2026-12-03 09:13 UTC Master restart. They
+  refer to jobs already FAILED/CANCELLED in the Master DB (Nov 11–29); the
+  worker kept their outbox reports because those ACK error codes were not
+  terminal.
+- [ ] Publish and deploy the signed worker image containing the stale-ACK fix
+  through `worker-image.yml` and the canonical `fleetctl update` path; confirm
+  the outbox stops replaying and the worker returns HEALTHY.
 - [x] Run focused DataServer/worker suites and the full-module gate:
   `bash scripts/ci/pre-removal-verify.sh` passed (`go vet ./...`, `go build
   ./...`, and `go test -count=1 -timeout=15m ./...`); complete worker-agent and

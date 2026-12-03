@@ -302,7 +302,18 @@ func (r *taskResultReporter) unregisterTaskResultAck(jobID, taskID, attemptID st
 }
 
 func taskResultAckIsTerminal(ack *pb.TaskResultAck) bool {
-	return ack != nil && (ack.GetError() == "" || ack.GetError() == "report_conflict")
+	if ack == nil {
+		return false
+	}
+	switch ack.GetError() {
+	case "", "report_conflict", "stale_preparation_fence", "stale_source_certificate_fence":
+		// These fences are definitive Master rejections. Retrying the same
+		// prepared/source result cannot make it current again and otherwise
+		// leaves the durable outbox replaying forever.
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *taskResultReporter) validateTaskResultAck(ctx context.Context, ack *pb.TaskResultAck) (string, bool) {
