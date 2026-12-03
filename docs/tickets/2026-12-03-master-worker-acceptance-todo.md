@@ -54,11 +54,13 @@ production evidence is tracked separately.
   `master-image.yml`; digest
   `ghcr.io/marcuss-ops/velox-server@sha256:4cfad7ff38ededadc516041245197294246b3c31ff62d642688d21372771e026`
   passed Cosign verification and the Master-only `deploy.yml` release check.
-- [ ] Apply that digest to production Master 51. The canonical local deploy
-  dry-run is blocked because `VELOX_MASTER_PUBLIC_URL` and the other deploy
-  inputs are absent from `.velox/production.env`; GitHub Environment
-  `production` currently has no variables or secrets. Do not infer values or
-  bypass `scripts/operator/deploy-production.sh`.
+- [x] Apply that digest to production Master 51 through
+  `scripts/operator/with-production-env.sh` and
+  `scripts/operator/deploy-production.sh --apply`. The deploy reused the
+  active Master runtime configuration in memory, resolved secrets from
+  OpenBao, and passed the canonical validator. Post-deploy `/health` reports
+  `healthy`, version `1.4.55`, commit `ceaa674d49b1887cb2d67ea1d955ffaf38a2feff`,
+  and gRPC started on port 9000; Docker reports the pinned digest above.
 
 - [ ] Verify current live receipts for `job_ec98223d202038b1` and
   `job_6289f9d6e5426dc2`, including persisted delivery plans and every receipt
