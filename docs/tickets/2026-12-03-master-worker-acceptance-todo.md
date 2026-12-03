@@ -48,6 +48,18 @@ production evidence is tracked separately.
 
 ## Live evidence and release
 
+- [x] Build and smoke the local development image `velox-server:local-53393fec`.
+  `/health` returned healthy, with gRPC started on the isolated dev port.
+- [x] Publish and verify the production image for commit `ceaa674d` through
+  `master-image.yml`; digest
+  `ghcr.io/marcuss-ops/velox-server@sha256:4cfad7ff38ededadc516041245197294246b3c31ff62d642688d21372771e026`
+  passed Cosign verification and the Master-only `deploy.yml` release check.
+- [ ] Apply that digest to production Master 51. The canonical local deploy
+  dry-run is blocked because `VELOX_MASTER_PUBLIC_URL` and the other deploy
+  inputs are absent from `.velox/production.env`; GitHub Environment
+  `production` currently has no variables or secrets. Do not infer values or
+  bypass `scripts/operator/deploy-production.sh`.
+
 - [ ] Verify current live receipts for `job_ec98223d202038b1` and
   `job_6289f9d6e5426dc2`, including persisted delivery plans and every receipt
   field, using authorized server access. The repo contains no production bearer
