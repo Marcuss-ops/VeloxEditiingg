@@ -58,6 +58,11 @@ production evidence is tracked separately.
   worker command/control handlers cancel active task contexts. Unit coverage
   verifies queued command ownership and active worker cancellation. Live
   cancellation certification remains open below.
+- [x] Preserve the upstream HTTP status when an asset transfer fails. The
+  worker transferer already captured 404/403/etc., but the downloader manager
+  discarded `TransferResult` on the failure path, so Master progress recorded
+  `http_status=0`. The terminal snapshot now retains the failed result;
+  `TestManager_FailedTransferPreservesHTTPStatus` passes under `-race`.
 - [x] Treat Master `stale_preparation_fence` and
   `stale_source_certificate_fence` TaskResult ACKs as terminal in the worker,
   deleting the rejected result from its durable outbox. Targeted worker tests
@@ -95,6 +100,15 @@ production evidence is tracked separately.
   Drive OAuth configuration is present in the materialized runtime env. The
   previous real jobs still lack delivery plans; a new Producer-submitted job
   with a Drive plan is required to certify a successful receipt.
+- [x] Re-audit prefetch progress for the two real jobs. `job_ec98223d202038b1`
+  has 142 queued, 10 started, and 8 failed asset events; each failed asset has
+  a matching runtime source binding to Producer host `77.93.152.122`, but its
+  persisted worker progress row has `http_status=0`. `job_6289f9d6e5426dc2`
+  has 156 queued, 2 started, and 78 READY asset rows. The worker code fix now
+  preserves HTTP status on failed transfers; these old rows will remain
+  unchanged and a post-rollout job is needed for live proof.
+- [x] Verify the worker HTTP-status preservation fix with the focused test and
+  full worker module race suite: `go test -race -count=1 ./...` passed.
 - [x] Build and smoke the local development image `velox-server:local-53393fec`.
   `/health` returned healthy, with gRPC started on the isolated dev port.
 - [x] Publish and verify the production image for commit `ceaa674d` through
@@ -134,6 +148,10 @@ production evidence is tracked separately.
   `mux_ms`, `upload_ms`, `frames`, and `encode_fps` for every executed phase.
 - [ ] Cancel one active production job and verify the gRPC cancellation reaches
   the owning worker, the task exits, and no FFmpeg/task process remains.
+- [ ] Add/persist a Content-Range sample for worker media fetches, then collect
+  one comparable cold/warm ObjectStore transfer. HTTP status is now preserved
+  on worker failures in code; worker release and live status evidence are still
+  pending.
 - [x] Diagnose the repeated stale-fence acknowledgements from
   `host_57_129_132_133` after the 2026-12-03 09:13 UTC Master restart. They
   refer to jobs already FAILED/CANCELLED in the Master DB (Nov 11–29); the

@@ -488,7 +488,11 @@ func (t *Transfer) scheduled(m *Manager) {
 			t.finishCancelled()
 			return
 		}
-		t.finish(TransferResult{}, err)
+		// A failed transfer still carries useful upstream evidence (for
+		// example HTTP 404/403 from an object store). Preserve that diagnostic
+		// result in the terminal snapshot instead of discarding it on the error
+		// path; the worker reports HTTPStatus through the Master progress row.
+		t.finish(result, err)
 		return
 	}
 	// Verification completed inside the transferer; VERIFYING → READY keeps

@@ -41,6 +41,29 @@ func TestManager_HashMismatch_FailsNeverReady(t *testing.T) {
 	}
 }
 
+func TestManager_FailedTransferPreservesHTTPStatus(t *testing.T) {
+	wantErr := errors.New("upstream asset not found")
+	tf := &fakeTransferer{
+		transfer: func(ctx context.Context, reportCtx context.Context, req DownloadRequest, _ func(downloadedBytes int64)) (TransferResult, error) {
+			return TransferResult{HTTPStatus: 404}, wantErr
+		},
+	}
+	m := newTestManager(t, tf)
+	_, err := m.Resolve(context.Background(), DownloadRequest{
+		JobID: "job-404", AssetKey: "missing-object", AssetID: "missing-object", Priority: DefaultPriority,
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Resolve error = %v, want upstream error", err)
+	}
+	snap, ok := m.Snapshot("missing-object")
+	if !ok || snap.State != DownloadFailed {
+		t.Fatalf("failed transfer snapshot = %+v (exists=%t), want FAILED", snap, ok)
+	}
+	if snap.HTTPStatus != 404 {
+		t.Fatalf("failed transfer HTTPStatus = %d, want 404", snap.HTTPStatus)
+	}
+}
+
 // TestManager_LastWaiterCancel_CancelsTransfer: when no job uses the asset
 // anymore, the shared transfer is cancelled and the partial download is not
 // promoted (CANCELLED state).
