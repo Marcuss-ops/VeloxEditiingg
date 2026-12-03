@@ -62,8 +62,9 @@ production evidence is tracked separately.
   ./...`, and `go test -count=1 -timeout=15m ./...`); complete worker-agent and
   shared module test suites passed. `make verify-main` is not a target in this
   checkout.
-- [ ] Commit and push each completed atomic change directly on `main`, then
-  confirm the remote contains it and update this checklist.
+- [x] Commit and push the completed atomic change directly on `main`; commit
+  `ceaa674d` is confirmed on `origin/main`. This checklist update is being
+  committed and pushed separately so its final status is tracked too.
 
 ## Evidence notes
 
