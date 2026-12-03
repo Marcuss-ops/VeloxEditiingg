@@ -484,6 +484,12 @@ type SubmitDeliveryPlanEntry struct {
 	Priority      int            `json:"priority,omitempty" validate:"omitempty,gte=0"`
 	RetryBudget   int            `json:"retry_budget,omitempty" validate:"omitempty,gte=0"`
 	Metadata      map[string]any `json:"metadata,omitempty"`
+	// Drive routing is scoped to this job and destination. The server
+	// folds these fields into the immutable plan metadata snapshot; Drive
+	// credentials remain exclusively in destination configuration.
+	FolderID      string `json:"folder_id,omitempty" validate:"omitempty,max=512"`
+	SubfolderName string `json:"subfolder_name,omitempty" validate:"omitempty,max=512"`
+	Filename      string `json:"filename,omitempty" validate:"omitempty,max=512"`
 }
 
 // ── POST /api/v1/creator/jobs family ───────────────────────────────────────

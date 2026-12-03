@@ -53,12 +53,22 @@ func submitRequestToRawPayload(req *SubmitJobRequest) map[string]interface{} {
 			if entry.RetryBudget != nil {
 				retryBudget = *entry.RetryBudget
 			}
-			entries = append(entries, map[string]interface{}{
+			item := map[string]interface{}{
 				"destination_id": entry.DestinationID,
 				"priority":       entry.Priority,
 				"retry_budget":   retryBudget,
-				"metadata":       entry.Metadata,
-			})
+				// Keep the canonical null shape in parity with CreatorPush;
+				// direct routing fields below are additive.
+				"metadata": entry.Metadata,
+			}
+			for key, value := range map[string]string{
+				"folder_id": entry.FolderID, "subfolder_name": entry.SubfolderName, "filename": entry.Filename,
+			} {
+				if value != "" {
+					item[key] = value
+				}
+			}
+			entries = append(entries, item)
 		}
 		raw["delivery_plan"] = entries
 	}

@@ -866,6 +866,12 @@ components:
                 destination_id:
                     minLength: 1
                     type: string
+                filename:
+                    maxLength: 512
+                    type: string
+                folder_id:
+                    maxLength: 512
+                    type: string
                 metadata:
                     additionalProperties: {}
                     type: object
@@ -876,6 +882,9 @@ components:
                     default: 3
                     minimum: 0
                     type: integer
+                subfolder_name:
+                    maxLength: 512
+                    type: string
             required:
                 - destination_id
             type: object

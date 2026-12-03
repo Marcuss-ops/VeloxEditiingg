@@ -89,7 +89,7 @@ func (r *DriveStreamRelay) prepareArtifactLocked(ctx context.Context, uploadID, 
 		// Folder naming mirrors the MP4 naming (relayFileName): the Drive
 		// subfolder takes the human-readable video title instead of the
 		// opaque artifact id, so both land under the same online name.
-		folderName := relayFolderName(title, artifactID)
+		folderName := drivePlanSubfolderName(t.Metadata, relayFolderName(title, artifactID))
 		folder, err := r.drive.GetOrCreateFolder(ctx, folderName, parent)
 		if err != nil {
 			return fmt.Errorf("create Drive relay project folder: %w", err)
@@ -99,7 +99,7 @@ func (r *DriveStreamRelay) prepareArtifactLocked(ctx context.Context, uploadID, 
 				"job_id", jobID, "video_name", t.VideoTitle, "artifact_id", artifactID)
 			title = "Video " + jobID
 		}
-		fileName := relayFileName(title, artifactID)
+		fileName := drivePlanFileName(t.Metadata, relayFileName(title, artifactID))
 		sessionURI, err := r.drive.InitiateRelaySession(ctx, fileName, folder.ID, artifactID, t.DestinationID, t.PublicationID)
 		if err != nil {
 			return fmt.Errorf("initialize Drive relay session: %w", err)

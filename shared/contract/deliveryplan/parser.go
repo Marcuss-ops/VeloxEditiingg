@@ -246,6 +246,11 @@ func parsePlanned(raw interface{}) ([]Entry, error) {
 // retry_budget slip through).
 func entryFromMap(m map[string]interface{}, index int) (Entry, error) {
 	s := shapeFromMap(m)
+	metadata, err := mergeDirectRoutingFields(m, s.Metadata, index)
+	if err != nil {
+		return s, err
+	}
+	s.Metadata = metadata
 	if _, supplied := m["retry_budget"]; !supplied {
 		s.RetryBudget = DefaultDeliveryRetryBudget
 	}
@@ -267,7 +272,96 @@ func entryFromMap(m map[string]interface{}, index int) (Entry, error) {
 			fmt.Sprintf("must be >= 0 (got %d)", s.Priority),
 		)
 	}
+	if err := validateRoutingMetadata(s.Metadata, index); err != nil {
+		return s, err
+	}
 	return s, nil
+}
+
+func mergeDirectRoutingFields(m map[string]interface{}, metadata map[string]interface{}, index int) (map[string]interface{}, error) {
+	if m == nil {
+		return metadata, nil
+	}
+	for _, key := range []string{"folder_id", "subfolder_name", "filename"} {
+		raw, supplied := m[key]
+		if !supplied || raw == nil {
+			continue
+		}
+		value, ok := raw.(string)
+		if !ok {
+			return metadata, NewValidationError(FieldPath(index, key), "must be a string")
+		}
+		if metadata == nil {
+			metadata = make(map[string]interface{}, 3)
+		}
+		if existing, exists := metadata[key]; exists {
+			existingString, stringValue := existing.(string)
+			if !stringValue || existingString != value {
+				return metadata, NewValidationError(FieldPath(index, key), "conflicts with metadata."+key)
+			}
+		}
+		metadata[key] = value
+	}
+	return metadata, nil
+}
+
+// validateRoutingMetadata keeps the optional Drive routing fields in the
+// persisted per-job plan safe and predictable. The generic metadata map is
+// retained for provider-specific publication metadata, but credentials must
+// stay in destination configuration and path components must never be
+// interpreted as filesystem paths.
+func validateRoutingMetadata(metadata map[string]interface{}, index int) error {
+	if len(metadata) == 0 {
+		return nil
+	}
+	for _, key := range []string{"folder_id", "subfolder_name", "filename"} {
+		raw, exists := metadata[key]
+		if !exists {
+			continue
+		}
+		value, ok := raw.(string)
+		if !ok {
+			return NewValidationError(FieldPath(index, "metadata."+key), "must be a string")
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return NewValidationError(FieldPath(index, "metadata."+key), "must not be empty")
+		}
+		if len(value) > 512 || strings.IndexFunc(value, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+			return NewValidationError(FieldPath(index, "metadata."+key), "has invalid length or control characters")
+		}
+		if key != "folder_id" && strings.ContainsAny(value, `/\\`) {
+			return NewValidationError(FieldPath(index, "metadata."+key), "must be a name, not a path")
+		}
+	}
+	if containsProviderCredential(metadata) {
+		return NewValidationError(FieldPath(index, "metadata"), "provider credentials must be configured on the destination")
+	}
+	return nil
+}
+
+func containsProviderCredential(value interface{}) bool {
+	switch v := value.(type) {
+	case map[string]interface{}:
+		for key, child := range v {
+			normalized := strings.ToLower(strings.NewReplacer("_", "", "-", "", ".", "").Replace(key))
+			if strings.Contains(normalized, "token") || strings.Contains(normalized, "secret") ||
+				strings.Contains(normalized, "password") || strings.Contains(normalized, "privatekey") ||
+				strings.Contains(normalized, "apikey") || strings.Contains(normalized, "authorization") {
+				return true
+			}
+			if containsProviderCredential(child) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, child := range v {
+			if containsProviderCredential(child) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // shapeFromMap reads the per-entry keys. Returns Entry with no
@@ -300,7 +394,11 @@ func shapeFromMap(m map[string]interface{}) Entry {
 func metadataFromMap(m map[string]interface{}) map[string]interface{} {
 	if v, ok := m["metadata"]; ok {
 		if mm, ok := v.(map[string]interface{}); ok {
-			return mm
+			cloned := make(map[string]interface{}, len(mm))
+			for key, value := range mm {
+				cloned[key] = value
+			}
+			return cloned
 		}
 	}
 	return nil

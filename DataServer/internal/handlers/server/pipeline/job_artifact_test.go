@@ -175,6 +175,9 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 	if head.Code != http.StatusOK || head.Body.Len() != 0 {
 		t.Fatalf("HEAD status/body=%d/%d, want 200/0", head.Code, head.Body.Len())
 	}
+	if got := head.Header().Get("Accept-Ranges"); got != "bytes" {
+		t.Fatalf("HEAD Accept-Ranges=%q, want bytes", got)
+	}
 	if got, want := head.Header().Get("Content-Length"), "36"; got != want {
 		t.Fatalf("HEAD Content-Length=%q, want %q", got, want)
 	}

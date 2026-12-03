@@ -88,6 +88,8 @@ func (d *DriveProvider) Deliver(ctx context.Context, artifact *repository.Artifa
 	if folderName == "" {
 		folderName = artifact.ID
 	}
+	folderName = drivePlanSubfolderName(destination.DeliveryMetadataJSON, folderName)
+	fileName = drivePlanFileName(destination.DeliveryMetadataJSON, fileName)
 	uploadRes, err := d.service.UploadVideoNamed(ctx, filePath, folderName, fileName, driveFolderReference(destination), marker)
 	if err != nil {
 		return nil, classifyDriveError(err)

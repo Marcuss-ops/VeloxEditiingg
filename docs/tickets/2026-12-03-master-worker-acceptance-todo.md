@@ -1,0 +1,75 @@
+# Master/worker delivery and speed acceptance — TODO
+
+Scope: `VeloxEditiingg` on `main`, including its `DataServer` module, shared
+contracts, and tracked worker agent under `RemoteCodex/native/worker-agent-go`.
+PipelineGen is out of scope and its separate local copies were removed from the
+workspace. Checkmarks below mean local repository evidence is complete; live
+production evidence is tracked separately.
+
+## Code and contract
+
+- [x] Trace PREPARE `delivery_plan` through validation, atomic job/task creation,
+  durable `job_delivery_plans`, FINALIZE, delivery execution, and GET receipt
+  projection. Evidence: `atomic_job_task.go`, finalization delivery tests,
+  `drive_delivery_receipt_test.go`, and full-module tests.
+- [x] Implement the Master-side streaming Drive relay and durable receipt path.
+  Drive destination resolution fails closed; the receipt exposes
+  `delivery_status`, Drive file ID, HTTPS URL, SHA-256, and size only after
+  successful delivery. Evidence: `drive_stream_relay.go`, Drive provider
+  bootstrap, receipt tests, and finalization tests. Production destination
+  registration and real-job receipts remain live checks below.
+- [x] Add typed per-payload `folder_id`, `subfolder_name`, and `filename` fields.
+  The shared delivery-plan parser folds them into immutable plan metadata,
+  rejects unsafe names/conflicting values/provider secrets, and both buffered
+  and streaming Drive uploads honor the routing. Evidence:
+  `parser_test.go`, canonical payload parity test, Drive routing tests, and the
+  generated OpenAPI schema.
+- [x] Keep jobs in `DELIVERING` while required delivery is pending; GET projects
+  pending/succeeded delivery state and publishes the Drive receipt only after
+  success. PREPARE/finalization idempotency and GET projection are pinned by
+  service, plan, and receipt tests.
+- [x] `GET` and `HEAD /api/v1/jobs/{id}/artifact` advertise byte ranges; GET
+  range requests return correct `206`, body, `Content-Range`, digest, and ETag.
+  Evidence: `TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges`.
+- [x] Trace reservation, future-plan transfer, worker prefetch, CAS-backed cache
+  reuse, and prepared-event telemetry. Success, cancellation, failure,
+  persistence, and invalidation cases are covered across DataServer and worker
+  tests; `prefetch_completed_at` is set only by a `prefetch_prepared` event.
+  Production hit rate remains a live acceptance check below.
+- [ ] Certify a real PREPARE reservation → GPU overlay work → FINALIZE sequence
+  on the same production worker. Local dual-job tests prove same-worker cache
+  prefetch behavior but do not exercise the production GPU overlay pipeline.
+- [ ] Reconcile the production Master local-storage catalog for READY rows
+  whose files are missing. This requires an auditable repair plan against the
+  live DB/filesystem; no assets will be fabricated from this code checkout.
+- [ ] Verify Drive source reachability from the production worker and collect
+  mixed/transcode `worker_timing`; evaluate fMP4 only after its certification
+  gate.
+
+## Live evidence and release
+
+- [ ] Verify current live receipts for `job_ec98223d202038b1` and
+  `job_6289f9d6e5426dc2`, including persisted delivery plans and every receipt
+  field, using authorized server access. The repo contains no production bearer
+  credential, and unauthenticated artifact requests return 401.
+- [ ] Capture artifact `HEAD` and `Range: bytes=0-0` status/headers from Master.
+- [ ] Capture #40 Content-Range/status for media fetches and a comparable
+  cold/warm pair; record workload, sizes, and timings.
+- [ ] Certify two sequential language jobs with CAS reuse `>=95%` and total
+  runtime `<=3m30s` per language, including completed prefetch telemetry.
+- [x] Run focused DataServer/worker suites and the full-module gate:
+  `bash scripts/ci/pre-removal-verify.sh` passed (`go vet ./...`, `go build
+  ./...`, and `go test -count=1 -timeout=15m ./...`); complete worker-agent and
+  shared module test suites passed. `make verify-main` is not a target in this
+  checkout.
+- [ ] Commit and push each completed atomic change directly on `main`, then
+  confirm the remote contains it and update this checklist.
+
+## Evidence notes
+
+- Full gate output: `/tmp/velox-pre-removal-verify.txt` (`OVERALL_RC=0`).
+- Full worker module: `go test -count=1 ./...` passed.
+- Full shared module: `go test -count=1 ./...` passed.
+- The live Master checks remain separate from local code acceptance; this
+  checklist does not infer a production 206 or successful Drive receipt from
+  local tests.

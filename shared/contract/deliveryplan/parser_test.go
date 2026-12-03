@@ -260,6 +260,62 @@ func TestParse_HappyPaths(t *testing.T) {
 	}
 }
 
+func TestParse_ValidatesDriveRoutingMetadataAndRejectsCredentials(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		meta map[string]interface{}
+		want string
+	}{
+		{name: "valid per-job route", meta: map[string]interface{}{"folder_id": "drive-folder", "subfolder_name": "Project 17", "filename": "final.mp4"}},
+		{name: "nested provider token", meta: map[string]interface{}{"options": map[string]interface{}{"access_token": "secret"}}, want: "delivery_plan.0.metadata"},
+		{name: "path in subfolder", meta: map[string]interface{}{"subfolder_name": "../private"}, want: "delivery_plan.0.metadata.subfolder_name"},
+		{name: "non-string filename", meta: map[string]interface{}{"filename": 17}, want: "delivery_plan.0.metadata.filename"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse(map[string]interface{}{"delivery_plan": []interface{}{map[string]interface{}{
+				"destination_id": "drive-main", "metadata": tc.meta,
+			}}})
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("Parse() error = %v", err)
+				}
+				return
+			}
+			var validation *ValidationError
+			if !errors.As(err, &validation) || validation.Field() != tc.want {
+				t.Fatalf("Parse() error = %v, want validation field %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestParse_FoldsDirectDriveRoutingFieldsIntoPlanMetadata(t *testing.T) {
+	t.Parallel()
+	entries, err := Parse(map[string]interface{}{"delivery_plan": []interface{}{map[string]interface{}{
+		"destination_id": "drive-main", "folder_id": "folder-1",
+		"subfolder_name": "project-1", "filename": "final.mp4",
+	}}})
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	for key, want := range map[string]string{"folder_id": "folder-1", "subfolder_name": "project-1", "filename": "final.mp4"} {
+		if got := entries[0].Metadata[key]; got != want {
+			t.Errorf("metadata[%q] = %v, want %q", key, got, want)
+		}
+	}
+
+	_, err = Parse(map[string]interface{}{"delivery_plan": []interface{}{map[string]interface{}{
+		"destination_id": "drive-main", "folder_id": "folder-1",
+		"metadata": map[string]interface{}{"folder_id": "folder-2"},
+	}}})
+	var validation *ValidationError
+	if !errors.As(err, &validation) || validation.Field() != "delivery_plan.0.folder_id" {
+		t.Fatalf("conflicting route error = %v, want delivery_plan.0.folder_id", err)
+	}
+}
+
 func TestParseDefaultsOmittedRetryBudgetToCurrentContractValue(t *testing.T) {
 	entries, err := Parse(map[string]interface{}{
 		"delivery_plan": []interface{}{map[string]interface{}{"destination_id": "drive-main"}},

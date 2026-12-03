@@ -251,6 +251,9 @@ func TestAtomicJobTaskCreator_HappyPath_SingleDestinationDeliveryPlan(t *testing
 				"priority":       0,
 				"retry_budget":   3,
 				"enabled":        true,
+				"folder_id":      "drive-project-folder",
+				"subfolder_name": "project-en",
+				"filename":       "final-en.mp4",
 			},
 		},
 	})
@@ -295,14 +298,15 @@ func TestAtomicJobTaskCreator_HappyPath_SingleDestinationDeliveryPlan(t *testing
 
 	// Exactly one job_delivery_plans row pointing at drive-main.
 	var (
-		plansN      int
-		plansDestID string
-		plansBudget int
+		plansN        int
+		plansDestID   string
+		plansBudget   int
+		plansMetadata string
 	)
 	if err := s.db.QueryRowContext(context.Background(),
-		`SELECT COUNT(*), COALESCE(MIN(destination_id), ''), COALESCE(MIN(retry_budget), 0)
+		`SELECT COUNT(*), COALESCE(MIN(destination_id), ''), COALESCE(MIN(retry_budget), 0), COALESCE(MIN(metadata_json), '{}')
 		   FROM job_delivery_plans WHERE job_id = ?`, jobID,
-	).Scan(&plansN, &plansDestID, &plansBudget); err != nil {
+	).Scan(&plansN, &plansDestID, &plansBudget, &plansMetadata); err != nil {
 		t.Fatalf("SELECT job_delivery_plans: %v", err)
 	}
 	if plansN != 1 {
@@ -313,6 +317,11 @@ func TestAtomicJobTaskCreator_HappyPath_SingleDestinationDeliveryPlan(t *testing
 	}
 	if plansBudget != 3 {
 		t.Errorf("plans.retry_budget = %d; want 3", plansBudget)
+	}
+	for _, route := range []string{`"folder_id":"drive-project-folder"`, `"subfolder_name":"project-en"`, `"filename":"final-en.mp4"`} {
+		if !strings.Contains(plansMetadata, route) {
+			t.Errorf("persisted plan metadata %q does not contain %s", plansMetadata, route)
+		}
 	}
 }
 

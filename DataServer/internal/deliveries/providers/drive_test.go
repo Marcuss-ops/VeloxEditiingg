@@ -37,3 +37,16 @@ func TestDriveFolderReferenceFallsBackToDestination(t *testing.T) {
 		t.Fatalf("driveFolderReference() = %q, want configured-folder", got)
 	}
 }
+
+func TestDrivePlanMetadataRoutesSubfolderAndFilename(t *testing.T) {
+	const metadata = `{"folder_id":"parent-folder","subfolder_name":"Project / DE","filename":"final-de"}`
+	if got := drivePlanSubfolderName(metadata, "title"); got != "project___de" {
+		t.Fatalf("drivePlanSubfolderName() = %q, want sanitized per-job subfolder", got)
+	}
+	if got := drivePlanFileName(metadata, "fallback.mp4"); got != "final-de.mp4" {
+		t.Fatalf("drivePlanFileName() = %q, want per-job filename with MP4 extension", got)
+	}
+	if got := drivePlanSubfolderName(`{}`, "title"); got != "title" {
+		t.Fatalf("drivePlanSubfolderName() fallback = %q, want title", got)
+	}
+}

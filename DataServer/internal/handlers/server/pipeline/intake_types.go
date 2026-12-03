@@ -327,6 +327,11 @@ type SubmitDeliveryPlanEntry struct {
 	// the contract.
 	RetryBudget *int `json:"retry_budget,omitempty"`
 	Metadata    any  `json:"metadata,omitempty"`
+	// Per-job Drive routing options are persisted in the delivery plan
+	// metadata snapshot and never carry provider credentials.
+	FolderID      string `json:"folder_id,omitempty"`
+	SubfolderName string `json:"subfolder_name,omitempty"`
+	Filename      string `json:"filename,omitempty"`
 }
 
 // SubmitPublication describes one concrete publication of a rendered output.
