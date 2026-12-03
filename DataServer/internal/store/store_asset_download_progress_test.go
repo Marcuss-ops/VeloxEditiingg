@@ -93,7 +93,7 @@ func TestAssetProgressReadModelCapturesTwentyNineAssetsAndBlocker(t *testing.T) 
 			BytesDownloaded: gotBytes, BytesTotal: 4096, Attempt: 2, HTTPStatus: httpStatus,
 			HashVerified: hashOK, SHA256: fmt.Sprintf("%064x", i+1), ErrorCode: errorCode, ErrorDetail: detail,
 			ContentRange: fmt.Sprintf("bytes 0-4095/%d", 4096),
-			UpdatedAt: now.Add(time.Duration(i) * time.Second), ReceivedAt: now.Add(time.Duration(i) * time.Second),
+			UpdatedAt:    now.Add(time.Duration(i) * time.Second), ReceivedAt: now.Add(time.Duration(i) * time.Second),
 			JobRefs: []AssetDownloadJobRef{{JobID: "job-29-assets", TaskID: "task-29"}},
 		}); err != nil {
 			t.Fatal(err)
