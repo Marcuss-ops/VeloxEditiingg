@@ -109,6 +109,17 @@ production evidence is tracked separately.
   unchanged and a post-rollout job is needed for live proof.
 - [x] Verify the worker HTTP-status preservation fix with the focused test and
   full worker module race suite: `go test -race -count=1 ./...` passed.
+- [x] Publish, sign, verify, certify, and deploy the worker HTTP-status
+  preservation fix from commit `59e10fb1ce19560ab5445985c6e5ea0a85753420`.
+  Worker image release workflow `47154647579` passed all race, build, signing,
+  certification, and post-build checks. Cosign verified
+  `ghcr.io/marcuss-ops/velox-worker@sha256:1f47f612ef385a311477b853b086022b5e2e00c8b4c0a7553e7ae99789e6f216`.
+  Fleet operation `a1f3ca74-2865-4e15-9870-2a48f122dbb6` succeeded for the
+  immutable worker ID `host_57_129_132_133`; two smoke operations
+  (`47d34832-8e3d-4a53-96f7-1b815a797eb3`,
+  `08caa597-9026-4d65-97be-b75825f32ce6`) succeeded, then resume operation
+  `e2bfaade-5c84-4502-8c13-9be522f860d8` succeeded. Final inspect reports
+  CONNECTED/HEALTHY, 0 active jobs, and a running digest matching the target.
 - [x] Build and smoke the local development image `velox-server:local-53393fec`.
   `/health` returned healthy, with gRPC started on the isolated dev port.
 - [x] Publish and verify the production image for commit `ceaa674d` through
@@ -150,8 +161,8 @@ production evidence is tracked separately.
   the owning worker, the task exits, and no FFmpeg/task process remains.
 - [ ] Add/persist a Content-Range sample for worker media fetches, then collect
   one comparable cold/warm ObjectStore transfer. HTTP status is now preserved
-  on worker failures in code; worker release and live status evidence are still
-  pending.
+  on worker failures in the deployed image; a new runtime media fetch is needed
+  to verify post-rollout HTTP status evidence.
 - [x] Diagnose the repeated stale-fence acknowledgements from
   `host_57_129_132_133` after the 2026-12-03 09:13 UTC Master restart. They
   refer to jobs already FAILED/CANCELLED in the Master DB (Nov 11–29); the
