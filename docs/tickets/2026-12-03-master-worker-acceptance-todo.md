@@ -86,8 +86,13 @@ production evidence is tracked separately.
   asset rows. It stats each registered `storage_key`, logs missing-file totals
   with a short ID sample, and leaves rows and files unchanged so source-specific
   recovery policy is not guessed. `go test ./internal/audit` and the complete
-  `scripts/ci/pre-removal-verify.sh` gate pass. Deploy the check and verify its
-  production startup report before closing the live integrity item.
+  `scripts/ci/pre-removal-verify.sh` gate pass. Master image release workflow
+  `47167079798` passed all four race shards, build, push, and signing; local
+  Cosign verification and Master-only verifier workflow `47168860652` passed.
+  Digest `ghcr.io/marcuss-ops/velox-server@sha256:c47460a23bda74d5264d68c5b372ffd47138923d91620e47cb4b939ba4cb3278`
+  is running on Master 51 at commit `037466d73a66bb27f3a4e98e1ef51bca6dd7a756`.
+  Startup journal reports exactly 9,041 missing files and five sample IDs;
+  `/health/ready` remains ready and all DB rows/files remain unchanged.
 - [ ] Reconcile those missing assets. Recovery/retention must be decided from
   the recorded source references; no DB status or source files were changed.
 - [ ] Verify Drive source reachability from the production worker and collect
@@ -227,12 +232,21 @@ production evidence is tracked separately.
   resolved server env on Master contains the two expected addresses; local
   `/health/ready` stayed ready after restart. The operator env file is
   gitignored and no credentials were written to the repository.
+- [x] Apply the signed startup-integrity release using the canonical deployment
+  path. `deploy-production.sh --check` and `--apply` passed; Master runs digest
+  `c47460a23bda74d5264d68c5b372ffd47138923d91620e47cb4b939ba4cb3278` and
+  reports `ready`, commit `037466d73a66bb27f3a4e98e1ef51bca6dd7a756`, and gRPC
+  started on port 9000. The boot journal contains the 9,041-row warning.
 
 ## Evidence notes
 
 - Full gate output: `/tmp/velox-pre-removal-verify.txt` (`OVERALL_RC=0`).
 - Startup asset-integrity diagnostic: `DataServer/internal/audit/data_layer.go`;
   focused test `TestAuditReportsMissingReadyLocalAssetFilesWithoutMutatingRows`.
+- Current Master startup log at 2026-12-03 18:01:45 UTC: `READY/local asset
+  storage integrity: 9041 catalog files missing`; the warning confirms rows were
+  left unchanged. This check is read-only and intentionally does not choose a
+  retention or source-recovery policy.
 - Full worker module: `go test -count=1 ./...` passed.
 - Full shared module: `go test -count=1 ./...` passed.
 - Artifact auth/range test passed after `0885107f`; `go vet` passed for
