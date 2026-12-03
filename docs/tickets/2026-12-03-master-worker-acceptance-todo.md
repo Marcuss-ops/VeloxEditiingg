@@ -43,9 +43,14 @@ production evidence is tracked separately.
 - [ ] Certify a real PREPARE reservation → GPU overlay work → FINALIZE sequence
   on the same production worker. Local dual-job tests prove same-worker cache
   prefetch behavior but do not exercise the production GPU overlay pipeline.
-- [ ] Reconcile the production Master local-storage catalog for READY rows
-  whose files are missing. This requires an auditable repair plan against the
-  live DB/filesystem; no assets will be fabricated from this code checkout.
+- [x] Audit the production Master local-storage catalog read-only. All 9,041
+  READY/local asset rows (19,798,499,810 recorded bytes) point to missing
+  absolute paths; `storage/assets` contains zero files. Overlapping source
+  mappings include 8,362 generated `video_segment`, 557 prepared-window, 231
+  `drive_deferred`, 76 `drive_public`, 269 `creator_upload`, 87 `file`, 15
+  `https`, and 2 rows without a source record.
+- [ ] Reconcile those missing assets. Recovery/retention must be decided from
+  the recorded source references; no DB status or source files were changed.
 - [ ] Verify Drive source reachability from the production worker and collect
   mixed/transcode `worker_timing`; evaluate fMP4 only after its certification
   gate.
@@ -114,6 +119,9 @@ production evidence is tracked separately.
 - Full shared module: `go test -count=1 ./...` passed.
 - Master DB inspection was read-only. `HEAD`/`Range` HTTP probes returned 401
   because the available admin token is not accepted by the M2M-only job route.
+- Local storage audit was read-only; none of the 9,041 READY/local storage keys
+  resolved to a file on the Master, and no files were present under
+  `.velox/data/storage/assets`.
 - The live Master checks remain separate from local code acceptance; this
   checklist does not infer a production 206 or successful Drive receipt from
   local tests.
