@@ -63,8 +63,8 @@ production evidence is tracked separately.
   shared module test suites passed. `make verify-main` is not a target in this
   checkout.
 - [x] Commit and push the completed atomic change directly on `main`; commit
-  `ceaa674d` is confirmed on `origin/main`. This checklist update is being
-  committed and pushed separately so its final status is tracked too.
+  `ceaa674d` is confirmed on `origin/main`. Final checklist status is recorded
+  by `0bf27b1a`, also confirmed on `origin/main`.
 
 ## Evidence notes
 
