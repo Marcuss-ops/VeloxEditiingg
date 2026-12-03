@@ -235,6 +235,36 @@ func (s *SQLiteStore) GetPrimaryReadyArtifactForClient(ctx context.Context, jobI
 	return &a, nil
 }
 
+// GetPrimaryReadyArtifactByJob selects the public output for an operator-level
+// artifact read. Callers must enforce operator authentication before using
+// this unscoped lookup; machine clients must use GetPrimaryReadyArtifactForClient.
+func (s *SQLiteStore) GetPrimaryReadyArtifactByJob(ctx context.Context, jobID string) (*Artifact, error) {
+	if strings.TrimSpace(jobID) == "" {
+		return nil, sql.ErrNoRows
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT a.id, a.job_id, COALESCE(a.attempt_id,0), a.type, a.storage_provider,
+		       COALESCE(a.storage_key,''), COALESCE(a.storage_url,''), COALESCE(a.local_path,''),
+		       COALESCE(a.sha256,''), COALESCE(a.size_bytes,0), COALESCE(a.duration_seconds,0.0),
+		       COALESCE(a.duration_ms,0), COALESCE(a.mime_type,''), COALESCE(a.verified_at,''),
+	       a.status, a.created_at
+		FROM artifacts a
+		WHERE a.job_id = ? AND a.status = 'READY'
+		ORDER BY CASE WHEN a.type = 'final_video' THEN 0
+		              WHEN a.type = 'video' OR substr(a.type, 1, 6) = 'video/' THEN 1
+		              ELSE 3 END,
+		         a.created_at DESC, a.id ASC
+		LIMIT 1`, strings.TrimSpace(jobID))
+	var a Artifact
+	if err := row.Scan(&a.ID, &a.JobID, &a.AttemptID, &a.Type, &a.StorageProvider,
+		&a.StorageKey, &a.StorageURL, &a.LocalPath, &a.SHA256, &a.SizeBytes,
+		&a.DurationSeconds, &a.DurationMs, &a.MimeType, &a.VerifiedAt,
+		&a.Status, &a.CreatedAt); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
 func scanArtifacts(rows *sql.Rows) ([]Artifact, error) {
 	var out []Artifact
 	for rows.Next() {

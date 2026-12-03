@@ -93,7 +93,9 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 	cfg.ControlPlane.RESTPublic = "https://master.example"
 	h := &Handlers{cfg: cfg, store: db, artifactBlobStore: blobStore}
 	r := gin.New()
-	h.RegisterRoutes(r, func(c *gin.Context) { c.Next() }, NewM2MJwAuthMiddleware(&config.Config{}, db, newM2MRateLimiter()))
+	const adminSecret = "operator-artifact-read-secret"
+	adminArtifactAuth := NewM2MOrAdminAuthMiddleware(&config.Config{}, db, newM2MRateLimiter(), adminSecret, func(c *gin.Context) { c.Next() })
+	h.RegisterRoutes(r, func(c *gin.Context) { c.Next() }, NewM2MJwAuthMiddleware(&config.Config{}, db, newM2MRateLimiter()), adminArtifactAuth)
 	request := func(method, clientSecret, rangeHeader string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/v1/jobs/"+jobID+"/artifact", nil)
@@ -180,6 +182,14 @@ func TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges(t *testing.T) {
 	}
 	if got, want := head.Header().Get("Content-Length"), "36"; got != want {
 		t.Fatalf("HEAD Content-Length=%q, want %q", got, want)
+	}
+	adminHead := request(http.MethodHead, adminSecret, "")
+	if adminHead.Code != http.StatusOK || adminHead.Body.Len() != 0 || adminHead.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("operator HEAD status/body/ranges=%d/%d/%q, want 200/0/bytes", adminHead.Code, adminHead.Body.Len(), adminHead.Header().Get("Accept-Ranges"))
+	}
+	adminRange := request(http.MethodGet, adminSecret, "bytes=0-0")
+	if adminRange.Code != http.StatusPartialContent || adminRange.Body.String() != body[:1] || adminRange.Header().Get("Content-Range") != "bytes 0-0/36" {
+		t.Fatalf("operator range status/body/content-range=%d/%q/%q, want 206/%q/bytes 0-0/36", adminRange.Code, adminRange.Body.String(), adminRange.Header().Get("Content-Range"), body[:1])
 	}
 
 	other := request(http.MethodGet, otherSecret, "")

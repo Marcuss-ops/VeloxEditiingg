@@ -2012,7 +2012,8 @@ paths:
                     description: Response.
             security:
                 - bearerM2MToken: []
-            summary: Download an owned final artifact with resumable byte ranges and an X-Content-SHA256 digest.
+                - bearerAdminToken: []
+            summary: Download a final artifact with resumable byte ranges and an X-Content-SHA256 digest. M2M callers are ownership-scoped; operator admin callers may read any job.
             tags:
                 - jobs
         head:
@@ -2049,7 +2050,8 @@ paths:
                     description: Response.
             security:
                 - bearerM2MToken: []
-            summary: Inspect the size and digest of a job artifact before downloading.
+                - bearerAdminToken: []
+            summary: Inspect the size and digest of a job artifact before downloading. M2M callers are ownership-scoped; operator admin callers may read any job.
             tags:
                 - jobs
     /api/v1/jobs/{job_id}/finalize:

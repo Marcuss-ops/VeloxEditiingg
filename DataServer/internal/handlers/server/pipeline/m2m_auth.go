@@ -77,11 +77,23 @@ func NewM2MOrAdminAuthMiddleware(cfg *config.Config, st *store.SQLiteStore, limi
 				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "admin auth not configured"})
 				return
 			}
+			c.Set(adminAuthContextKey, true)
 			adminAuth(c)
 			return
 		}
 		m2mAuth(c)
 	}
+}
+
+const adminAuthContextKey = "velox_operator_admin_auth"
+
+func IsOperatorAdminRequest(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	v, ok := c.Get(adminAuthContextKey)
+	isAdmin, _ := v.(bool)
+	return ok && isAdmin
 }
 
 // NewServiceOrM2MOrAdminAuthMiddleware protects internal artifact reads for

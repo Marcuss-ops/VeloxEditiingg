@@ -229,10 +229,9 @@ func (h *Handlers) MediaSearch() gin.HandlerFunc {
 	}
 }
 
-// JobArtifact streams the final artifact of a job owned by the authenticated
-// M2M client. The jobs.submit scope is the job workflow's read/write
-// credential; ownership keeps it from exposing another client's output.
-// ServeContent provides byte ranges so large downloads can resume safely.
+// JobArtifact streams a final artifact. M2M callers require jobs.submit and
+// remain scoped to their owned job; operator-admin reads use the explicit
+// admin route wrapper. ServeContent provides resumable byte ranges.
 func (h *Handlers) JobArtifact() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		jobID := strings.TrimSpace(c.Param("id"))
@@ -244,22 +243,27 @@ func (h *Handlers) JobArtifact() gin.HandlerFunc {
 			return
 		}
 		clientID := strings.TrimSpace(ClientIDFromContext(c))
-		if clientID == "" {
+		operatorAdmin := IsOperatorAdminRequest(c)
+		if clientID == "" && !operatorAdmin {
 			writeJobArtifactNotFound(c)
 			return
 		}
 		ctx := c.Request.Context()
-		_, err := h.store.Forwarding().GetCreatorForwardingByTargetJobID(ctx, jobID, clientID)
-		if err != nil {
+		var artifact *store.Artifact
+		var err error
+		if operatorAdmin {
+			artifact, err = h.store.GetPrimaryReadyArtifactByJob(ctx, jobID)
+		} else {
+			_, err = h.store.Forwarding().GetCreatorForwardingByTargetJobID(ctx, jobID, clientID)
+			if err == nil {
+				artifact, err = h.store.GetPrimaryReadyArtifactForClient(ctx, jobID, clientID)
+			}
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			if errors.Is(err, forwardingstore.ErrCreatorForwardingNoRow) {
 				writeJobArtifactNotFound(c)
 				return
 			}
-			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "artifact_query_failed"})
-			return
-		}
-		artifact, err := h.store.GetPrimaryReadyArtifactForClient(ctx, jobID, clientID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "artifact_query_failed"})
 			return
 		}

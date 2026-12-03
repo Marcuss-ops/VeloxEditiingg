@@ -64,13 +64,21 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	jobs.POST("/validate", h.ValidateJob())
 	jobs.POST("/estimate", h.EstimateJob())
 	jobs.GET("/:id", h.GetSubmittedJob())
-	jobs.GET("/:id/artifact", h.JobArtifact())
-	jobs.HEAD("/:id/artifact", h.JobArtifact())
 	jobs.DELETE("/:id", h.CancelSubmittedJob())
 	jobs.POST("/:id/cancel", h.CancelSubmittedJob())
 	jobs.POST("/:id/finalize", h.FinalizeJob())
 	jobs.GET("/:id/asset-progress", h.AssetDownloadProgress())
 	jobs.GET("/:id/prefetch", h.PrefetchDiagnostic())
+	// Artifact reads are also used by the trusted Producer with its operator
+	// bearer. Keep the compatibility exception limited to GET/HEAD; all other
+	// job routes remain jobs.submit-only. M2M requests still enforce ownership
+	// in JobArtifact, while the admin middleware grants operator-level reads.
+	artifactReadAuth := m2mJobsAuth
+	if len(pipelineAuth) > 0 && pipelineAuth[0] != nil {
+		artifactReadAuth = pipelineAuth[0]
+	}
+	r.GET("/api/v1/jobs/:id/artifact", artifactReadAuth, h.JobArtifact())
+	r.HEAD("/api/v1/jobs/:id/artifact", artifactReadAuth, h.JobArtifact())
 
 	// Operator diagnosis lives under the admin surface: the /api/v1/jobs
 	// group is gated by the M2M guard, which rejects the admin token before

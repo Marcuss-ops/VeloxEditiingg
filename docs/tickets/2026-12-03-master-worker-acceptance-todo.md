@@ -31,11 +31,32 @@ production evidence is tracked separately.
 - [x] `GET` and `HEAD /api/v1/jobs/{id}/artifact` advertise byte ranges; GET
   range requests return correct `206`, body, `Content-Range`, digest, and ETag.
   Evidence: `TestJobArtifact_UsesSubmitScopeOwnershipAndResumableRanges`.
+- [x] Align artifact-read authentication for the trusted Producer's operator
+  bearer: only artifact GET/HEAD accept either M2M `jobs.submit` or operator
+  admin auth; M2M reads remain owner-scoped and admin reads are explicitly
+  operator-wide. The live auth mismatch is fixed in code and documented in
+  OpenAPI; a production `206` probe still awaits deployment and approved live
+  credentials.
 - [x] Trace reservation, future-plan transfer, worker prefetch, CAS-backed cache
   reuse, and prepared-event telemetry. Success, cancellation, failure,
   persistence, and invalidation cases are covered across DataServer and worker
   tests; `prefetch_completed_at` is set only by a `prefetch_prepared` event.
   Production hit rate remains a live acceptance check below.
+- [x] Keep cache-aware worker placement and persistence in the Master contract:
+  matcher scores heartbeat-reported `CachedAssetKeys`, PREPARE creates a durable
+  worker reservation, same-task FINALIZE refreshes that reservation, and an
+  explicit `_placement_pin_worker_id` is persisted and enforced. This avoids
+  adding a second affinity mechanism; production CAS reuse remains uncertified.
+- [x] Preserve timing-field measurement semantics through task-result storage
+  and GET projection: measured zero remains `0`, unavailable measurements are
+  `null`, and `encode_fps` is derived only when both inputs are measured.
+  `m2m_endpoint_ownership_test.go` pins these shapes; mixed/transcode live
+  completeness remains open below.
+- [x] Propagate owner cancellation through the durable worker-command outbox:
+  `DELETE /api/v1/jobs/{id}` queues `cancel_job` for the latest owning worker;
+  worker command/control handlers cancel active task contexts. Unit coverage
+  verifies queued command ownership and active worker cancellation. Live
+  cancellation certification remains open below.
 - [x] Treat Master `stale_preparation_fence` and
   `stale_source_certificate_fence` TaskResult ACKs as terminal in the worker,
   deleting the rejected result from its durable outbox. Targeted worker tests
@@ -77,8 +98,9 @@ production evidence is tracked separately.
   These pre-release jobs therefore confirm the old double-hop behavior; a
   post-release real job is still needed to certify the new image's delivery.
 - [ ] Capture successful artifact `HEAD` and `Range: bytes=0-0`
-  status/headers from Master. The local admin bearer is rejected with
-  `m2m_token_rejected`; this route requires a `jobs.submit` M2M credential.
+  status/headers from Master after the auth fix is deployed; local integration
+  coverage now verifies admin HEAD 200 and Range 206, while M2M still enforces
+  per-client ownership.
 - [ ] Capture #40 Content-Range/status for media fetches and a comparable
   cold/warm pair; record workload, sizes, and timings. Master-side metrics do
   not include the object-store response headers.
@@ -86,6 +108,11 @@ production evidence is tracked separately.
   runtime `<=3m30s` per language, including completed prefetch telemetry.
   The two inspected production jobs show 78 and 71 cache misses, zero hits,
   one deferred prefetch event each, and no future-task reservations.
+- [ ] Run and inspect one mixed/transcode production job to prove the worker
+  emits and the Master persists measured `decode_ms`, `compose_ms`, `encode_ms`,
+  `mux_ms`, `upload_ms`, `frames`, and `encode_fps` for every executed phase.
+- [ ] Cancel one active production job and verify the gRPC cancellation reaches
+  the owning worker, the task exits, and no FFmpeg/task process remains.
 - [x] Diagnose the repeated stale-fence acknowledgements from
   `host_57_129_132_133` after the 2026-12-03 09:13 UTC Master restart. They
   refer to jobs already FAILED/CANCELLED in the Master DB (Nov 11–29); the
