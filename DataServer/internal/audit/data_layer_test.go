@@ -1,11 +1,74 @@
 package audit
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	_ "github.com/mattn/go-sqlite3"
 )
+
+func TestAuditReportsMissingReadyLocalAssetFilesWithoutMutatingRows(t *testing.T) {
+	tmpDir := t.TempDir()
+	secretsDir := filepath.Join(tmpDir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(tmpDir, "velox.db")
+	db, err := sql.Open("sqlite3", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE assets (asset_id TEXT PRIMARY KEY, status TEXT, storage_provider TEXT, storage_key TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	assetDir := filepath.Join(tmpDir, "storage", "assets")
+	if err := os.MkdirAll(assetDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	presentPath := filepath.Join(assetDir, "present.mp4")
+	if err := os.WriteFile(presentPath, []byte("video"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO assets VALUES
+		('present','READY','local',?), ('missing','READY','local',?),
+		('remote','READY','s3','s3://bucket/remote'), ('deleted','DELETED','local',?)`,
+		presentPath, filepath.Join(assetDir, "missing.mp4"), filepath.Join(assetDir, "deleted.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	result := NewDataLayerAuditor(tmpDir, secretsDir, dbPath).Audit()
+	if !result.Passed {
+		t.Fatalf("missing blob diagnostic must not fail startup, got errors: %v", result.Errors)
+	}
+	found := false
+	for _, warning := range result.Warnings {
+		if strings.Contains(warning, "1 catalog files missing") && strings.Contains(warning, "missing") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing READY/local asset was not reported: %v", result.Warnings)
+	}
+
+	check, err := sql.Open("sqlite3", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer check.Close()
+	var status string
+	if err := check.QueryRow(`SELECT status FROM assets WHERE asset_id='missing'`).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "READY" {
+		t.Fatalf("startup integrity audit mutated missing asset status to %q", status)
+	}
+}
 
 // TestDataLayerAuditorPassesWithCleanStructure tests that audit passes
 // when only primary files exist and no legacy files are present.

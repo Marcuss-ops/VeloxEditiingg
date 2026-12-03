@@ -12,10 +12,14 @@
 package audit
 
 import (
+	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+
+	_ "github.com/mattn/go-sqlite3"
 )
 
 // DataLayerAuditResult contains the result of a data layer audit.
@@ -177,6 +181,73 @@ func (a *DataLayerAuditor) checkDatabase(result *DataLayerAuditResult) {
 		return
 	}
 	result.Info = append(result.Info, fmt.Sprintf("Database size: %d bytes", info.Size()))
+	a.checkReadyAssetFiles(result)
+}
+
+// checkReadyAssetFiles detects READY/local asset rows whose durable file is
+// absent. This is diagnostic only: source references have different recovery
+// policies, so startup must never delete files or rewrite asset status here.
+func (a *DataLayerAuditor) checkReadyAssetFiles(result *DataLayerAuditResult) {
+	absPath, err := filepath.Abs(filepath.Clean(a.dbPath))
+	if err != nil {
+		result.Warnings = append(result.Warnings, "Asset storage integrity check skipped: invalid database path")
+		return
+	}
+	dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absPath), RawQuery: "mode=ro"}).String() + "&_busy_timeout=5000"
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		result.Warnings = append(result.Warnings, "Asset storage integrity check skipped: database could not be opened read-only")
+		return
+	}
+	defer db.Close()
+
+	var tableCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='assets'`).Scan(&tableCount); err != nil || tableCount == 0 {
+		// Fresh installs are audited before the composition root applies schema
+		// migrations; absence of the table at this point is expected.
+		return
+	}
+	rows, err := db.Query(`SELECT asset_id, COALESCE(storage_key,'') FROM assets WHERE status='READY' AND storage_provider='local'`)
+	if err != nil {
+		result.Warnings = append(result.Warnings, "Asset storage integrity check skipped: asset catalog could not be read")
+		return
+	}
+	defer rows.Close()
+	missing := 0
+	samples := make([]string, 0, 5)
+	for rows.Next() {
+		var assetID, storageKey string
+		if err := rows.Scan(&assetID, &storageKey); err != nil {
+			result.Warnings = append(result.Warnings, "Asset storage integrity check incomplete: catalog row could not be scanned")
+			return
+		}
+		path := strings.TrimSpace(storageKey)
+		if path == "" {
+			missing++
+		} else {
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(a.dataDir, "storage", path)
+			}
+			if _, statErr := os.Stat(path); statErr == nil {
+				continue
+			}
+			missing++
+		}
+		if len(samples) < cap(samples) {
+			samples = append(samples, assetID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		result.Warnings = append(result.Warnings, "Asset storage integrity check incomplete: catalog iteration failed")
+		return
+	}
+	if missing == 0 {
+		result.Info = append(result.Info, "READY/local asset storage integrity: all catalog files present")
+		return
+	}
+	result.Warnings = append(result.Warnings, fmt.Sprintf(
+		"READY/local asset storage integrity: %d catalog files missing (sample asset IDs: %s); rows were left unchanged",
+		missing, strings.Join(samples, ",")))
 }
 
 // fileExists checks if a file exists.

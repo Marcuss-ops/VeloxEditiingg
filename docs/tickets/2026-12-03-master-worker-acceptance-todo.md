@@ -82,6 +82,12 @@ production evidence is tracked separately.
   mappings include 8,362 generated `video_segment`, 557 prepared-window, 231
   `drive_deferred`, 76 `drive_public`, 269 `creator_upload`, 87 `file`, 15
   `https`, and 2 rows without a source record.
+- [x] Add a read-only startup DB/filesystem integrity check for `READY/local`
+  asset rows. It stats each registered `storage_key`, logs missing-file totals
+  with a short ID sample, and leaves rows and files unchanged so source-specific
+  recovery policy is not guessed. `go test ./internal/audit` and the complete
+  `scripts/ci/pre-removal-verify.sh` gate pass. Deploy the check and verify its
+  production startup report before closing the live integrity item.
 - [ ] Reconcile those missing assets. Recovery/retention must be decided from
   the recorded source references; no DB status or source files were changed.
 - [ ] Verify Drive source reachability from the production worker and collect
@@ -225,6 +231,8 @@ production evidence is tracked separately.
 ## Evidence notes
 
 - Full gate output: `/tmp/velox-pre-removal-verify.txt` (`OVERALL_RC=0`).
+- Startup asset-integrity diagnostic: `DataServer/internal/audit/data_layer.go`;
+  focused test `TestAuditReportsMissingReadyLocalAssetFilesWithoutMutatingRows`.
 - Full worker module: `go test -count=1 ./...` passed.
 - Full shared module: `go test -count=1 ./...` passed.
 - Artifact auth/range test passed after `0885107f`; `go vet` passed for
