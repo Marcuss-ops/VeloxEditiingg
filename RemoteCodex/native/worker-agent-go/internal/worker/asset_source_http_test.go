@@ -87,6 +87,9 @@ func TestHTTPAssetSourceOpenReturnsRangeSuffix(t *testing.T) {
 	if meta.HTTPStatus != http.StatusPartialContent {
 		t.Fatalf("HTTPStatus = %d, want 206", meta.HTTPStatus)
 	}
+	if meta.ContentRange != "bytes 3-9/10" {
+		t.Fatalf("ContentRange = %q, want bytes 3-9/10", meta.ContentRange)
+	}
 }
 
 func TestHTTPAssetSourceAcceptsAndVerifiesTwentyNinePartialAssets(t *testing.T) {

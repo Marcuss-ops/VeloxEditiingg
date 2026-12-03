@@ -121,6 +121,7 @@ func (t *Transfer) snapshotLocked(now time.Time) DownloadSnapshot {
 		ErrorCode:          errorCodeOf(t.err),
 		ErrorDetail:        errorDetailOf(t.err),
 		HTTPStatus:         t.res.HTTPStatus,
+		ContentRange:       t.res.ContentRange,
 		HashVerified:       t.state == DownloadReady && t.res.SHA256 != "" && (t.req.SHA256 == "" || t.res.SHA256 == t.req.SHA256),
 		DownloadWorkMS:     t.transferTiming.DownloadWorkMS,
 		HashVerifyMS:       t.transferTiming.HashVerifyMS,

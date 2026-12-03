@@ -51,7 +51,7 @@ func TestAssetDownloadProgressProjectsByteWeightedLatestState(t *testing.T) {
 		{
 			WorkerID: "worker-1", TransferID: "transfer-failed", AssetKey: "sha256:failed",
 			AssetID: "failed", Role: "image", State: "FAILED",
-			BytesTotal: 50, ErrorCode: "verify_failed",
+			BytesTotal: 50, ErrorCode: "verify_failed", HTTPStatus: 206, ContentRange: "bytes 0-49/50",
 			JobRefs:   []store.AssetDownloadJobRef{{JobID: "job-progress", TaskID: "task-1", SceneIDs: []string{"scene-4"}}},
 			UpdatedAt: now.Add(3 * time.Second), ReceivedAt: now.Add(3 * time.Second),
 		},

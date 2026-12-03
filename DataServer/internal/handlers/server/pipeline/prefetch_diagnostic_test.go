@@ -25,6 +25,22 @@ func TestPrefetchAssetStatesDoesNotCallFailedAssetReady(t *testing.T) {
 	}
 }
 
+func TestBuildPrefetchAssetsExposesUpstreamRangeEvidence(t *testing.T) {
+	assets := []prefetchPayloadAsset{{AssetID: "asset-1", AssetKey: "sha256:asset-1", Role: "stock"}}
+	downloads := map[string]prefetchDownload{
+		"asset-1": {
+			state: "READY", httpStatus: 206, contentRange: "bytes 0-1023/1024",
+		},
+	}
+	items := buildPrefetchAssets(assets, downloads, nil)
+	if len(items) != 1 {
+		t.Fatalf("items=%d, want 1", len(items))
+	}
+	if items[0].HTTPStatus != 206 || items[0].ContentRange != "bytes 0-1023/1024" {
+		t.Fatalf("range evidence not projected: %+v", items[0])
+	}
+}
+
 func TestTerminalJobStatusUsesCanonicalJobLifecycle(t *testing.T) {
 	for _, status := range []string{"SUCCEEDED", "FAILED", "CANCELLED", " canceled ", "REJECTED"} {
 		if !terminalJobStatus(status) {

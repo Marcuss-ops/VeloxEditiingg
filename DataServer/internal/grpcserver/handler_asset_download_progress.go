@@ -63,6 +63,7 @@ func (h *Handler) handleAssetDownloadProgress(workerID string, p *pb.AssetDownlo
 		ErrorCode:          p.GetErrorCode(),
 		ErrorDetail:        p.GetErrorDetail(),
 		HTTPStatus:         int(p.GetHttpStatus()),
+		ContentRange:       p.GetContentRange(),
 		HashVerified:       p.GetHashVerified(),
 		DownloadWorkMS:     p.GetDownloadWorkMs(),
 		HashVerifyMS:       p.GetHashVerifyMs(),

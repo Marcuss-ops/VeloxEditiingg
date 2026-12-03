@@ -63,6 +63,12 @@ production evidence is tracked separately.
   discarded `TransferResult` on the failure path, so Master progress recorded
   `http_status=0`. The terminal snapshot now retains the failed result;
   `TestManager_FailedTransferPreservesHTTPStatus` passes under `-race`.
+- [x] Carry an upstream `Content-Range` sample with worker asset progress:
+  HTTP source and chunked transfer capture a validated header (chunked selects
+  the lowest-offset range), protobuf transports it, SQLite migration 187 stores
+  it, and progress/prefetch operator views project it beside `http_status`.
+  Focused worker, store, gRPC, observability, and pipeline tests pass. Production
+  release and a real post-rollout media-fetch sample remain live checks below.
 - [x] Treat Master `stale_preparation_fence` and
   `stale_source_certificate_fence` TaskResult ACKs as terminal in the worker,
   deleting the rejected result from its durable outbox. Targeted worker tests
@@ -159,10 +165,10 @@ production evidence is tracked separately.
   `mux_ms`, `upload_ms`, `frames`, and `encode_fps` for every executed phase.
 - [ ] Cancel one active production job and verify the gRPC cancellation reaches
   the owning worker, the task exits, and no FFmpeg/task process remains.
-- [ ] Add/persist a Content-Range sample for worker media fetches, then collect
-  one comparable cold/warm ObjectStore transfer. HTTP status is now preserved
-  on worker failures in the deployed image; a new runtime media fetch is needed
-  to verify post-rollout HTTP status evidence.
+- [ ] Deploy the Content-Range worker + Master changes from the current
+  acceptance change and verify a real media-fetch row exposes HTTP status and
+  `content_range`; then collect one comparable cold/warm ObjectStore transfer.
+  The prior HTTP-status-only worker fix is already deployed.
 - [x] Diagnose the repeated stale-fence acknowledgements from
   `host_57_129_132_133` after the 2026-12-03 09:13 UTC Master restart. They
   refer to jobs already FAILED/CANCELLED in the Master DB (Nov 11–29); the

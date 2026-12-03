@@ -39,6 +39,8 @@ type PrefetchDownloadRecord struct {
 	ErrorDetail     string
 	WorkerID        string
 	UpdatedAt       string
+	HTTPStatus      int
+	ContentRange    string
 }
 
 func (s *SQLiteStore) GetPrefetchDiagnosticJob(ctx context.Context, jobID string) (*PrefetchDiagnosticJob, error) {
@@ -87,7 +89,8 @@ func (s *SQLiteStore) ListPrefetchDownloadRecords(ctx context.Context, jobID str
 	rows, err := s.DB().QueryContext(ctx, `
 		SELECT d.asset_id, c.asset_id AS source_asset_id,
 		       d.state, d.attempt, d.bytes_downloaded, d.bytes_total,
-		       d.error_code, d.error_detail, d.worker_id, d.updated_at
+		       d.error_code, d.error_detail, d.worker_id, d.updated_at,
+		       d.http_status, d.content_range
 		  FROM job_asset_refs r
 		  JOIN worker_asset_downloads d
 		    ON d.worker_id = r.worker_id AND d.asset_key = r.asset_key
@@ -110,12 +113,14 @@ func (s *SQLiteStore) ListPrefetchDownloadRecords(ctx context.Context, jobID str
 			errorDetail     sql.NullString
 			workerID        sql.NullString
 			updatedAt       sql.NullString
+			contentRange    sql.NullString
 			attempt         sql.NullInt64
+			httpStatus      sql.NullInt64
 			bytesDownloaded sql.NullInt64
 			bytesTotal      sql.NullInt64
 		)
 		if err := rows.Scan(&assetID, &sourceID, &state, &attempt, &bytesDownloaded, &bytesTotal,
-			&errorCode, &errorDetail, &workerID, &updatedAt); err != nil {
+			&errorCode, &errorDetail, &workerID, &updatedAt, &httpStatus, &contentRange); err != nil {
 			return nil, fmt.Errorf("store: scan prefetch download record: %w", err)
 		}
 		record.AssetID = assetID.String
@@ -128,6 +133,8 @@ func (s *SQLiteStore) ListPrefetchDownloadRecords(ctx context.Context, jobID str
 		record.ErrorDetail = errorDetail.String
 		record.WorkerID = workerID.String
 		record.UpdatedAt = updatedAt.String
+		record.HTTPStatus = int(httpStatus.Int64)
+		record.ContentRange = contentRange.String
 		records = append(records, record)
 	}
 	if err := rows.Err(); err != nil {

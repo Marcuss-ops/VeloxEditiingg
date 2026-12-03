@@ -251,6 +251,7 @@ type DownloadSnapshot struct {
 	ErrorCode          string
 	ErrorDetail        string
 	HTTPStatus         int
+	ContentRange       string
 	HashVerified       bool
 	DownloadWorkMS     int64
 	HashVerifyMS       int64

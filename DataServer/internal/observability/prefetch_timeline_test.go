@@ -64,6 +64,7 @@ func TestPrefetchDiagnosticsJoinTwentyNineAssetsAndRedactSources(t *testing.T) {
 		progress[i] = AssetProgressView{
 			JobID: "job-29", WorkerID: "worker-1", AssetKey: keys[i].(string), AssetID: fmt.Sprintf("asset-%d", i),
 			Role: "stock", State: "READY", Attempt: 1, HTTPStatus: 206,
+			ContentRange:    "bytes 0-1023/1024",
 			BytesDownloaded: 4096, BytesTotal: 4096, SHA256: fmt.Sprintf("%064x", i+1),
 			HashVerified: true, UpdatedAt: "2026-11-22T10:00:00Z",
 		}
@@ -86,7 +87,7 @@ func TestPrefetchDiagnosticsJoinTwentyNineAssetsAndRedactSources(t *testing.T) {
 	for i := range got {
 		if got[i].Phase == "READY" {
 			ready++
-			if got[i].LastHTTPStatus != 206 || !got[i].HashVerified || got[i].BytesReceived != got[i].BytesExpected {
+			if got[i].LastHTTPStatus != 206 || got[i].ContentRange != "bytes 0-1023/1024" || !got[i].HashVerified || got[i].BytesReceived != got[i].BytesExpected {
 				t.Fatalf("ready asset missing range/hash evidence: %+v", got[i])
 			}
 		}

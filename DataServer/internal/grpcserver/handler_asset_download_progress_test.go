@@ -25,12 +25,16 @@ func TestHandleAssetDownloadProgressUsesTypedRecord(t *testing.T) {
 		WorkerId: "worker-1", TransferId: "transfer-1", AssetKey: "sha256:abc",
 		AssetId: "asset-1", State: "DOWNLOADING", BytesDownloaded: 42,
 		BytesTotal: 100, JobIds: []string{"job-a", "job-b"},
+		HttpStatus: 206, ContentRange: "bytes 0-41/100",
 	})
 	if len(sink.records) != 1 {
 		t.Fatalf("records=%d, want 1", len(sink.records))
 	}
 	if got := sink.records[0].BytesDownloaded; got != 42 {
 		t.Fatalf("bytes_downloaded=%d, want 42", got)
+	}
+	if got := sink.records[0].ContentRange; got != "bytes 0-41/100" {
+		t.Fatalf("content_range=%q, want bytes 0-41/100", got)
 	}
 	if len(sink.records[0].JobIDs) != 2 {
 		t.Fatalf("job_ids=%v, want two refs", sink.records[0].JobIDs)

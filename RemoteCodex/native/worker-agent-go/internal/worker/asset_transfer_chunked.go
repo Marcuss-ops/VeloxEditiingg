@@ -204,11 +204,31 @@ func (t *masterAssetTransferer) transferChunked(ctx context.Context, reportCtx c
 	var primaryOnce sync.Once
 	primaryErr := make(chan error, 1)
 	var lastHTTPStatus atomic.Int32
+	var contentRangeMu sync.Mutex
+	contentRange := ""
+	contentRangeOffset := int64(^uint64(0) >> 1)
+	recordContentRange := func(offset int64, value string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		contentRangeMu.Lock()
+		if offset < contentRangeOffset {
+			contentRangeOffset = offset
+			contentRange = value
+		}
+		contentRangeMu.Unlock()
+	}
+	readContentRange := func() string {
+		contentRangeMu.Lock()
+		defer contentRangeMu.Unlock()
+		return contentRange
+	}
 	for _, c := range chunks {
 		wg.Add(1)
 		go func(c chunkRange) {
 			defer wg.Done()
-			if err := fetchChunkRange(chunkCtx, client, downloadURL, authToken, c, f, &downloaded, report, limiter, networkPacer, c.start == 0, &lastHTTPStatus); err != nil {
+			if err := fetchChunkRange(chunkCtx, client, downloadURL, authToken, c, f, &downloaded, report, limiter, networkPacer, c.start == 0, &lastHTTPStatus, recordContentRange); err != nil {
 				primaryOnce.Do(func() {
 					primaryErr <- err
 					cancel()
@@ -222,7 +242,7 @@ func (t *masterAssetTransferer) transferChunked(ctx context.Context, reportCtx c
 	select {
 	case err := <-primaryErr:
 		_ = os.Remove(partialPath)
-		return downloader.TransferResult{HTTPStatus: int(lastHTTPStatus.Load())}, err
+		return downloader.TransferResult{HTTPStatus: int(lastHTTPStatus.Load()), ContentRange: readContentRange()}, err
 	default:
 	}
 
@@ -247,7 +267,7 @@ func (t *masterAssetTransferer) transferChunked(ctx context.Context, reportCtx c
 	recordCacheProjectionEvent(reportCtx, "hash_verify", hashVerifyMS+materializeLocalMS, telemetry.StatusOK, "", 0)
 	return downloader.TransferResult{
 		LocalPath: finalPath, Bytes: written, SHA256: assetref.ContentHash(actualSHA),
-		HTTPStatus: int(lastHTTPStatus.Load()),
+		HTTPStatus: int(lastHTTPStatus.Load()), ContentRange: readContentRange(),
 		Timing: downloader.TransferSubPhases{
 			HashVerifyMS:       hashVerifyMS.Milliseconds(),
 			MaterializeLocalMS: materializeLocalMS.Milliseconds(),
@@ -263,7 +283,7 @@ func (t *masterAssetTransferer) transferChunked(ctx context.Context, reportCtx c
 // error. shared/report aggregate progress across all chunk goroutines. The
 // authToken getter is re-read per attempt so a retry after a master restart
 // uses the freshly re-issued session token.
-func fetchChunkRange(ctx context.Context, client *http.Client, downloadURL string, authToken func() string, c chunkRange, w io.WriterAt, shared *atomic.Int64, report func(), limiter *sharedBandwidthLimiter, networkPacer prefetch.NetworkPacer, sniffHTML bool, lastHTTPStatus *atomic.Int32) error {
+func fetchChunkRange(ctx context.Context, client *http.Client, downloadURL string, authToken func() string, c chunkRange, w io.WriterAt, shared *atomic.Int64, report func(), limiter *sharedBandwidthLimiter, networkPacer prefetch.NetworkPacer, sniffHTML bool, lastHTTPStatus *atomic.Int32, recordContentRange func(int64, string)) error {
 	backoffs := downloader.BackoffSchedule(downloader.DefaultMaxAttempts, downloader.DefaultBaseBackoff, downloader.DefaultJitter)
 	return downloader.Retry(ctx, downloader.RetryConfig{
 		MaxAttempts: downloader.DefaultMaxAttempts,
@@ -293,6 +313,9 @@ func fetchChunkRange(ctx context.Context, client *http.Client, downloadURL strin
 			if parseErr != nil || start != c.start || end != c.end {
 				resp.Body.Close()
 				return downloader.AttemptResult{Err: errChunkRangeUnsupported}
+			}
+			if recordContentRange != nil && len(contentRange) <= 256 {
+				recordContentRange(c.start, contentRange)
 			}
 			if sniffHTML && isHTMLMediaType(resp.Header.Get("Content-Type")) {
 				resp.Body.Close()

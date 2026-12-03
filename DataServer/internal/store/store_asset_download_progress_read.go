@@ -19,6 +19,7 @@ type AssetDownloadProgressView struct {
 	ErrorCode       string   `json:"error_code,omitempty"`
 	ErrorDetail     string   `json:"error_detail,omitempty"`
 	HTTPStatus      int      `json:"http_status,omitempty"`
+	ContentRange    string   `json:"content_range,omitempty"`
 	HashVerified    bool     `json:"hash_verified"`
 	SHA256          string   `json:"sha256,omitempty"`
 	QueuedAt        string   `json:"queued_at,omitempty"`

@@ -92,12 +92,14 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 				continue
 			}
 			planFailures = append(planFailures, prefetchPlanFailure{
-				AssetID:     id,
-				State:       download.state,
-				ErrorCode:   download.errorCode,
-				ErrorDetail: download.errorDetail,
-				WorkerID:    download.workerID,
-				UpdatedAt:   download.updatedAt,
+				AssetID:      id,
+				State:        download.state,
+				ErrorCode:    download.errorCode,
+				ErrorDetail:  download.errorDetail,
+				WorkerID:     download.workerID,
+				UpdatedAt:    download.updatedAt,
+				HTTPStatus:   download.httpStatus,
+				ContentRange: download.contentRange,
 			})
 		}
 		sort.SliceStable(planFailures, func(i, j int) bool {
@@ -202,17 +204,21 @@ type prefetchDownload struct {
 	errorDetail     string
 	workerID        string
 	updatedAt       string
+	httpStatus      int
+	contentRange    string
 }
 
 // prefetchPlanFailure is a resolved download for an artifact the plan asked for
 // but the payload never declared (typically an output of a previous stage).
 type prefetchPlanFailure struct {
-	AssetID     string `json:"asset_id"`
-	State       string `json:"prefetch_state"`
-	ErrorCode   string `json:"error_code,omitempty"`
-	ErrorDetail string `json:"error_detail,omitempty"`
-	WorkerID    string `json:"worker_id,omitempty"`
-	UpdatedAt   string `json:"updated_at,omitempty"`
+	AssetID      string `json:"asset_id"`
+	State        string `json:"prefetch_state"`
+	ErrorCode    string `json:"error_code,omitempty"`
+	ErrorDetail  string `json:"error_detail,omitempty"`
+	WorkerID     string `json:"worker_id,omitempty"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
+	HTTPStatus   int    `json:"http_status,omitempty"`
+	ContentRange string `json:"content_range,omitempty"`
 }
 
 type prefetchAssetView struct {
@@ -229,6 +235,8 @@ type prefetchAssetView struct {
 	ErrorDetail     string `json:"error_detail,omitempty"`
 	WorkerID        string `json:"worker_id,omitempty"`
 	UpdatedAt       string `json:"updated_at,omitempty"`
+	HTTPStatus      int    `json:"http_status,omitempty"`
+	ContentRange    string `json:"content_range,omitempty"`
 }
 
 func (h *Handlers) loadPrefetchJob(ctx context.Context, jobID string) (*prefetchJob, error) {
@@ -267,6 +275,8 @@ func (h *Handlers) loadPrefetchDownloads(ctx context.Context, jobID string) (map
 			errorDetail:     record.ErrorDetail,
 			workerID:        record.WorkerID,
 			updatedAt:       record.UpdatedAt,
+			httpStatus:      record.HTTPStatus,
+			contentRange:    record.ContentRange,
 		}
 		for _, key := range []string{
 			record.AssetID,
@@ -311,6 +321,8 @@ func buildPrefetchAssets(assets []prefetchPayloadAsset, downloads map[string]pre
 			item.ErrorDetail = download.errorDetail
 			item.WorkerID = download.workerID
 			item.UpdatedAt = download.updatedAt
+			item.HTTPStatus = download.httpStatus
+			item.ContentRange = download.contentRange
 		}
 		if state, ok := eventState[id]; ok && item.State == "NOT_SCHEDULED" {
 			item.State = state

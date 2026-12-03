@@ -23,8 +23,8 @@ func TestPrefetchDiagnosticQueriesReturnJobAndAssetAliases(t *testing.T) {
 		"drive-file-1", contentHash, 1024, "2026-12-01T10:00:00Z", "worker-1"); err != nil {
 		t.Fatalf("insert asset identity: %v", err)
 	}
-	if _, err := s.DB().Exec(`INSERT INTO worker_asset_downloads (worker_id, asset_key, asset_id, state, attempt, bytes_downloaded, bytes_total, error_code, error_detail, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		"worker-1", "cache-key-1", contentHash, "FAILED", 2, 128, 1024, "HTTP_503", "upstream unavailable", "2026-12-01T10:00:02Z"); err != nil {
+	if _, err := s.DB().Exec(`INSERT INTO worker_asset_downloads (worker_id, asset_key, asset_id, state, attempt, bytes_downloaded, bytes_total, error_code, error_detail, received_at, http_status, content_range) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"worker-1", "cache-key-1", contentHash, "FAILED", 2, 128, 1024, "HTTP_503", "upstream unavailable", "2026-12-01T10:00:02Z", 503, "bytes 0-127/1024"); err != nil {
 		t.Fatalf("insert download: %v", err)
 	}
 	if _, err := s.DB().Exec(`INSERT INTO job_asset_refs (job_id, worker_id, asset_key, asset_id, created_at) VALUES (?, ?, ?, ?, ?)`,
@@ -43,7 +43,7 @@ func TestPrefetchDiagnosticQueriesReturnJobAndAssetAliases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListPrefetchDownloadRecords: %v", err)
 	}
-	if len(rows) != 1 || rows[0].AssetID != contentHash || rows[0].SourceAssetID != "drive-file-1" || rows[0].State != "FAILED" || rows[0].Attempt != 2 {
+	if len(rows) != 1 || rows[0].AssetID != contentHash || rows[0].SourceAssetID != "drive-file-1" || rows[0].State != "FAILED" || rows[0].Attempt != 2 || rows[0].HTTPStatus != 503 || rows[0].ContentRange != "bytes 0-127/1024" {
 		t.Fatalf("download records = %+v", rows)
 	}
 }

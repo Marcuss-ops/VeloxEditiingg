@@ -77,6 +77,7 @@ func (a *sqliteAssetProgressAdapter) ListAssetDownloadProgressForJob(ctx context
 			CacheHit:        r.CacheHit,
 			UpdatedAt:       r.UpdatedAt,
 			HTTPStatus:      r.HTTPStatus,
+			ContentRange:    r.ContentRange,
 			SHA256:          r.SHA256,
 			HashVerified:    r.HashVerified,
 			ErrorCode:       r.ErrorCode,

@@ -45,7 +45,7 @@ func TestManager_FailedTransferPreservesHTTPStatus(t *testing.T) {
 	wantErr := errors.New("upstream asset not found")
 	tf := &fakeTransferer{
 		transfer: func(ctx context.Context, reportCtx context.Context, req DownloadRequest, _ func(downloadedBytes int64)) (TransferResult, error) {
-			return TransferResult{HTTPStatus: 404}, wantErr
+			return TransferResult{HTTPStatus: 404, ContentRange: "bytes 0-0/1"}, wantErr
 		},
 	}
 	m := newTestManager(t, tf)
@@ -61,6 +61,9 @@ func TestManager_FailedTransferPreservesHTTPStatus(t *testing.T) {
 	}
 	if snap.HTTPStatus != 404 {
 		t.Fatalf("failed transfer HTTPStatus = %d, want 404", snap.HTTPStatus)
+	}
+	if snap.ContentRange != "bytes 0-0/1" {
+		t.Fatalf("failed transfer ContentRange = %q, want bytes 0-0/1", snap.ContentRange)
 	}
 }
 

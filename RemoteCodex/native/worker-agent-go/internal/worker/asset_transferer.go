@@ -269,10 +269,11 @@ func (t *masterAssetTransferer) transferSingleStream(ctx context.Context, report
 			}
 		}
 		result = downloader.TransferResult{
-			LocalPath:  localPath,
-			Bytes:      downloadedBytes,
-			SHA256:     verifiedHash,
-			HTTPStatus: meta.HTTPStatus,
+			LocalPath:    localPath,
+			Bytes:        downloadedBytes,
+			SHA256:       verifiedHash,
+			HTTPStatus:   meta.HTTPStatus,
+			ContentRange: meta.ContentRange,
 			Timing: downloader.TransferSubPhases{
 				HashVerifyMS:       hashVerifyMS.Milliseconds(),
 				MaterializeLocalMS: materializeLocalMS.Milliseconds(),

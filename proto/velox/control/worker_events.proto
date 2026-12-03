@@ -74,6 +74,9 @@ message AssetDownloadProgress {
   // Zero means the worker predates this telemetry or the phase was not run.
   int64 download_work_ms = 30;
   int64 hash_verify_ms = 31;
+  // One response-header sample from the upstream media fetch. For chunked
+  // downloads this is the lowest-offset range observed by the worker.
+  string content_range = 32;
 }
 
 // PrefetchLifecycleEvent is a lightweight worker-to-master event for

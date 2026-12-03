@@ -92,6 +92,7 @@ func TestAssetProgressReadModelCapturesTwentyNineAssetsAndBlocker(t *testing.T) 
 			AssetID: fmt.Sprintf("asset-%d", i), Role: "stock", State: state,
 			BytesDownloaded: gotBytes, BytesTotal: 4096, Attempt: 2, HTTPStatus: httpStatus,
 			HashVerified: hashOK, SHA256: fmt.Sprintf("%064x", i+1), ErrorCode: errorCode, ErrorDetail: detail,
+			ContentRange: fmt.Sprintf("bytes 0-4095/%d", 4096),
 			UpdatedAt: now.Add(time.Duration(i) * time.Second), ReceivedAt: now.Add(time.Duration(i) * time.Second),
 			JobRefs: []AssetDownloadJobRef{{JobID: "job-29-assets", TaskID: "task-29"}},
 		}); err != nil {
@@ -109,7 +110,7 @@ func TestAssetProgressReadModelCapturesTwentyNineAssetsAndBlocker(t *testing.T) 
 	for _, row := range rows {
 		if row.State == "RETRY_WAIT" {
 			blocked++
-			if row.AssetID != "asset-28" || row.Attempt != 2 || row.HTTPStatus != 503 || row.BytesDownloaded != 1024 || row.HashVerified || row.ErrorCode != "HTTP_503" {
+			if row.AssetID != "asset-28" || row.Attempt != 2 || row.HTTPStatus != 503 || row.BytesDownloaded != 1024 || row.HashVerified || row.ErrorCode != "HTTP_503" || row.ContentRange != "bytes 0-4095/4096" {
 				t.Fatalf("blocked asset diagnostic lost detail: %+v", row)
 			}
 		}

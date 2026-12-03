@@ -191,9 +191,13 @@ func TestFetchChunkRangeRejectsHTMLOnFirstChunk(t *testing.T) {
 	}
 	defer f.Close()
 
-	err = fetchChunkRange(context.Background(), srv.Client(), srv.URL, func() string { return "" }, chunkRange{start: 0, end: int64(len(html) - 1)}, f, nil, nil, nil, nil, true, nil)
+	gotContentRange := ""
+	err = fetchChunkRange(context.Background(), srv.Client(), srv.URL, func() string { return "" }, chunkRange{start: 0, end: int64(len(html) - 1)}, f, nil, nil, nil, nil, true, nil, func(_ int64, value string) { gotContentRange = value })
 	if err == nil || !strings.Contains(err.Error(), "unexpected HTML response") {
 		t.Fatalf("err = %v, want unexpected HTML response", err)
+	}
+	if gotContentRange != fmt.Sprintf("bytes 0-%d/%d", len(html)-1, len(html)) {
+		t.Fatalf("Content-Range sample = %q, want response header", gotContentRange)
 	}
 }
 

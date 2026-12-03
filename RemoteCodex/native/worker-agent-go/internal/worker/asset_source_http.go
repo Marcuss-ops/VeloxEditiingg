@@ -88,8 +88,13 @@ func (s *httpAssetSource) Open(ctx context.Context, offset int64) (io.ReadCloser
 			MIMEType:   resp.Header.Get("Content-Type"),
 			HTTPStatus: resp.StatusCode,
 		}
+		contentRange := strings.TrimSpace(resp.Header.Get("Content-Range"))
+		if len(contentRange) <= 256 && contentRange != "" {
+			if _, _, _, parseErr := parseAssetContentRange(contentRange); parseErr == nil {
+				meta.ContentRange = contentRange
+			}
+		}
 		if offset > 0 {
-			contentRange := strings.TrimSpace(resp.Header.Get("Content-Range"))
 			start, _, total, parseErr := parseAssetContentRange(contentRange)
 			if parseErr != nil || start != offset {
 				status := resp.StatusCode

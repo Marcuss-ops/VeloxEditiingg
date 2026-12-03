@@ -36,6 +36,7 @@ type PrefetchTimeline struct {
 	Origin              string `json:"origin,omitempty"`
 	Attempts            int    `json:"attempts,omitempty"`
 	LastHTTPStatus      int    `json:"last_http_status,omitempty"`
+	ContentRange        string `json:"content_range,omitempty"`
 	BytesReceived       int64  `json:"bytes_received,omitempty"`
 	BytesExpected       int64  `json:"bytes_expected,omitempty"`
 	SHA256              string `json:"sha256,omitempty"`
@@ -110,6 +111,7 @@ func mergePrefetchAssetProgress(planned []PrefetchTimeline, progress []AssetProg
 		entry.TaskID = firstNonEmpty(asset.TaskID, entry.TaskID)
 		entry.Attempts = asset.Attempt
 		entry.LastHTTPStatus = asset.HTTPStatus
+		entry.ContentRange = asset.ContentRange
 		entry.BytesReceived = asset.BytesDownloaded
 		entry.BytesExpected = asset.BytesTotal
 		entry.SHA256 = asset.SHA256

@@ -141,6 +141,7 @@ type JobLiveAssetDetail struct {
 	TaskID         string `json:"task_id,omitempty"`
 	Attempts       int    `json:"attempts"`
 	HTTPStatus     int    `json:"last_http_status,omitempty"`
+	ContentRange   string `json:"content_range,omitempty"`
 	BytesReceived  int64  `json:"bytes_received"`
 	BytesExpected  int64  `json:"bytes_expected"`
 	SHA256         string `json:"sha256,omitempty"`
@@ -348,7 +349,7 @@ func (s *Service) populateLiveAssetProgress(ctx context.Context, jobID string, r
 		items = append(items, JobLiveAssetDetail{
 			AssetKey: a.AssetKey, AssetID: a.AssetID, Phase: firstNonEmpty(a.Phase, "PLANNED"),
 			WorkerID: a.WorkerID, TaskID: a.TaskID, Attempts: a.Attempts,
-			HTTPStatus: a.LastHTTPStatus, BytesReceived: a.BytesReceived, BytesExpected: a.BytesExpected,
+			HTTPStatus: a.LastHTTPStatus, ContentRange: a.ContentRange, BytesReceived: a.BytesReceived, BytesExpected: a.BytesExpected,
 			SHA256: a.SHA256, HashVerified: a.HashVerified, LastErrorCode: a.LastErrorCode,
 			LastError: a.LastError, LastProgressAt: a.LastProgressAt,
 		})

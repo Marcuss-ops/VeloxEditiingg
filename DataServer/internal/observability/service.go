@@ -124,6 +124,7 @@ type AssetProgressView struct {
 	CacheHit        bool    `json:"cache_hit"`
 	UpdatedAt       string  `json:"updated_at"`
 	HTTPStatus      int     `json:"http_status"`
+	ContentRange    string  `json:"content_range,omitempty"`
 	SHA256          string  `json:"sha256,omitempty"`
 	HashVerified    bool    `json:"hash_verified"`
 	ErrorCode       string  `json:"error_code,omitempty"`
