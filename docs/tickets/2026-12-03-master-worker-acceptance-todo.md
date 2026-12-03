@@ -237,6 +237,33 @@ production evidence is tracked separately.
   `c47460a23bda74d5264d68c5b372ffd47138923d91620e47cb4b939ba4cb3278` and
   reports `ready`, commit `037466d73a66bb27f3a4e98e1ef51bca6dd7a756`, and gRPC
   started on port 9000. The boot journal contains the 9,041-row warning.
+- [x] Build and run the local dev image from commit `3daffa8e`:
+  `velox-server:local-3daffa8e`, image ID
+  `sha256:fdbc75b15fbea7340c250eb626704d8b46be9f2ab972d1866abdf621b69b6463`.
+  In an isolated container, `/health` returned `healthy`, commit `3daffa8e`,
+  and gRPC started on port 29001; the container and its scratch DB were removed.
+- [x] Rebuild, sign, verify, and deploy fresh Master and worker images from
+  `main` commit `3daffa8e19a1df1bb37ee599fc8da0ca4236510f`. Master image workflow
+  `47173884882` passed all four race shards and build/push/sign; local Cosign
+  and Master-only verifier workflow `47175530349` passed. Master digest
+  `ghcr.io/marcuss-ops/velox-server@sha256:ca87f00172fc3edb5fa02fc8a959f70231bb652785234f84b0889793a5d651d5`
+  is running through the canonical `deploy-production.sh --check/--apply`
+  path; health is `ready`, gRPC is started on 9000, and startup again reports
+  the 9,041 missing files. Worker image workflow `47173892167` passed test,
+  certification, signing, verification, baseline, and real-bootstrap; local
+  Cosign verified digest
+  `ghcr.io/marcuss-ops/velox-worker@sha256:7dd4adfd4e183771f0a8a0cea11eddb01b4f67c0a24580d08e70189e6b879ae0`.
+  Fleet drain `ec92fd34-ba14-4546-8184-f582af3309a4`, update
+  `6cc25003-baaf-4a82-b115-9bfbe63d41ab`, smoke runs
+  `e86181b9-6e4f-41fa-a780-b38fd3fbfd28` and
+  `edbc5f6d-11cc-41c7-93a8-19bdbe22cc72`, and resume
+  `4a7c4a5b-0f04-4a54-a679-77072facfe01` all succeeded. Final worker is
+  CONNECTED/HEALTHY, readiness `ok`, zero active jobs, and digest-matched.
+- [ ] Follow up the existing `main-baseline` lint failure (workflow
+  `47169272078`): `golangci-lint` reported eight findings in
+  `artifact_projection_test.go`, `queue_telemetry.go`, three test imports, and
+  two unused helpers in `response.go`. Vet, build, and the complete DataServer
+  tests passed; the new `internal/audit` package produced no lint finding.
 
 ## Evidence notes
 
