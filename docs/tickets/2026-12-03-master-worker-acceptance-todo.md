@@ -35,8 +35,9 @@ production evidence is tracked separately.
   bearer: only artifact GET/HEAD accept either M2M `jobs.submit` or operator
   admin auth; M2M reads remain owner-scoped and admin reads are explicitly
   operator-wide. The live auth mismatch is fixed in code and documented in
-  OpenAPI; a production `206` probe still awaits deployment and approved live
-  credentials.
+  OpenAPI. After deployment, loopback production probes returned HEAD 200 and
+  Range 206 using the configured admin bearer; the configured public route still
+  needs an end-to-end request from the Producer's allow-listed network.
 - [x] Trace reservation, future-plan transfer, worker prefetch, CAS-backed cache
   reuse, and prepared-event telemetry. Success, cancellation, failure,
   persistence, and invalidation cases are covered across DataServer and worker
@@ -78,6 +79,22 @@ production evidence is tracked separately.
 
 ## Live evidence and release
 
+- [x] Publish and verify the artifact-read auth fix from commit `0885107f`.
+  Master image workflow `47149587792` passed all four race-test shards, built
+  and signed
+  `ghcr.io/marcuss-ops/velox-server@sha256:4bc89b45fb4e3e34e650c03d05685b89c52bb7eb3e031982fae9b5306b53ea9c`;
+  local Cosign verification and Master-only deploy verification workflow
+  `47151902089` passed.
+- [x] Apply the signed digest to Master 51 through the canonical
+  `with-production-env.sh` + `deploy-production.sh --apply` path. The validator
+  passed; `/health` on loopback reports healthy, commit
+  `0885107f5afe2d383ca5afdd42d9c0a55f0bde7f`, and gRPC started on port 9000.
+  The running Docker image is pinned to the digest above.
+- [x] Inspect the registered Drive destination without exposing configuration
+  values: `drive-production` is enabled, provider `drive`, and has a folder ID;
+  Drive OAuth configuration is present in the materialized runtime env. The
+  previous real jobs still lack delivery plans; a new Producer-submitted job
+  with a Drive plan is required to certify a successful receipt.
 - [x] Build and smoke the local development image `velox-server:local-53393fec`.
   `/health` returned healthy, with gRPC started on the isolated dev port.
 - [x] Publish and verify the production image for commit `ceaa674d` through
@@ -97,10 +114,12 @@ production evidence is tracked separately.
   row; both artifacts remain `storage_provider=local`, with no Drive receipt.
   These pre-release jobs therefore confirm the old double-hop behavior; a
   post-release real job is still needed to certify the new image's delivery.
-- [ ] Capture successful artifact `HEAD` and `Range: bytes=0-0`
-  status/headers from Master after the auth fix is deployed; local integration
-  coverage now verifies admin HEAD 200 and Range 206, while M2M still enforces
-  per-client ownership.
+- [x] Capture successful artifact `HEAD` and `Range: bytes=0-0` status/headers
+  from the deployed Master on loopback. `job_9e21cad8975ab47b` returned HEAD
+  200 with `Accept-Ranges: bytes` and Range 206 with
+  `Content-Range: bytes 0-0/257321164`; response digest/ETag matched. The
+  public hostname returned 403 from the Master host due to its private/VPN/IP
+  allow-list policy, so the Producer-to-public-host probe remains open.
 - [ ] Capture #40 Content-Range/status for media fetches and a comparable
   cold/warm pair; record workload, sizes, and timings. Master-side metrics do
   not include the object-store response headers.
@@ -108,6 +127,8 @@ production evidence is tracked separately.
   runtime `<=3m30s` per language, including completed prefetch telemetry.
   The two inspected production jobs show 78 and 71 cache misses, zero hits,
   one deferred prefetch event each, and no future-task reservations.
+- [ ] From Producer 77, repeat the HEAD/Range probe against the public Master
+  hostname to prove the node's source IP passes the Master network policy.
 - [ ] Run and inspect one mixed/transcode production job to prove the worker
   emits and the Master persists measured `decode_ms`, `compose_ms`, `encode_ms`,
   `mux_ms`, `upload_ms`, `frames`, and `encode_fps` for every executed phase.
@@ -144,8 +165,14 @@ production evidence is tracked separately.
 - Full gate output: `/tmp/velox-pre-removal-verify.txt` (`OVERALL_RC=0`).
 - Full worker module: `go test -count=1 ./...` passed.
 - Full shared module: `go test -count=1 ./...` passed.
+- Artifact auth/range test passed after `0885107f`; `go vet` passed for
+  `internal/handlers/server/pipeline` and `internal/store`; OpenAPI validation
+  passed for `DataServer/api/openapi.yaml`.
 - Master DB inspection was read-only. `HEAD`/`Range` HTTP probes returned 401
-  because the available admin token is not accepted by the M2M-only job route.
+  before commit `0885107f` because the artifact route was M2M-only. After that
+  commit and deployment, the configured admin bearer returned HEAD 200 and
+  Range 206 over loopback. A public-host request from the Master itself returns
+  403 under the existing private-network/IP allow-list policy.
 - Local storage audit was read-only; none of the 9,041 READY/local storage keys
   resolved to a file on the Master, and no files were present under
   `.velox/data/storage/assets`.
