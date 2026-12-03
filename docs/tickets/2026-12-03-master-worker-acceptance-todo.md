@@ -158,17 +158,37 @@ production evidence is tracked separately.
   runtime `<=3m30s` per language, including completed prefetch telemetry.
   The two inspected production jobs show 78 and 71 cache misses, zero hits,
   one deferred prefetch event each, and no future-task reservations.
-- [ ] From Producer 77, repeat the HEAD/Range probe against the public Master
-  hostname to prove the node's source IP passes the Master network policy.
+- [x] From Producer 77, repeat the authenticated HEAD/Range probe against the
+  Master artifact route. With the production operator bearer, HEAD returned
+  200 and `Range: bytes=0-0` returned 206; unauthenticated HEAD returned 401
+  (rather than the former network-policy 403), proving Producer egress is
+  allow-listed and artifact auth is aligned. The check used
+  `job_9e21cad8975ab47b`.
 - [ ] Run and inspect one mixed/transcode production job to prove the worker
   emits and the Master persists measured `decode_ms`, `compose_ms`, `encode_ms`,
   `mux_ms`, `upload_ms`, `frames`, and `encode_fps` for every executed phase.
 - [ ] Cancel one active production job and verify the gRPC cancellation reaches
   the owning worker, the task exits, and no FFmpeg/task process remains.
-- [ ] Deploy the Content-Range worker + Master changes from the current
-  acceptance change and verify a real media-fetch row exposes HTTP status and
-  `content_range`; then collect one comparable cold/warm ObjectStore transfer.
-  The prior HTTP-status-only worker fix is already deployed.
+- [x] Publish, sign, verify, certify, and deploy the Content-Range worker +
+  Master changes. Worker release workflow `47159046408` passed and its Cosign
+  verified digest is
+  `ghcr.io/marcuss-ops/velox-worker@sha256:9fb66cb29c0d2655799b86844291b523c726fb50c77cb2337c37c318f402be6b`;
+  Master release workflow `47159327634` passed and its Cosign verified digest
+  is `ghcr.io/marcuss-ops/velox-server@sha256:b466d1a9f586825b9bd9b4e3c8d89053b8925f842efbba4104ab59ac7517390a`.
+  Master-only verifier workflow `47162468266` passed. Master 51 now runs commit
+  `f18ce18533d0f4827baf2ddbb0a347c40756a233`, `/health/ready` is ready with
+  gRPC on 9000, and live SQLite confirms migration 187 plus the
+  `worker_asset_downloads.content_range` column. Worker rollout operation
+  `179cd515-31ea-4a14-830e-5cb75d5148b0` succeeded; both smoke operations
+  `6112ec18-939f-415f-b09f-4fb786da78fe` and
+  `d22eef1e-213f-4aae-8510-39f893aec7fd` succeeded; resume
+  `60604092-14ae-410b-9f01-657af16a41da` succeeded. Final worker is
+  CONNECTED/HEALTHY, has zero active jobs, and reports the target digest.
+  Its first activation timed out because the protected-assets endpoint was
+  blocked by the Master IP guard; after adding observed egress
+  `57.129.132.133` and Producer `77.93.152.122` to the operator-managed
+  `VELOX_ALLOWED_WORKER_IPS`, the next rollout passed. Actual upstream media
+  fetch rows and the cold/warm transfer pair remain open below.
 - [x] Diagnose the repeated stale-fence acknowledgements from
   `host_57_129_132_133` after the 2026-12-03 09:13 UTC Master restart. They
   refer to jobs already FAILED/CANCELLED in the Master DB (Nov 11–29); the
@@ -194,6 +214,13 @@ production evidence is tracked separately.
 - [x] Commit and push the completed atomic change directly on `main`; commit
   `ceaa674d` is confirmed on `origin/main`. Final checklist status is recorded
   by `0bf27b1a`, also confirmed on `origin/main`.
+
+- [x] Add the observed worker and Producer egress addresses to the local,
+  permission-0600 operator deployment env and converge Master through the
+  canonical OpenBao resolver / `deploy-production.sh --apply` path. The
+  resolved server env on Master contains the two expected addresses; local
+  `/health/ready` stayed ready after restart. The operator env file is
+  gitignored and no credentials were written to the repository.
 
 ## Evidence notes
 
