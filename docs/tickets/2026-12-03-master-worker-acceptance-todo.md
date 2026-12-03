@@ -39,7 +39,7 @@ production evidence is tracked separately.
 - [x] Treat Master `stale_preparation_fence` and
   `stale_source_certificate_fence` TaskResult ACKs as terminal in the worker,
   deleting the rejected result from its durable outbox. Targeted worker tests
-  pass; the production image rollout remains open below.
+  pass; the signed production image rollout is recorded below.
 - [ ] Certify a real PREPARE reservation → GPU overlay work → FINALIZE sequence
   on the same production worker. Local dual-job tests prove same-worker cache
   prefetch behavior but do not exercise the production GPU overlay pipeline.
@@ -86,9 +86,18 @@ production evidence is tracked separately.
   refer to jobs already FAILED/CANCELLED in the Master DB (Nov 11–29); the
   worker kept their outbox reports because those ACK error codes were not
   terminal.
-- [ ] Publish and deploy the signed worker image containing the stale-ACK fix
-  through `worker-image.yml` and the canonical `fleetctl update` path; confirm
-  the outbox stops replaying and the worker returns HEALTHY.
+- [x] Publish and deploy the signed worker image containing the stale-ACK fix
+  through `worker-image.yml` and the canonical FleetController path. Workflow
+  `47075568059` passed race tests, image certification, and Cosign verification;
+  manifest binds commit `e088b73c`, bundle hash
+  `1e1614da885b869956662a42ceb6e9cf061562973cfa0d4279ab58f4c21acb44`, and
+  engine SHA `8a93fd3da630527b905a9ce5c2d3d04e70df475861af49e311ff89069ad2a7b7`.
+  Fleet operation `a45043f7-d602-4548-afbd-b4c13bd661bf` succeeded with digest
+  `ghcr.io/marcuss-ops/velox-worker@sha256:20934f64dc2977386ac8b9ffb64aca6444fe8eb3257c3979a28997439335d99e`;
+  two smoke runs succeeded with Drive artifacts, resume succeeded, and the
+  worker returned CONNECTED/HEALTHY with zero active jobs. The eight pending
+  stale reports were ACKed once each after reconnect; no duplicate replay of
+  those report identities followed.
 - [x] Run focused DataServer/worker suites and the full-module gate:
   `bash scripts/ci/pre-removal-verify.sh` passed (`go vet ./...`, `go build
   ./...`, and `go test -count=1 -timeout=15m ./...`); complete worker-agent and
