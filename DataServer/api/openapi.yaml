@@ -1513,6 +1513,146 @@ components:
                         re-deriving from the path the response came in on.
                     example: /api/v1/jobs/job_a1b2c3d4
                     type: string
+                worker_timing:
+                    description: |
+                        Latest durable worker attempt timing. Missing phase values
+                        are null; measured zero is reported as 0. `waterfall` is
+                        wall-clock phase timing. `asset_preparation.download_work_ms`
+                        is the sum of concurrent per-asset work and can exceed
+                        `download_wall_ms`.
+                    properties:
+                        leased_at:
+                            nullable: true
+                            type: string
+                        started_at:
+                            nullable: true
+                            type: string
+                        finished_at:
+                            nullable: true
+                            type: string
+                        download_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        decode_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        compose_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        encode_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        mux_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        upload_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        frames:
+                            format: int64
+                            nullable: true
+                            type: integer
+                        encode_fps:
+                            format: double
+                            nullable: true
+                            type: number
+                        wall_clock_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        waterfall:
+                            items:
+                                properties:
+                                    name:
+                                        type: string
+                                    duration_ms:
+                                        format: int64
+                                        nullable: true
+                                        type: integer
+                                    started_at:
+                                        type: string
+                                    completed_at:
+                                        type: string
+                                required:
+                                    - name
+                                type: object
+                            type: array
+                        asset_preparation:
+                            nullable: true
+                            properties:
+                                assets_required:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                assets_unique:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                cache_hits:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                cache_misses:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                ready_before_attempt:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                downloaded_during_attempt:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                cache_lookup_ms:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                download_wall_ms:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                download_work_ms:
+                                    description: Sum of per-asset download time; concurrent work can exceed wall time.
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                hash_verify_ms:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                materialize_local_ms:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                cache_hit_bytes:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                cache_miss_bytes:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                runtime_downloads:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                runtime_download_bytes:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                required_asset_bytes:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                            type: object
+                    type: object
             required:
                 - ok
                 - job_id

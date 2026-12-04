@@ -199,6 +199,14 @@ Response (200 OK, 4-field envelope):
 
 The `status` field is `jobs.Status` (the canonical render state) when the `jobs` row has materialized; it falls back to `creator_forwardings.status` during the pre-FORWARDED race window (resolver commits `forwarding + Job + Task` atomically, but the canonical `jobs.Status` enum arrives slightly later). Clients implementing strict status matching should consult the public `jobs.Status` enum documented in `openapi.yaml`'s `SubmitJobStatusResponse.status.enum`.
 
+When a worker attempt exists, polling also returns `worker_timing`. Its
+`waterfall` array reports wall-clock phases, and `asset_preparation` reports
+cache hits/misses, bytes, download wall time, aggregate download work, hash
+verification, and local materialization. Aggregate `download_work_ms` sums
+concurrent asset work and may exceed `download_wall_ms`. Missing measurements
+remain null; a measured zero is zero. Completed attempt telemetry comes from
+the durable attempt report, not the live-only `worker_task_runtime` projection.
+
 `created` is a source discriminator: `true` when the forwarding was produced by `POST /api/v1/jobs` (`source_provider == "external_api"`); `false` for `POST /api/v1/creator/jobs`. A M2M dashboard can filter to its own intake path without a separate join.
 
 Creator Push jobs are submitted with the operator admin bearer and therefore

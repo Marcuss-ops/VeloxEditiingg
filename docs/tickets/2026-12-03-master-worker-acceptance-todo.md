@@ -6,6 +6,44 @@ PipelineGen is out of scope and its separate local copies were removed from the
 workspace. Checkmarks below mean local repository evidence is complete; live
 production evidence is tracked separately.
 
+## Job latency follow-up — 2026-12-04
+
+- [x] Correct the runtime-history interpretation. `worker_task_runtime` is a
+  live projection deleted after TaskResult commit; completed timing/cache data
+  is durably stored in `task_attempt_reports`, `task_attempt_metrics`, and
+  `task_phase_timings`. The canonical attempt table is `task_attempts` (there
+  is no `job_attempts` row for these worker attempts).
+- [x] Expose a bounded, owner-scoped summary of the durable report in
+  `GET /api/v1/jobs/{id}`: worker wall time, waterfall phase timings and asset
+  preparation/cache counts, bytes, wall/work time and verification time.
+  The raw report and local paths are never returned by this projection.
+- [x] Reclassify the apparent artifact-ready → delivery-queue gap. For
+  `job_bcdb870f64432aa9`, worker wall time is 120.55 s (asset resolve 95.84 s,
+  render 4.72 s, worker→Master artifact upload 19.99 s), followed by 38.2 s
+  Master→Drive delivery; total job time is 160 s. For
+  `job_26a0fcd00e6d5543`, worker wall time is 32.38 s (asset resolve 19.37 s,
+  render 3.07 s, upload 9.94 s), followed by 20.4 s Drive delivery; total is
+  54 s. The DB artifact row is created before worker upload completes, while
+  the delivery row is queued at report commit, so the prior 12 s median was
+  active publish work rather than idle delivery-runner wait.
+- [x] Assess repeated prefetch snapshots. The first is submitted before lease
+  to warm the reservation; the second refreshes the authoritative plan after
+  claim. The worker reconciler recognizes the same scheduled task and does
+  not enqueue duplicate downloads. Keep both versioned snapshots because
+  reservation/plan-version fencing depends on refresh; repeated
+  `prefetch_queued` rows count plan refreshes, not duplicate byte transfers.
+- [x] Read complete cache evidence from the durable report: the 873 MB job
+  had 0/64 cache hits; the 448.5 MB job had 30/64 hits (269.5 MB reused); the
+  452.9 MB job had 35/72 hits (272.4 MB reused). The existing reports already
+  contain this evidence; the polling projection now makes it directly
+  available to owner clients.
+- [x] Build the DataServer module (`go build ./...`) and validate the OpenAPI
+  contract (`python3 scripts/api/validate_openapi.py DataServer/api/openapi.yaml`);
+  both pass. No tests were run in this diagnostic implementation pass.
+- [ ] Commit and push the telemetry projection directly on `main`.
+- [ ] Release/deploy the Master image and confirm a new owner-scoped job poll
+  returns `worker_timing.waterfall` and `worker_timing.asset_preparation`.
+
 ## Code and contract
 
 - [x] Trace PREPARE `delivery_plan` through validation, atomic job/task creation,

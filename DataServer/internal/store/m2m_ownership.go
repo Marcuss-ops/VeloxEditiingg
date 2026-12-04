@@ -430,6 +430,8 @@ func (s *SQLiteStore) GetLatestTaskAttemptForJobForClient(ctx context.Context, j
 	              THEN (SELECT SUM(seg.frames_encoded) FROM task_attempt_segment_timings seg WHERE seg.attempt_id=ta.id)
 	            ELSE NULL
 	       END
+	       , COALESCE((SELECT report.raw_report_json FROM task_attempt_reports report
+	                   WHERE report.attempt_id=ta.id ORDER BY report.persisted_at DESC LIMIT 1),'')
 		 FROM task_attempts ta
 		 LEFT JOIN task_attempt_metrics m ON m.attempt_id=ta.id
 		 LEFT JOIN worker_runtime_snapshots wrs ON wrs.snapshot_id=ta.worker_snapshot_id
@@ -441,6 +443,7 @@ func (s *SQLiteStore) GetLatestTaskAttemptForJobForClient(ctx context.Context, j
 	var snap TaskAttemptSnapshot
 	var downloadMS, decodeMS, composeMS, encodeMS, muxMS, uploadMS sql.NullFloat64
 	var frames sql.NullInt64
+	var reportJSON string
 	if err := row.Scan(&snap.TaskID, &snap.AttemptID, &snap.JobID, &snap.WorkerID,
 		&snap.WorkerSnapshotID, &snap.WorkerName,
 		&snap.WorkerGitSHA, &snap.WorkerVersion, &snap.BundleVersion, &snap.BundleHash,
@@ -449,7 +452,7 @@ func (s *SQLiteStore) GetLatestTaskAttemptForJobForClient(ctx context.Context, j
 		&snap.Status, &snap.ErrorCode, &snap.ErrorMessage,
 		&snap.LeasedAt, &snap.StartedAt, &snap.FinishedAt,
 		&downloadMS, &decodeMS, &composeMS, &encodeMS,
-		&muxMS, &uploadMS, &frames); err != nil {
+		&muxMS, &uploadMS, &frames, &reportJSON); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -465,6 +468,7 @@ func (s *SQLiteStore) GetLatestTaskAttemptForJobForClient(ctx context.Context, j
 		value := frames.Int64
 		snap.Frames = &value
 	}
+	snap.Telemetry = parseTaskAttemptTelemetry(reportJSON)
 	return &snap, nil
 }
 

@@ -205,6 +205,11 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 					"frames":      snap.Frames,
 					"encode_fps":  encodeFPS(snap.Frames, snap.EncodeMS),
 				}
+				if snap.Telemetry != nil {
+					workerTiming["wall_clock_ms"] = snap.Telemetry.WallClockMS
+					workerTiming["waterfall"] = snap.Telemetry.Waterfall
+					workerTiming["asset_preparation"] = snap.Telemetry.AssetPreparation
+				}
 				if snap.WorkerSnapshotID != "" || snap.WorkerGitSHA != "" || snap.WorkerVersion != "" || snap.EngineVersion != "" || snap.DockerImageDigest != "" {
 					workerRuntime = gin.H{
 						"snapshot_id":         snap.WorkerSnapshotID,
