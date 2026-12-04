@@ -140,8 +140,8 @@ if [[ "$LOCAL_MODE" == 1 ]]; then
         exit 0
     fi
 
-    [[ -r /etc/velox-server.env ]] || fail "--local apply requires /etc/velox-server.env"
-    grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' /etc/velox-server.env | tr -d '=' | sort -u >"$ENV_TMP.old-keys"
+    sudo test -r /etc/velox-server.env || fail "--local apply requires readable /etc/velox-server.env (via sudo)"
+    sudo grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' /etc/velox-server.env | tr -d '=' | sort -u >"$ENV_TMP.old-keys"
     grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' "$ENV_TMP" | tr -d '=' | sort -u >"$ENV_TMP.new-keys"
     comm -23 "$ENV_TMP.old-keys" "$ENV_TMP.new-keys" >"$ENV_TMP.extra-keys"
     if [[ -s "$ENV_TMP.extra-keys" ]]; then
