@@ -40,7 +40,13 @@ production evidence is tracked separately.
 - [x] Build the DataServer module (`go build ./...`) and validate the OpenAPI
   contract (`python3 scripts/api/validate_openapi.py DataServer/api/openapi.yaml`);
   both pass. No tests were run in this diagnostic implementation pass.
-- [ ] Commit and push the telemetry projection directly on `main`.
+- [x] Add an explicit `deploy-production.sh --local --apply` path for operators
+  already on the configured Master. It verifies the configured Master address
+  resolves locally, preserves the existing fail-closed extra-key check, uses
+  the same OpenBao resolver/validator, and applies the environment/restart
+  without opening an SSH connection to the same host.
+- [x] Commit and push the telemetry projection directly on `main`:
+  `26007bbd` (`feat(api): expose durable worker timing and cache summary`).
 - [ ] Release/deploy the Master image and confirm a new owner-scoped job poll
   returns `worker_timing.waterfall` and `worker_timing.asset_preparation`.
 
