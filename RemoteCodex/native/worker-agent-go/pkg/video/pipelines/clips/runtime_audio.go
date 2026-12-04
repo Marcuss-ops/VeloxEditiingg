@@ -132,6 +132,13 @@ func hasRuntimeFinalAudio(input map[string]interface{}) bool {
 	return firstNonEmptyString(audio, "voiceover_asset_id", "tts_asset_id", "voice_asset_id") != ""
 }
 
+func hasRuntimeAudioTracks(input map[string]interface{}) bool {
+	audio := runtimeAudioPayload(input)
+	return firstNonEmptyString(audio,
+		"voiceover_asset_id", "tts_asset_id", "voice_asset_id",
+		"music_asset_id", "bgm_asset_id", "sfx_asset_id", "effect_asset_id") != ""
+}
+
 func runtimeAssetIndex(raw interface{}) map[string]map[string]interface{} {
 	index := make(map[string]map[string]interface{})
 	items, ok := raw.([]interface{})

@@ -15,6 +15,12 @@ type Probe interface {
 	DurationSeconds(path string) float64
 }
 
+// AudioStreamProbe detects whether a media source has an audio stream. It is
+// separate from Probe so existing duration-only probes remain compatible.
+type AudioStreamProbe interface {
+	HasAudioStream(path string) (bool, error)
+}
+
 // FFprobe implements Probe using ffprobe.
 type FFprobe struct{}
 
@@ -39,6 +45,19 @@ func (f *FFprobe) DurationSeconds(path string) float64 {
 		return 0
 	}
 	return dur
+}
+
+// HasAudioStream reports whether ffprobe finds at least one audio stream.
+func (f *FFprobe) HasAudioStream(path string) (bool, error) {
+	out, err := exec.Command("ffprobe", "-v", "error",
+		"-select_streams", "a:0",
+		"-show_entries", "stream=codec_type",
+		"-of", "default=noprint_wrappers=1:nokey=1",
+		path).Output()
+	if err != nil {
+		return false, fmt.Errorf("ffprobe audio stream %s: %w", path, err)
+	}
+	return strings.TrimSpace(string(out)) == "audio", nil
 }
 
 // ProbeResult holds the result of probing a media file.

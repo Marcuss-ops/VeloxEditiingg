@@ -81,7 +81,7 @@ func Compile(ctx context.Context, jobID string, input map[string]interface{}, ou
 			if err != nil {
 				return nil, err
 			}
-			compiled, err = applyOverlayIntent(compiled, input)
+			compiled, err = applyOverlayIntent(compiled, input, probe)
 			if err != nil {
 				return nil, err
 			}
@@ -119,7 +119,7 @@ func Compile(ctx context.Context, jobID string, input map[string]interface{}, ou
 		AudioTracks: audioTracks,
 		OutputPath:  outputPath,
 	}
-	compiled, err := applyOverlayIntent(compiled, input)
+	compiled, err := applyOverlayIntent(compiled, input, probe)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func Compile(ctx context.Context, jobID string, input map[string]interface{}, ou
 // duration, keyframe boundary, or stream profile fails closed; this path must
 // never silently transcode the job. Composite intent must be prepared by
 // Chronon and arrive as certified V2 prepared_video_fragment assets.
-func applyOverlayIntent(renderPlan *plan.RenderPlan, input map[string]interface{}) (*plan.RenderPlan, error) {
+func applyOverlayIntent(renderPlan *plan.RenderPlan, input map[string]interface{}, probe audio.Probe) (*plan.RenderPlan, error) {
 	if renderPlan == nil {
 		return nil, fmt.Errorf("clips.v1: nil render plan")
 	}
@@ -180,6 +180,9 @@ func applyOverlayIntent(renderPlan *plan.RenderPlan, input map[string]interface{
 		return nil, fmt.Errorf("clips.v1: composite overlays require Chronon prepared fragments (%d windows); native Velox layers are unsupported", len(windows))
 	}
 	hasReplaceOverlay := false
+	var overlayAudioTracks []plan.AudioTrack
+	overlayAudioAssets := make(map[string]bool)
+	hasOtherAudio := len(renderPlan.AudioTracks) > 0 || hasRuntimeAudioTracks(input)
 	for _, overlay := range overlays {
 		if overlay.Mode != string(contract.OverlayModeReplace) {
 			continue
@@ -195,7 +198,31 @@ func applyOverlayIntent(renderPlan *plan.RenderPlan, input map[string]interface{
 			return nil, fmt.Errorf("clips.v1: overlay %q has no resolvable URL", overlay.ID)
 		}
 		baseURLs[overlay.AssetID] = url
+		if streamProbe, ok := probe.(audio.AudioStreamProbe); ok {
+			hasAudio, probeErr := streamProbe.HasAudioStream(url)
+			if probeErr != nil {
+				return nil, fmt.Errorf("clips.v1: inspect overlay %q audio: %w", overlay.ID, probeErr)
+			}
+			if hasAudio {
+				overlayAudioAssets[overlay.AssetID] = true
+				frameCount := overlay.FrameCount
+				if frameCount == 0 {
+					frameCount = overlay.EndFrame - overlay.StartFrame
+				}
+				if hasOtherAudio {
+					overlayAudioTracks = append(overlayAudioTracks, plan.AudioTrack{
+						SourceURL:       url,
+						Volume:          1,
+						StartTimeOffset: float64(overlay.StartFrame) / float64(overlayFPS),
+						SourceInSeconds: 0,
+						DurationSeconds: float64(frameCount) / float64(overlayFPS),
+						Role:            "overlay_audio",
+					})
+				}
+			}
+		}
 	}
+	renderPlan.AudioTracks = append(renderPlan.AudioTracks, overlayAudioTracks...)
 	timeline := make([]plan.TimelineItem, 0, len(resolved))
 	noSlowZoom := false
 	for _, segment := range resolved {
@@ -206,7 +233,10 @@ func applyOverlayIntent(renderPlan *plan.RenderPlan, input map[string]interface{
 		timeline = append(timeline, plan.TimelineItem{
 			Source:          plan.MediaSource{Type: "video", URL: url},
 			DurationSeconds: float64(segment.FrameCount) / float64(overlayFPS),
-			IncludeAudio:    false,
+			// With no other audio source, packet-copy the overlay's own audio
+			// packets unchanged. When the job has a separate mix, keep video
+			// segments silent and add the overlay as a unity-gain audio track.
+			IncludeAudio: !hasOtherAudio && overlayAudioAssets[segment.AssetID],
 			// Overlay replacement clips are already rendered sources. Preserve
 			// their frames when the editorial fallback re-encodes arbitrary cuts.
 			Transform:  &plan.TransformSpec{ScaleMode: "cover", SlowZoom: &noSlowZoom},
@@ -228,7 +258,8 @@ func applyOverlayIntent(renderPlan *plan.RenderPlan, input map[string]interface{
 				break
 			}
 		}
-		if hasClipAudio {
+		if hasClipAudio || len(renderPlan.AudioTracks) > 1 ||
+			(len(overlayAudioAssets) > 0 && hasOtherAudio) {
 			renderPlan.CopyOnly = false
 			renderPlan.Mixed = false
 			renderPlan.RequiresEditorialRender = true
