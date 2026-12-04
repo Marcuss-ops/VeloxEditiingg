@@ -93,8 +93,14 @@ production evidence is tracked separately.
   is running on Master 51 at commit `037466d73a66bb27f3a4e98e1ef51bca6dd7a756`.
   Startup journal reports exactly 9,041 missing files and five sample IDs;
   `/health/ready` remains ready and all DB rows/files remain unchanged.
-- [ ] Reconcile those missing assets. Recovery/retention must be decided from
-  the recorded source references; no DB status or source files were changed.
+- [ ] Finish source-specific recovery/retention for the quarantined assets.
+  The 2026-12-04 live registry audit found 8,362 `video_segment` rows already
+  `DELETED` and 677 `QUARANTINED` rows with external source provenance
+  (`creator_upload`, `drive_deferred`, `drive_public`, `file`, `https`; some
+  rows have multiple source mappings). Those quarantined records remain
+  untouched until their source recovery/retention policy is decided. Two
+  separate orphan smoke fixtures had no source or job/worker references and
+  were removed after an online SQLite backup; see the dated evidence below.
 - [ ] Verify Drive source reachability from the production worker and collect
   mixed/transcode `worker_timing`; evaluate fMP4 only after its certification
   gate.
@@ -287,6 +293,24 @@ production evidence is tracked separately.
 - Local storage audit was read-only; none of the 9,041 READY/local storage keys
   resolved to a file on the Master, and no files were present under
   `.velox/data/storage/assets`.
+- 2026-12-04 targeted orphan cleanup on Master 51: current `assets` contains
+  8,362 `DELETED` rows and 677 `QUARANTINED` rows, with zero `READY/local`
+  rows. Only the two quarantined smoke fixtures with no source provenance,
+  media metadata, identity catalog, job/worker/smoke references, active config
+  reference, or code use were deleted: `smoke_bgm_mp3` (4,386 bytes) and
+  `smoke_test_image_320x240_png` (780 bytes). No source-derived quarantined
+  rows or deleted historical rows were purged. Before the transaction, an
+  online SQLite backup was created at
+  `/var/lib/velox/maintenance/asset-registry/velox.db.pre-orphan-smoke-prune-20261204T085252Z`
+  (8,387,608,576 bytes; SHA-256
+  `1c24c21c8a115e6b21fa9761cb99d0a496cd08ed877dcb1480cc099753c49166`).
+  Post-check: both fixture IDs absent and `PRAGMA quick_check=ok`. The database
+  has 1,406 `foreign_key_check` findings both before and after the transaction;
+  counts and examples match the backup, including one unrelated orphan
+  `asset_sources` reference, so this cleanup introduced no new FK finding.
+  The public `/health` endpoint returned 403 because the Master allow-lists
+  private/VPN clients; this is not a service health failure or a readiness
+  check.
 - The live Master checks remain separate from local code acceptance; this
   checklist does not infer a production 206 or successful Drive receipt from
   local tests.
