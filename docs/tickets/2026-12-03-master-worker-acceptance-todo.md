@@ -73,6 +73,11 @@ production evidence is tracked separately.
   `stale_source_certificate_fence` TaskResult ACKs as terminal in the worker,
   deleting the rejected result from its durable outbox. Targeted worker tests
   pass; the signed production image rollout is recorded below.
+- [x] Preserve audio on replacement overlay clips. The worker probes each
+  materialized overlay for an audio stream; with no other audio, it packet
+  copies that overlay audio at its timeline position. When other audio exists,
+  it adds an `overlay_audio` track at unity gain (`volume=1`) and uses the
+  editorial mixer. No overlay audio is forced to mute.
 - [ ] Certify a real PREPARE reservation → GPU overlay work → FINALIZE sequence
   on the same production worker. Local dual-job tests prove same-worker cache
   prefetch behavior but do not exercise the production GPU overlay pipeline.
@@ -94,13 +99,14 @@ production evidence is tracked separately.
   Startup journal reports exactly 9,041 missing files and five sample IDs;
   `/health/ready` remains ready and all DB rows/files remain unchanged.
 - [ ] Finish source-specific recovery/retention for the quarantined assets.
-  The 2026-12-04 live registry audit found 8,362 `video_segment` rows already
-  `DELETED` and 677 `QUARANTINED` rows with external source provenance
-  (`creator_upload`, `drive_deferred`, `drive_public`, `file`, `https`; some
-  rows have multiple source mappings). Those quarantined records remain
-  untouched until their source recovery/retention policy is decided. Two
-  separate orphan smoke fixtures had no source or job/worker references and
-  were removed after an online SQLite backup; see the dated evidence below.
+  After the 2026-12-04 verified smoke-asset recovery, the live registry has
+  8,362 `DELETED`, 676 `QUARANTINED`, and 1 `READY` rows. The remaining
+  quarantined records have external source provenance (`creator_upload`,
+  `drive_deferred`, `drive_public`, `file`, `https`; some have multiple source
+  mappings) and remain untouched until their recovery/retention policy is
+  decided. Two separate orphan smoke fixtures had no source or job/worker
+  references and were removed after an online SQLite backup; see the dated
+  evidence below.
 - [ ] Verify Drive source reachability from the production worker and collect
   mixed/transcode `worker_timing`; evaluate fMP4 only after its certification
   gate.
@@ -270,6 +276,20 @@ production evidence is tracked separately.
   `artifact_projection_test.go`, `queue_telemetry.go`, three test imports, and
   two unused helpers in `response.go`. Vet, build, and the complete DataServer
   tests passed; the new `internal/audit` package produced no lint finding.
+- [x] Build, sign, verify, certify, and deploy the replacement-overlay audio
+  fix from `25bfc37745f495d0164ad253a1917133ef57867e`. Worker image workflow
+  `47308265154` passed worker race tests, image build, signing, certification,
+  and post-build tests. Digest
+  `ghcr.io/marcuss-ops/velox-worker@sha256:869589d8005a407ae2fa75d10e78d59ef8b1143d38c2cd656c80b0060218399b`
+  has bundle hash `cd48d7c38514265483d2e9c6304d727215bf90d43ef25b8e302fbd9c1f722b04`
+  and engine SHA-256
+  `8a93fd3da630527b905a9ce5c2d3d04e70df475861af49e311ff89069ad2a7b7`.
+  Local `go build ./...` passed, and the local image
+  `velox-worker:local-25bfc377` built with all 23 C++ CTest targets passing.
+  Fleet update operation `82ebf989-40bf-4c42-a14d-70308a8b84e9` succeeded;
+  resume operation `79b1b2c6-d94b-4f95-a550-a492bfdf5131` passed its fresh
+  Level-D smoke. Final inspect reports CONNECTED/HEALTHY, 0 active jobs, and
+  the target digest matched.
 
 ## Evidence notes
 
@@ -294,23 +314,32 @@ production evidence is tracked separately.
   resolved to a file on the Master, and no files were present under
   `.velox/data/storage/assets`.
 - 2026-12-04 targeted orphan cleanup on Master 51: current `assets` contains
-  8,362 `DELETED` rows and 677 `QUARANTINED` rows, with zero `READY/local`
-  rows. Only the two quarantined smoke fixtures with no source provenance,
-  media metadata, identity catalog, job/worker/smoke references, active config
-  reference, or code use were deleted: `smoke_bgm_mp3` (4,386 bytes) and
+  8,362 `DELETED`, 676 `QUARANTINED`, and 1 `READY` rows. Only the two
+  quarantined smoke fixtures with no source provenance, media metadata,
+  identity catalog, job/worker/smoke references, active config reference, or
+  code use were deleted: `smoke_bgm_mp3` (4,386 bytes) and
   `smoke_test_image_320x240_png` (780 bytes). No source-derived quarantined
-  rows or deleted historical rows were purged. Before the transaction, an
+  rows or deleted historical rows were purged. Before that transaction, an
   online SQLite backup was created at
   `/var/lib/velox/maintenance/asset-registry/velox.db.pre-orphan-smoke-prune-20261204T085252Z`
   (8,387,608,576 bytes; SHA-256
   `1c24c21c8a115e6b21fa9761cb99d0a496cd08ed877dcb1480cc099753c49166`).
-  Post-check: both fixture IDs absent and `PRAGMA quick_check=ok`. The database
-  has 1,406 `foreign_key_check` findings both before and after the transaction;
-  counts and examples match the backup, including one unrelated orphan
-  `asset_sources` reference, so this cleanup introduced no new FK finding.
-  The public `/health` endpoint returned 403 because the Master allow-lists
-  private/VPN clients; this is not a service health failure or a readiness
-  check.
+  Post-check: both fixture IDs absent and `PRAGMA quick_check=ok`.
+- The same day's Level-D smoke/resume gate exposed its configured asset
+  `d40894f34839cbf99edd72d3b49c1106560da2ded58ff6df732b5e5587ff8c89` as
+  `QUARANTINED` with a missing local file. Its recorded `drive_deferred` source
+  was reachable and returned an MP4. Before recovery, a second online DB
+  backup was created at
+  `/var/lib/velox/maintenance/asset-registry/velox.db.pre-smoke-asset-recovery-20261204T0947Z`
+  (8,387,608,576 bytes; SHA-256
+  `b9b436f7eec3ceb24a6d5a99b8d1d399e161f7abe2433fac6e98d79a6deefd1c`,
+  `PRAGMA quick_check=ok`). The source bytes were restored to the exact
+  registered `storage_key` only after confirming size 19,810,935, SHA-256 equal
+  to the asset ID, and the existing verified media record (60 s, H.264/AAC,
+  1920×1080, 24 fps, 48 kHz stereo). A guarded transaction changed only this
+  row from `QUARANTINED` to `READY`; post-check confirms file, size, hash, and
+  status. The Level-D resume smoke then succeeded. `foreign_key_check` reports
+  1,406 findings before and after the recovery; the count is unchanged.
 - The live Master checks remain separate from local code acceptance; this
   checklist does not infer a production 206 or successful Drive receipt from
   local tests.
