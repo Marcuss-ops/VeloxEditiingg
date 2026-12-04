@@ -47,8 +47,20 @@ production evidence is tracked separately.
   without opening an SSH connection to the same host.
 - [x] Commit and push the telemetry projection directly on `main`:
   `26007bbd` (`feat(api): expose durable worker timing and cache summary`).
-- [ ] Release/deploy the Master image and confirm a new owner-scoped job poll
-  returns `worker_timing.waterfall` and `worker_timing.asset_preparation`.
+- [x] Release and deploy the Master image containing the durable worker timing
+  projection. Workflow `47317307434` passed all four race shards, build, push,
+  and keyless signing; Cosign verified
+  `ghcr.io/marcuss-ops/velox-server@sha256:d25008d6b5f452a1564788449539d912a8df7c1bd900af819be112c6448c4752`.
+  Applied locally on Master 51 with the canonical OpenBao resolver and
+  `deploy-production.sh --local --apply` (no SSH). `/health` is healthy at
+  commit `26007bbd0336771c70c7764d8e1f20d91c2fd242`; the running container is
+  pinned to the verified digest. The local apply permission check was fixed in
+  `34b7618a` to inspect root-owned env files through sudo.
+- [ ] Confirm an owner-scoped `GET /api/v1/jobs/{id}` returns
+  `worker_timing.waterfall` and `worker_timing.asset_preparation` with the
+  owning Producer M2M credential. That credential is not installed on Master
+  51; the deployed handler stays M2M owner-scoped, so do not substitute the
+  admin token or weaken the ownership check.
 
 ## Code and contract
 
