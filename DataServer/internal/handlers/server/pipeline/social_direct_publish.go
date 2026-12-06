@@ -362,7 +362,7 @@ func (h *Handlers) registerDirectMP4(ctx context.Context, header *multipart.File
 	if err := os.MkdirAll(tempDir, 0o700); err != nil {
 		return nil, errors.New("secure upload staging directory unavailable")
 	}
-	tmp, err := os.CreateTemp(tempDir, ".direct-social-upload-*")
+	tmp, err := os.CreateTemp(tempDir, ".direct-social-upload-*.mp4")
 	if err != nil {
 		return nil, errors.New("could not stage uploaded video")
 	}
@@ -388,6 +388,19 @@ func (h *Handlers) registerDirectMP4(ctx context.Context, header *multipart.File
 	}
 	asset, err := h.assetService.ResolveAndRegister(ctx, voiceoverassets.ResolveAssetCommand{
 		Kind: "direct_social_upload", Reference: tmpPath, SourceType: "direct_social_upload",
+		PreRegistrationValidation: func(probeCtx context.Context, path, mimeType string, _ int64) (*voiceoverassets.MediaMetadata, error) {
+			if !strings.EqualFold(strings.TrimSpace(mimeType), "video/mp4") {
+				return nil, fmt.Errorf("direct upload media type %q is not video/mp4", mimeType)
+			}
+			meta, probeErr := h.assetService.ProbeMediaMetadata(probeCtx, path)
+			if probeErr != nil {
+				return nil, probeErr
+			}
+			if meta == nil || meta.DurationMs <= 0 || meta.VideoCodec == "" || !strings.Contains(strings.ToLower(meta.Container), "mp4") {
+				return nil, errors.New("uploaded file is not a valid MP4 video")
+			}
+			return meta, nil
+		},
 	})
 	if err != nil {
 		return nil, err

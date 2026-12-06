@@ -363,6 +363,16 @@ func (s *AssetService) EnsureMediaMetadata(ctx context.Context, assetID string) 
 	return meta, nil
 }
 
+// ProbeMediaMetadata runs the canonical metadata probe for a security-validated
+// staging file. It is exposed for registration contracts that must verify a
+// media artifact before inserting its READY asset row.
+func (s *AssetService) ProbeMediaMetadata(ctx context.Context, path string) (*MediaMetadata, error) {
+	if s == nil || s.mediaMetadata == nil {
+		return nil, fmt.Errorf("asset service media metadata resolver unavailable")
+	}
+	return s.mediaMetadata.Resolve(ctx, path)
+}
+
 // resolveFinalBlobPath resolves an asset StorageKey into a filesystem path
 // for probing: absolute keys are used as-is (legacy FilesystemBlobStore
 // PromoteToFinal returns absolute paths); relative keys are resolved against
