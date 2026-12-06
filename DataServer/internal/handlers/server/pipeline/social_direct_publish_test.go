@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	voiceoverassets "velox-server/internal/assets"
 	"velox-server/internal/config"
 	"velox-server/internal/publishing"
 	"velox-server/internal/socialclient"
@@ -21,6 +22,25 @@ func TestStableDirectDeliveryID(t *testing.T) {
 	}
 	if first == stableDirectDeliveryID("black-mp4-001|instaedit_destination-b") {
 		t.Fatalf("different destinations shared direct delivery ID %q", first)
+	}
+}
+
+func TestIsDirectMP4MetadataAcceptsCanonicalISOBMFFName(t *testing.T) {
+	if !isDirectMP4Metadata(&voiceoverassets.MediaMetadata{Container: "mov", DurationMs: 5000, VideoCodec: "h264"}) {
+		t.Fatal("canonical ffprobe container name for MP4 was rejected")
+	}
+	if !isDirectMP4Metadata(&voiceoverassets.MediaMetadata{Container: "mp4", DurationMs: 5000, VideoCodec: "h264"}) {
+		t.Fatal("MP4 container was rejected")
+	}
+	for _, meta := range []*voiceoverassets.MediaMetadata{
+		{Container: "quicktime", DurationMs: 5000, VideoCodec: "h264"},
+		{Container: "mov", DurationMs: 0, VideoCodec: "h264"},
+		{Container: "mov", DurationMs: 5000},
+		nil,
+	} {
+		if isDirectMP4Metadata(meta) {
+			t.Fatalf("invalid MP4 metadata was accepted: %#v", meta)
+		}
 	}
 }
 

@@ -167,7 +167,7 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 			return
 		}
 		media, err := h.assetService.GetMediaMetadata(c.Request.Context(), asset.AssetID)
-		if err != nil || media == nil || media.DurationMs <= 0 || media.VideoCodec == "" || !strings.Contains(strings.ToLower(media.Container), "mp4") {
+		if err != nil || !isDirectMP4Metadata(media) {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "mp4_probe_failed"})
 			return
 		}
@@ -398,7 +398,7 @@ func (h *Handlers) registerDirectMP4(ctx context.Context, header *multipart.File
 			if probeErr != nil {
 				return nil, probeErr
 			}
-			if meta == nil || meta.DurationMs <= 0 || meta.VideoCodec == "" || !strings.Contains(strings.ToLower(meta.Container), "mp4") {
+			if !isDirectMP4Metadata(meta) {
 				return nil, errors.New("uploaded file is not a valid MP4 video")
 			}
 			return meta, nil
@@ -411,6 +411,17 @@ func (h *Handlers) registerDirectMP4(ctx context.Context, header *multipart.File
 		return nil, errors.New("uploaded video did not pass registry verification")
 	}
 	return asset, nil
+}
+
+func isDirectMP4Metadata(meta *voiceoverassets.MediaMetadata) bool {
+	if meta == nil || meta.DurationMs <= 0 || strings.TrimSpace(meta.VideoCodec) == "" {
+		return false
+	}
+	// ffprobe reports ISO-BMFF MP4 as "mov,mp4,m4a,..."; the canonical
+	// metadata resolver stores its first token ("mov"). The byte-level
+	// security validator has already required the detected MIME to be video/mp4.
+	container := strings.ToLower(strings.TrimSpace(meta.Container))
+	return container == "mov" || strings.Contains(container, "mp4")
 }
 
 func stableDirectDeliveryID(key string) string {
