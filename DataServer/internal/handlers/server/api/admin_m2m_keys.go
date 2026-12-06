@@ -174,19 +174,11 @@ func IssueM2MKey(st *store.SQLiteStore) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_payload", "message": err.Error()})
 			return
 		}
-		if req.WorkspaceID > 0 {
-			ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
-			defer cancel()
-			var exists bool
-			if err := st.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = ?)`, req.WorkspaceID).Scan(&exists); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "store_failure", "message": "workspace validation failed"})
-				return
-			}
-			if !exists {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_payload", "message": "workspace_id does not exist"})
-				return
-			}
-		}
+		// Workspace ownership is upstream in InstaEdit; the Master deliberately
+		// does not mirror its workspace catalog. validateIssueM2MKeyRequest
+		// requires a positive workspace_id for social.channels.read, and every
+		// use of the key is bound to that exact ID before the upstream resolver
+		// validates the workspace. Do not query a local `workspaces` table here.
 		plaintext := m2mkeys.GenerateM2MSecret()
 		hash := m2mkeys.HashM2MSecret(plaintext)
 		scopes := req.Scopes
