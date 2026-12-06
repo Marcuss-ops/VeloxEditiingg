@@ -1501,6 +1501,11 @@ components:
                         external jobs and can drop creator-source rows).
                     example: true
                     type: boolean
+                deliveries:
+                    description: Per-destination social publication state. Empty when the job has no delivery targets.
+                    items:
+                        $ref: '#/components/schemas/JobDeliveryStatus'
+                    type: array
                 delivery_status:
                     description: |
                         State of the Drive delivery for the primary artifact.

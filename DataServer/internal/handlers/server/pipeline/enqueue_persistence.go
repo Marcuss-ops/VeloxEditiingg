@@ -267,6 +267,13 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 				resp["artifact_size_bytes"] = artifactSizeBytes
 			}
 		}
+		if h.store != nil {
+			if deliveries, dErr := projectJobDeliveries(ctx, h.store, jobID, clientID); dErr == nil {
+				resp["deliveries"] = deliveries
+			} else {
+				logM2MPollEnrichmentFailure("deliveries", jobID, dErr)
+			}
+		}
 		if taskID != "" {
 			resp["task_id"] = taskID
 		}

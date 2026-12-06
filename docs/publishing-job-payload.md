@@ -96,10 +96,12 @@ Velox sends the artifact reference, external destination ID, metadata, and
 callback URL to InstaEdit under the existing `velox.delivery.v1` contract.
 InstaEdit resolves the destination, retrieves its own credentials, uploads,
 and publishes according to the platform's capabilities. Job completion and
-per-destination delivery status should be displayed separately. Poll the
-render with `GET /api/v1/jobs/{job_id}`. M2M clients can poll per-destination
-social delivery results with `GET /api/v1/jobs/{job_id}/deliveries` using the
-same workspace-bound `jobs.submit` token. The result includes the stable Velox
+per-destination delivery status should be displayed separately. The job status
+response `GET /api/v1/jobs/{job_id}` now includes a `deliveries` array when
+delivery rows exist. M2M clients can also poll per-destination social delivery
+results with `GET /api/v1/jobs/{job_id}/deliveries` using the same
+workspace-bound `jobs.submit` token. Both include the stable Velox
 `destination_id`, status, attempt/retry information, errors, and published
-media ID/URL. InstaEdit's workspace UI may use its JWT-protected
+media ID/URL. Map `destination_id` to the channel name from discovery.
+InstaEdit's workspace UI may use its JWT-protected
 `GET /api/v1/instaedit/jobs/{job_id}/deliveries` BFF route instead.

@@ -142,7 +142,7 @@ type SubmitPublishingTarget struct {
 }
 
 // JobDeliveryStatus is one workspace-owned delivery result projected into
-// GET /api/v1/jobs/{job_id}/deliveries. It contains no OAuth material.
+// job polling responses. It contains no OAuth material.
 type JobDeliveryStatus struct {
 	DeliveryID       string `json:"delivery_id" validate:"required,min=1"`
 	ArtifactID       string `json:"artifact_id" validate:"required,min=1"`

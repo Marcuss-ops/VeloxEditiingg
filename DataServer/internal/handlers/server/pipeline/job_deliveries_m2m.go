@@ -67,7 +67,7 @@ func (h *Handlers) GetSubmittedJobDeliveries() gin.HandlerFunc {
 			return
 		}
 
-		rows, err := h.store.ListJobDeliveriesByJobForClient(ctx, jobID, clientID)
+		deliveries, err := projectJobDeliveries(ctx, h.store, jobID, clientID)
 		if err != nil {
 			logM2MPollEnrichmentFailure("deliveries", jobID, err)
 			c.JSON(http.StatusInternalServerError, gin.H{
@@ -76,25 +76,6 @@ func (h *Handlers) GetSubmittedJobDeliveries() gin.HandlerFunc {
 				"message": "unable to load job deliveries",
 			})
 			return
-		}
-
-		deliveries := make([]apiwire.JobDeliveryStatus, 0, len(rows))
-		for _, row := range rows {
-			deliveries = append(deliveries, apiwire.JobDeliveryStatus{
-				DeliveryID:       row.DeliveryID,
-				ArtifactID:       row.ArtifactID,
-				PublicationID:    row.PublicationID,
-				DestinationID:    row.DestinationID,
-				Status:           string(row.Status),
-				Attempt:          row.AttemptCount,
-				MaxAttempts:      row.MaxAttempts,
-				NextRetryAt:      row.NextAttemptAt,
-				LastErrorCode:    row.LastError,
-				LastErrorMessage: row.LastErrorMessage,
-				PlatformMediaID:  row.RemoteID,
-				PlatformURL:      row.RemoteURL,
-				CompletedAt:      row.CompletedAt,
-			})
 		}
 
 		c.JSON(http.StatusOK, apiwire.JobDeliveriesResponse{
