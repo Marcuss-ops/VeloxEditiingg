@@ -60,6 +60,8 @@ func main() {
 		{"SubmitVisualReplacement", apiwire.SubmitVisualReplacement{}},
 		{"SubmitDeliveryPlanEntry", apiwire.SubmitDeliveryPlanEntry{}},
 		{"SubmitPublishingTarget", apiwire.SubmitPublishingTarget{}},
+		{"JobDeliveryStatus", apiwire.JobDeliveryStatus{}},
+		{"JobDeliveriesResponse", apiwire.JobDeliveriesResponse{}},
 		{"SubmitManifestRef", apiwire.SubmitManifestRef{}},
 		{"ExternalAssemblyRequest", assembly.ExternalAssemblyRequest{}},
 		{"SubmitJobBatchRequest", apiwire.SubmitJobBatchRequest{}},

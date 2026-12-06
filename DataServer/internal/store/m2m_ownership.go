@@ -285,7 +285,8 @@ func (s *SQLiteStore) ListJobDeliveriesByJobForClient(ctx context.Context, jobID
 		return nil, storecore.ErrCreatorForwardingNoRow
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT jd.delivery_id, jd.artifact_id, jd.destination_id, jd.status,
+		`SELECT jd.delivery_id, jd.artifact_id, jd.destination_id,
+		        COALESCE(jd.publication_id,''), jd.status,
 		        COALESCE(jd.idempotency_key,''), COALESCE(jd.remote_id,''), COALESCE(jd.remote_url,''),
 		        jd.created_at, jd.updated_at, COALESCE(jd.next_attempt_at,''), jd.attempt_count,
 		        COALESCE(jd.last_error_code,''), COALESCE(jd.last_error_message,''),
@@ -303,7 +304,7 @@ func (s *SQLiteStore) ListJobDeliveriesByJobForClient(ctx context.Context, jobID
 	var out []deliverystore.JobDelivery
 	for rows.Next() {
 		var d deliverystore.JobDelivery
-		if err := rows.Scan(&d.DeliveryID, &d.ArtifactID, &d.DestinationID, &d.Status,
+		if err := rows.Scan(&d.DeliveryID, &d.ArtifactID, &d.DestinationID, &d.PublicationID, &d.Status,
 			&d.IdempotencyKey, &d.RemoteID, &d.RemoteURL, &d.CreatedAt, &d.UpdatedAt,
 			&d.NextAttemptAt, &d.AttemptCount, &d.LastError, &d.LastErrorMessage,
 			&d.MaxAttempts, &d.CompletedAt); err != nil {

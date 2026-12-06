@@ -634,6 +634,70 @@ components:
                 - profile_id
                 - replacement_id
             type: object
+        JobDeliveriesResponse:
+            properties:
+                deliveries:
+                    items:
+                        $ref: '#/components/schemas/JobDeliveryStatus'
+                    minItems: 0
+                    type: array
+                job_id:
+                    minLength: 1
+                    type: string
+                ok:
+                    type: boolean
+            required:
+                - deliveries
+                - job_id
+                - ok
+            type: object
+        JobDeliveryStatus:
+            properties:
+                artifact_id:
+                    minLength: 1
+                    type: string
+                attempt:
+                    minimum: 0
+                    type: integer
+                completed_at:
+                    type: string
+                delivery_id:
+                    minLength: 1
+                    type: string
+                destination_id:
+                    minLength: 1
+                    type: string
+                last_error_code:
+                    type: string
+                last_error_message:
+                    type: string
+                max_attempts:
+                    minimum: 0
+                    type: integer
+                next_retry_at:
+                    type: string
+                platform_media_id:
+                    type: string
+                platform_url:
+                    type: string
+                publication_id:
+                    type: string
+                status:
+                    enum:
+                        - PENDING
+                        - RUNNING
+                        - RETRY_WAIT
+                        - SUCCEEDED
+                        - FAILED
+                        - BLOCKED_AUTH
+                        - CANCELLED
+                    type: string
+            required:
+                - artifact_id
+                - delivery_id
+                - destination_id
+                - status
+            type: object
         JobTypesResponse:
             description: Job types registered for M2M submission.
             properties:
@@ -1247,6 +1311,9 @@ components:
                 placement_pin_worker_id:
                     maxLength: 128
                     type: string
+                publication_metadata:
+                    additionalProperties: {}
+                    type: object
                 publications:
                     items:
                         properties:
@@ -1350,6 +1417,11 @@ components:
                     type: array
                 publishing_target:
                     $ref: '#/components/schemas/SubmitPublishingTarget'
+                publishing_targets:
+                    items:
+                        $ref: '#/components/schemas/SubmitPublishingTarget'
+                    minItems: 0
+                    type: array
                 runtime_assets:
                     items:
                         additionalProperties: {}
@@ -1386,12 +1458,14 @@ components:
                     minItems: 0
                     type: array
             required:
+                - compiled_render_plan_json
+                - compiled_render_plan_sha256
                 - idempotency_key
             type: object
         SubmitJobStatusResponse:
             description: |
                 Response shape for `GET /api/v1/jobs/{job_id}`. Mirrors the
-                canonical polling contract: the 4 fields a client needs to
+                canonical polling contract: the fields a client needs to
                 (a) decide if the job is done, (b) decide which intake path
                 produced it, and (c) chain the next operation via status_url.
                 Reuses the canonical `creator_forwardings.target_job_id`
@@ -1825,6 +1899,9 @@ components:
             type: object
         SubmitPublishingTarget:
             properties:
+                channel_name:
+                    minLength: 1
+                    type: string
                 destination_id:
                     minLength: 1
                     type: string
@@ -2278,6 +2355,55 @@ paths:
             security:
                 - bearerM2MToken: []
             summary: Inspect the size and digest of a job artifact before downloading.
+            tags:
+                - jobs
+    /api/v1/jobs/{job_id}/deliveries:
+        get:
+            operationId: getSubmittedJobDeliveries
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+                - $ref: '#/components/parameters/PathJobID'
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/JobDeliveriesResponse'
+                    description: OK.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Bad Request.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "500":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Internal Server Error.
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Response.
+            security:
+                - bearerM2MToken: []
+            summary: Poll per-destination publication status for an owned job.
             tags:
                 - jobs
     /api/v1/jobs/{job_id}/finalize:

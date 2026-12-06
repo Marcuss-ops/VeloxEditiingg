@@ -260,6 +260,31 @@ routes:
       "500":
         $ref: "#/components/schemas/ErrorEnvelope"
 
+  - path: /api/v1/jobs/{job_id}/deliveries
+    method: get
+    operationId: getSubmittedJobDeliveries
+    security: bearerM2MToken
+    tag: jobs
+    summary: "Poll per-destination publication status for an owned job."
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+      - PathJobID
+    requestBody: null
+    responses:
+      "200":
+        $ref: "#/components/schemas/JobDeliveriesResponse"
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "500":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "503":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
   - path: /api/v1/jobs/{job_id}/artifact
     method: get
     operationId: downloadSubmittedJobArtifact

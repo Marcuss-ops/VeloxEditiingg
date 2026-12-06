@@ -32,10 +32,8 @@ import "velox-shared/contract/assembly"
 // ── POST /api/v1/jobs family ────────────────────────────────────────────────
 
 // SubmitJobRequest is the wire shape for POST /api/v1/jobs.
-// Flat, intuitive, semantically stable: idempotency_key is the
-// dedup handle; inline bodies provide scenes[], while manifest_ref
-// bodies may omit scenes because the Master substitutes them from the
-// fetched manifest; everything else is optional content + delivery metadata.
+// idempotency_key is the dedup handle; producers submit a compiled V2 render
+// plan and may select InstaEdit-owned publishing destinations independently.
 //
 // Idempotency-key byte-level rules (1..128, no ':' or '%', valid
 // UTF-8, no control chars) are enforced separately by
@@ -65,8 +63,8 @@ type SubmitJobRequest struct {
 	Scenes                   []SubmitScene   `json:"scenes,omitempty" validate:"omitempty,max=10000"`
 	Layers                   []SubmitLayer   `json:"layers,omitempty" validate:"omitempty,dive"`
 	Overlays                 []SubmitOverlay `json:"overlays,omitempty" validate:"omitempty,max=10000,dive"`
-	CompiledRenderPlanJSON   string          `json:"compiled_render_plan_json,omitempty"`
-	CompiledRenderPlanSHA256 string          `json:"compiled_render_plan_sha256,omitempty" validate:"omitempty,len=64"`
+	CompiledRenderPlanJSON   string          `json:"compiled_render_plan_json,omitempty" validate:"required"`
+	CompiledRenderPlanSHA256 string          `json:"compiled_render_plan_sha256,omitempty" validate:"required,len=64"`
 	// RuntimeAssets and RuntimePayload make PRE single-stage when the producer
 	// already knows the runtime assets at submit time. A nil RuntimeAssets
 	// keeps the legacy two-stage PRE→FINALIZE contract; an explicitly supplied
@@ -78,6 +76,8 @@ type SubmitJobRequest struct {
 	VisualReplacements    []SubmitVisualReplacement         `json:"visual_replacements,omitempty" validate:"omitempty,max=10000,dive"`
 	DeliveryPlan          []SubmitDeliveryPlanEntry         `json:"delivery_plan,omitempty" validate:"omitempty,dive"`
 	PublishingTarget      *SubmitPublishingTarget           `json:"publishing_target,omitempty" validate:"omitempty"`
+	PublishingTargets     []SubmitPublishingTarget          `json:"publishing_targets,omitempty" validate:"omitempty,dive"`
+	PublicationMetadata   map[string]any                    `json:"publication_metadata,omitempty"`
 	Publications          []SubmitPublication               `json:"publications,omitempty" validate:"omitempty,dive"`
 	ManifestRef           *SubmitManifestRef                `json:"manifest_ref,omitempty" validate:"omitempty"`
 	Assembly              *assembly.ExternalAssemblyRequest `json:"assembly,omitempty" validate:"omitempty"`
@@ -128,16 +128,43 @@ type SubmitOutput struct {
 }
 
 // SubmitPublishingTarget carries an InstaEdit-owned channel/group selection
-// into the submit adapter. Channel targets use an opaque destination_id;
-// group targets use group_id. The workspace scope is explicit so selection
-// cannot cross a workspace boundary. Velox validates the transient upstream
-// selection but does not own or mirror the catalog.
+// into the submit adapter. A channel uses exactly one of destination_id or
+// channel_name; name selection also requires platform and is resolved against
+// the live catalog. Groups use group_id and platform. The workspace scope is
+// explicit so selection cannot cross a workspace boundary.
 type SubmitPublishingTarget struct {
 	WorkspaceID   int64  `json:"workspace_id" validate:"required,gte=1"`
 	Type          string `json:"type" validate:"required,oneof=channel group"`
 	DestinationID string `json:"destination_id,omitempty" validate:"omitempty,min=1"`
+	ChannelName   string `json:"channel_name,omitempty" validate:"omitempty,min=1"`
 	GroupID       int64  `json:"group_id,omitempty" validate:"omitempty,gte=1"`
 	Platform      string `json:"platform,omitempty" validate:"omitempty,min=1"`
+}
+
+// JobDeliveryStatus is one workspace-owned delivery result projected into
+// GET /api/v1/jobs/{job_id}/deliveries. It contains no OAuth material.
+type JobDeliveryStatus struct {
+	DeliveryID       string `json:"delivery_id" validate:"required,min=1"`
+	ArtifactID       string `json:"artifact_id" validate:"required,min=1"`
+	PublicationID    string `json:"publication_id,omitempty"`
+	DestinationID    string `json:"destination_id" validate:"required,min=1"`
+	Status           string `json:"status" validate:"required,oneof=PENDING RUNNING RETRY_WAIT SUCCEEDED FAILED BLOCKED_AUTH CANCELLED"`
+	Attempt          int    `json:"attempt" validate:"gte=0"`
+	MaxAttempts      int    `json:"max_attempts" validate:"gte=0"`
+	NextRetryAt      string `json:"next_retry_at,omitempty"`
+	LastErrorCode    string `json:"last_error_code,omitempty"`
+	LastErrorMessage string `json:"last_error_message,omitempty"`
+	PlatformMediaID  string `json:"platform_media_id,omitempty"`
+	PlatformURL      string `json:"platform_url,omitempty"`
+	CompletedAt      string `json:"completed_at,omitempty"`
+}
+
+// JobDeliveriesResponse is the workspace-owned read model returned by
+// GET /api/v1/jobs/{job_id}/deliveries.
+type JobDeliveriesResponse struct {
+	OK         bool                `json:"ok" validate:"required"`
+	JobID      string              `json:"job_id" validate:"required,min=1"`
+	Deliveries []JobDeliveryStatus `json:"deliveries" validate:"required,dive"`
 }
 
 // SubmitJobBatchRequest is the wire shape for POST /api/v1/jobs/batch.

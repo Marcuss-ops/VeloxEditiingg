@@ -53,6 +53,8 @@ persists concrete destination IDs in the delivery plan.
 ```json
 {
   "idempotency_key": "documentary-001",
+  "compiled_render_plan_json": "<serialized CompiledRenderPlanV2>",
+  "compiled_render_plan_sha256": "<64 lowercase hex chars for those exact bytes>",
   "publishing_targets": [
     {
       "workspace_id": 42,
@@ -75,9 +77,16 @@ persists concrete destination IDs in the delivery plan.
 }
 ```
 
+Replace the two render-plan placeholders with the producer's compiled plan
+and its SHA-256 before sending the request.
+
 All targets in one request must belong to the M2M key's bound workspace.
 Existing `publishing_target` and explicit `delivery_plan` callers remain
 supported; do not combine selector fields with an explicit `delivery_plan`.
+The current `/api/v1/jobs` contract also requires the producer-compiled V2
+render plan (`compiled_render_plan_json` and its exact-byte SHA-256). Legacy
+`scenes`, `manifest_ref`, raw `layers`, `overlays`, and
+`visual_replacements` are not accepted as render inputs.
 
 ## Delivery lifecycle
 
@@ -88,6 +97,9 @@ callback URL to InstaEdit under the existing `velox.delivery.v1` contract.
 InstaEdit resolves the destination, retrieves its own credentials, uploads,
 and publishes according to the platform's capabilities. Job completion and
 per-destination delivery status should be displayed separately. Poll the
-render with `GET /api/v1/jobs/{job_id}` and poll delivery results with
-`GET /api/v1/instaedit/jobs/{job_id}/deliveries`; report each delivery's
-status, phase, retry details and published media URL independently.
+render with `GET /api/v1/jobs/{job_id}`. M2M clients can poll per-destination
+social delivery results with `GET /api/v1/jobs/{job_id}/deliveries` using the
+same workspace-bound `jobs.submit` token. The result includes the stable Velox
+`destination_id`, status, attempt/retry information, errors, and published
+media ID/URL. InstaEdit's workspace UI may use its JWT-protected
+`GET /api/v1/instaedit/jobs/{job_id}/deliveries` BFF route instead.

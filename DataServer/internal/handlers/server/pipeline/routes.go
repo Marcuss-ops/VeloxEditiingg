@@ -65,6 +65,7 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	jobs.POST("/validate", h.ValidateJob())
 	jobs.POST("/estimate", h.EstimateJob())
 	jobs.GET("/:id", h.GetSubmittedJob())
+	jobs.GET("/:id/deliveries", h.GetSubmittedJobDeliveries())
 	jobs.DELETE("/:id", h.CancelSubmittedJob())
 	jobs.POST("/:id/cancel", h.CancelSubmittedJob())
 	jobs.POST("/:id/finalize", h.FinalizeJob())
