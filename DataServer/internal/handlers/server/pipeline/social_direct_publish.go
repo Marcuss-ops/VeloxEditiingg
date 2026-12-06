@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -161,6 +162,7 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 		}
 		asset, err := h.registerDirectMP4(c.Request.Context(), header, policy)
 		if err != nil {
+			log.Printf("[SOCIAL_PUBLISH] direct MP4 registration rejected: %v", err)
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "invalid_mp4"})
 			return
 		}
