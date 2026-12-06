@@ -25,7 +25,7 @@ type Client struct {
 }
 
 // DeliveryStatusResponse is the canonical reconciliation view returned by
-// GET /internal/v1/deliveries/{id}. It deliberately has no v0 aliases:
+// GET /api/v1/velox/deliveries/{id}. It deliberately has no v0 aliases:
 // delivery_id, publish_status, thumbnail_status and remote_media_id
 // are the only delivery identity/state/media fields consumed by Velox.
 type DeliveryStatusResponse struct {
@@ -102,7 +102,7 @@ func (c *Client) GetDelivery(ctx context.Context, deliveryID string) (*DeliveryS
 	if c == nil || c.cfg.BaseURL == "" || strings.TrimSpace(deliveryID) == "" {
 		return nil, ErrNotConfigured
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint("/internal/v1/deliveries/"+url.PathEscape(deliveryID)), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint("/api/v1/velox/deliveries/"+url.PathEscape(deliveryID)), nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: build reconciliation request: %w", ErrTransient, err)
 	}
@@ -144,7 +144,7 @@ func (c *Client) deliverArtifact(ctx context.Context, req DeliverArtifactRequest
 		return nil, fmt.Errorf("%w: marshal request: %w", ErrPermanent, err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("/internal/v1/deliveries"), bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("/api/v1/velox/deliveries"), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("%w: build request: %w", ErrTransient, err)
 	}
@@ -199,7 +199,7 @@ func (c *Client) CallbackURL(deliveryID string) string {
 }
 
 // ValidateDestination pre-flights a social destination against the
-// social_repo's `POST /internal/v1/destinations/:id/validate` endpoint.
+// social_repo's service-authenticated `POST /api/v1/velox/destinations/:id/validate` endpoint.
 // Used by the enqueue-layer validator (jobs/enqueue/delivery_plan_validator.go)
 // to delegate destination validation to the social_repo before Velox
 // commits a Job + delivery_plan row. Single-attempt; the caller is
@@ -217,7 +217,7 @@ func (c *Client) CallbackURL(deliveryID string) string {
 //	nil receiver              → ErrNotConfigured
 //
 // The endpoint contract is OWNED by the social_repo: documented as
-// `POST {BaseURL}/internal/v1/destinations/{id}/validate`. A 2xx
+// `POST {BaseURL}/api/v1/velox/destinations/{id}/validate`. A 2xx
 // response means the destination is routable (channel bound, token
 // valid, platform enabled); 4xx means hard-rejectable; 5xx means
 // retry-able by the runner.
@@ -230,12 +230,12 @@ func (c *Client) ValidateDestination(ctx context.Context, socialDestID string) e
 	}
 	if socialDestID == "" {
 		// Refuse an empty path-segment rather than POST
-		// `/internal/v1/destinations//validate`. Empty
+		// `/api/v1/velox/destinations//validate`. Empty
 		// external_destination_id is treated as a permanent caller error.
 		return fmt.Errorf("%w: empty external_destination_id", ErrPermanent)
 	}
 
-	endpoint := c.endpoint("/internal/v1/destinations/" + url.PathEscape(socialDestID) + "/validate")
+	endpoint := c.endpoint("/api/v1/velox/destinations/" + url.PathEscape(socialDestID) + "/validate")
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
 	if err != nil {
 		return fmt.Errorf("%w: build validate request: %w", ErrTransient, err)

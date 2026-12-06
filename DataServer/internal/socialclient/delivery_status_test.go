@@ -10,7 +10,7 @@ import (
 
 func TestClient_GetDelivery_CanonicalResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/internal/v1/deliveries/delivery-1" {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/velox/deliveries/delivery-1" {
 			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")

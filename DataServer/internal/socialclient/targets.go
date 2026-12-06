@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"velox-server/internal/credentials"
 )
@@ -113,7 +116,7 @@ func (c *Client) ListPublishingCatalog(ctx context.Context, workspaceID int64, p
 		return nil, fmt.Errorf("%w: marshal target catalog request: %w", ErrPermanent, err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("/internal/v1/destinations/resolve-target"), bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("/api/v1/velox/destinations/resolve-target"), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("%w: build target catalog request: %w", ErrTransient, err)
 	}
@@ -143,4 +146,51 @@ func (c *Client) ListPublishingCatalog(ctx context.Context, workspaceID int64, p
 		out.ResolvedTargets = []PublishingTarget{}
 	}
 	return &out, nil
+}
+
+// ListDestinationVideos fetches private videos and copyright status for one
+// already-selected InstaEdit destination. The opaque destination stays owned
+// by InstaEdit; the Master only proxies the response to its M2M caller.
+func (c *Client) ListDestinationVideos(ctx context.Context, workspaceID int64, externalDestinationID, pageToken string) (json.RawMessage, error) {
+	if c == nil || c.cfg.BaseURL == "" {
+		return nil, ErrNotConfigured
+	}
+	if workspaceID <= 0 || strings.TrimSpace(externalDestinationID) == "" {
+		return nil, fmt.Errorf("%w: workspace_id and destination_id are required", ErrPermanent)
+	}
+	endpoint := c.endpoint("/api/v1/velox/destinations/" + url.PathEscape(strings.TrimSpace(externalDestinationID)) + "/videos")
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("%w: build destination video request: %w", ErrTransient, err)
+	}
+	query := parsed.Query()
+	query.Set("workspace_id", strconv.FormatInt(workspaceID, 10))
+	if strings.TrimSpace(pageToken) != "" {
+		query.Set("page_token", strings.TrimSpace(pageToken))
+	}
+	parsed.RawQuery = query.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: build destination video request: %w", ErrTransient, err)
+	}
+	if c.cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: destination video request failed: %w", ErrTransient, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, classifyStatusError(resp.StatusCode, credentials.JSON(string(bytes.TrimSpace(body))), resp.Header.Get("Retry-After"))
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, fmt.Errorf("%w: read destination video response: %w", ErrTransient, err)
+	}
+	if !json.Valid(body) {
+		return nil, fmt.Errorf("%w: invalid destination video response", ErrTransient)
+	}
+	return json.RawMessage(body), nil
 }

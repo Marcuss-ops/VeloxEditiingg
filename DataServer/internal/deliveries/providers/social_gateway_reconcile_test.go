@@ -13,7 +13,7 @@ import (
 
 func TestSocialGatewayProvider_ReconcileCanonicalResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/internal/v1/deliveries/social-1" {
+		if r.URL.Path != "/api/v1/velox/deliveries/social-1" {
 			t.Fatalf("path = %q", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{"delivery_id":"social-1","publish_status":"published","thumbnail_status":"applied","remote_media_id":"yt-1"}`))

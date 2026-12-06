@@ -12,12 +12,12 @@ import (
 
 func TestSocialGatewayProvider_acceptedSubmissionRequiresPublishedReconcile(t *testing.T) {
 	const socialDeliveryID = "social-async-regression-1"
-	statusPath := "/internal/v1/deliveries/" + socialDeliveryID
+	statusPath := "/api/v1/velox/deliveries/" + socialDeliveryID
 	statusReads := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/deliveries":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/velox/deliveries":
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"social_delivery_id":"` + socialDeliveryID + `","status":"accepted"}`))
 		case r.Method == http.MethodGet && r.URL.Path == statusPath:

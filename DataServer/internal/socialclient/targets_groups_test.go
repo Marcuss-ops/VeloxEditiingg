@@ -9,7 +9,7 @@ import (
 
 func TestListPublishingCatalogIncludesChannelsAndGroups(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/internal/v1/destinations/resolve-target" {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/velox/destinations/resolve-target" {
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
 		var request PublishingCatalogRequest

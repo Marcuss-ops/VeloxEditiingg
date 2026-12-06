@@ -77,6 +77,34 @@ func TestPublishingChannelsRequiresWorkspaceBoundReadScopeAndReturnsOpaqueIDs(t 
 	}
 }
 
+func TestPublishingChannelVideosProxiesWorkspaceScopedPrivateVideoInventory(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/velox/destinations/extdst_1/videos" {
+			t.Errorf("unexpected upstream request %s %s", r.Method, r.URL.Path)
+		}
+		if r.URL.Query().Get("workspace_id") != "42" || r.URL.Query().Get("page_token") != "page-2" {
+			t.Errorf("upstream query = %s", r.URL.RawQuery)
+		}
+		if r.Header.Get("Authorization") != "Bearer service-token" {
+			t.Errorf("unexpected upstream authorization")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"workspace_id":42,"items":[{"id":"video1","privacy":"private","copyright":{"status":"clear"}}]}`))
+	}))
+	defer upstream.Close()
+	h := &Handlers{socialClient: socialclient.New(socialclient.Config{BaseURL: upstream.URL, APIKey: "service-token"})}
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/v1/social/channels/instaedit_extdst_1/videos?workspace_id=42&page_token=page-2", nil)
+	ctx.Params = gin.Params{{Key: "destination_id", Value: "instaedit_extdst_1"}}
+	ctx.Set(m2mCtxKeyM2MKey, &m2mkeys.M2MAPIKey{WorkspaceID: 42, Scopes: []string{"social.channels.read"}})
+	h.PublishingChannelVideos()(ctx)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"status":"clear"`) {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
 func (f publishingTargetDestinationReader) BatchDeliveryDestinations(_ context.Context, ids []string) (map[string]*deliverystore.DeliveryDestination, error) {
 	out := make(map[string]*deliverystore.DeliveryDestination, len(ids))
 	for _, id := range ids {

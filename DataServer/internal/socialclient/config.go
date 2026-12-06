@@ -1,7 +1,7 @@
 // Package socialclient is the typed Velox-side boundary against the
 // external Social API. The contract is OWNED by the social_repo and
 // formatted below: Velox sends artifact metadata + idempotency + a
-// destination ID to `POST {BaseURL}/internal/v1/deliveries` and
+// destination ID to `POST {BaseURL}/api/v1/velox/deliveries` and
 // receives a `social_delivery_id` that the DeliveryRunner persists on
 // `job_deliveries.remote_id`.
 //

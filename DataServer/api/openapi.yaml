@@ -16,6 +16,21 @@ components:
                 example: Bearer ${VELOX_ADMIN_TOKEN}
                 pattern: ^Bearer\s+.+
                 type: string
+        PageTokenQuery:
+            description: YouTube continuation token returned by the previous page.
+            in: query
+            name: page_token
+            required: false
+            schema:
+                type: string
+        PathDestinationID:
+            description: Master destination identifier returned by social channel discovery.
+            in: path
+            name: destination_id
+            required: true
+            schema:
+                minLength: 1
+                type: string
         PathJobID:
             description: Velox job identifier returned by a submission endpoint.
             in: path
@@ -945,6 +960,64 @@ components:
                 - platform_account_id
                 - status
             type: object
+        SocialChannelPrivateVideo:
+            properties:
+                category_id:
+                    type: string
+                channel_id:
+                    type: string
+                copyright:
+                    $ref: '#/components/schemas/SocialVideoCopyright'
+                copyright_error:
+                    type: string
+                description:
+                    type: string
+                id:
+                    type: string
+                privacy_status:
+                    enum:
+                        - private
+                    type: string
+                published_at:
+                    format: date-time
+                    type: string
+                thumbnail_url:
+                    type: string
+                title:
+                    type: string
+                upload_status:
+                    type: string
+                video_url:
+                    format: uri
+                    type: string
+            required:
+                - id
+                - privacy_status
+                - upload_status
+            type: object
+        SocialChannelPrivateVideosResponse:
+            properties:
+                channel_id:
+                    type: string
+                external_destination_id:
+                    type: string
+                items:
+                    items:
+                        $ref: '#/components/schemas/SocialChannelPrivateVideo'
+                    type: array
+                next_page_token:
+                    type: string
+                platform_account_id:
+                    type: integer
+                workspace_id:
+                    type: integer
+            required:
+                - channel_id
+                - external_destination_id
+                - items
+                - platform_account_id
+                - workspace_id
+            type: object
         SocialChannelsResponse:
             properties:
                 channels:
@@ -993,6 +1066,39 @@ components:
             required:
                 - group_id
                 - name
+                - status
+            type: object
+        SocialVideoCopyright:
+            properties:
+                allowed_regions:
+                    items:
+                        type: string
+                    type: array
+                blocked_regions:
+                    items:
+                        type: string
+                    type: array
+                failure_reason:
+                    type: string
+                licensed_content:
+                    type: boolean
+                message:
+                    type: string
+                processing_status:
+                    type: string
+                rejection_reason:
+                    type: string
+                status:
+                    enum:
+                        - clear
+                        - claim
+                        - blocked
+                        - processing
+                        - error
+                    type: string
+            required:
+                - licensed_content
+                - message
                 - status
             type: object
         SubmitClip:
@@ -2695,6 +2801,51 @@ paths:
             security:
                 - bearerM2MToken: []
             summary: List workspace-bound channel destinations from InstaEdit.
+            tags:
+                - publishing
+    /api/v1/social/channels/{destination_id}/videos:
+        get:
+            operationId: listSocialChannelPrivateVideos
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+                - $ref: '#/components/parameters/WorkspaceIDQuery'
+                - $ref: '#/components/parameters/PathDestinationID'
+                - $ref: '#/components/parameters/PageTokenQuery'
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SocialChannelPrivateVideosResponse'
+                    description: OK.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Bad Request.
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Forbidden.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "502":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Response.
+            security:
+                - bearerM2MToken: []
+            summary: List private videos and copyright status for a workspace channel.
             tags:
                 - publishing
 security:

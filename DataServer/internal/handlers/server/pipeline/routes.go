@@ -53,6 +53,7 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	publishing.POST("/targets", retiredCatalogHandler)
 	publishing.POST("/catalog", retiredCatalogHandler)
 	r.GET("/api/v1/social/channels", m2mJobsAuth, h.PublishingChannels())
+	r.GET("/api/v1/social/channels/:destination_id/videos", m2mJobsAuth, h.PublishingChannelVideos())
 
 	// Simplified job submission for external M2M automation.
 	jobs := r.Group("/api/v1/jobs")

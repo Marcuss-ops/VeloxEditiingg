@@ -8,7 +8,7 @@ import "fmt"
 const ContractVersionDelivery = "velox.delivery.v1"
 
 // DeliverArtifactRequest is the typed payload Velox POSTs to the
-// social_repo's `/internal/v1/deliveries` endpoint.
+// social_repo's service-authenticated `/api/v1/velox/deliveries` endpoint.
 //
 // Opaque-mode wire contract (Residuo 3 + Residuo 4 of the
 // YouTube→Social closure):

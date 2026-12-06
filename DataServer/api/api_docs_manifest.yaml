@@ -237,6 +237,31 @@ routes:
       "503":
         $ref: "#/components/schemas/ErrorEnvelope"
 
+  - path: /api/v1/social/channels/{destination_id}/videos
+    method: get
+    operationId: listSocialChannelPrivateVideos
+    tag: publishing
+    summary: "List private videos and copyright status for a workspace channel."
+    security: bearerM2MToken
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+      - WorkspaceIDQuery
+      - PathDestinationID
+      - PageTokenQuery
+    requestBody: null
+    responses:
+      "200":
+        $ref: "#/components/schemas/SocialChannelPrivateVideosResponse"
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "403":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "502":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
   - path: /api/v1/jobs/{job_id}
     method: get
     operationId: getSubmittedJob
