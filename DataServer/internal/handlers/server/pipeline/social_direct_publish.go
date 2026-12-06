@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -59,7 +60,7 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 			c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": "m2m_scope_rejected", "message": "jobs.submit and social.channels.read scopes required"})
 			return
 		}
-		if h == nil || h.assetService == nil || h.socialClient == nil || h.targetResolver == nil || h.store == nil || h.artifactBlobStore == nil {
+		if h == nil || h.assetService == nil || h.socialClient == nil || h.targetResolver == nil || h.artifactBlobStore == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "direct_publish_unavailable"})
 			return
 		}
@@ -133,8 +134,7 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 			return
 		}
 
-		req := SubmitJobRequest{PublishingTargets: targets, PublicationMetadata: metadata}
-		resolved, err := h.resolvePublishingTarget(c.Request.Context(), req)
+		resolvedTargets, err := h.resolveDirectSocialTargets(c.Request.Context(), workspaceID, targets)
 		if err != nil {
 			status, body, headers := publishingTargetErrorEnvelope(err)
 			for name, values := range headers {
@@ -170,33 +170,22 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 			return
 		}
 
-		externalDestinationID := make([]string, 0, len(resolved.DeliveryPlan))
-		for _, entry := range resolved.DeliveryPlan {
-			destination := strings.TrimSpace(entry.DestinationID)
-			id := strings.TrimSpace(strings.TrimPrefix(destination, "instaedit_"))
-			if id == "" || targetpublishing.DestinationIDForExternal(id) != destination {
-				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "resolved_destination_invalid"})
-				return
-			}
-			externalDestinationID = append(externalDestinationID, id)
-		}
-
 		response := directPublishResponse{
 			OK: true, AssetID: asset.AssetID, SHA256: asset.SHA256,
 			SizeBytes: asset.SizeBytes, DurationMS: media.DurationMs,
 			PrivacyStatus: privacyStatus,
-			Deliveries:    make([]directPublishDelivery, 0, len(externalDestinationID)),
+			Deliveries:    make([]directPublishDelivery, 0, len(resolvedTargets)),
 		}
-		batch := socialclient.DeliverArtifactBatchRequest{Deliveries: make([]socialclient.DeliverArtifactRequest, 0, len(externalDestinationID))}
-		for i, externalID := range externalDestinationID {
-			localID := resolved.DeliveryPlan[i].DestinationID
+		batch := socialclient.DeliverArtifactBatchRequest{Deliveries: make([]socialclient.DeliverArtifactRequest, 0, len(resolvedTargets))}
+		for _, target := range resolvedTargets {
+			localID := targetpublishing.DestinationIDForExternal(target.ExternalDestinationID)
 			deliveryKey := stableDirectIdempotencyKey(idempotencyKey, localID)
 			externalDeliveryID := stableDirectDeliveryID(deliveryKey)
 			request := socialclient.DeliverArtifactRequest{
 				ContractVersion:       socialclient.ContractVersionDelivery,
 				ExternalDeliveryID:    externalDeliveryID,
 				IdempotencyKey:        deliveryKey,
-				ExternalDestinationID: externalID,
+				ExternalDestinationID: target.ExternalDestinationID,
 				Artifact: socialclient.ArtifactPayload{
 					ArtifactID:  "direct_" + asset.AssetID,
 					SHA256:      asset.SHA256,
@@ -235,6 +224,124 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 		response.OK = response.FailedCount == 0
 		c.JSON(http.StatusAccepted, response)
 	}
+}
+
+type directSocialTarget struct {
+	ExternalDestinationID string
+}
+
+// resolveDirectSocialTargets validates direct-upload selectors against a fresh
+// InstaEdit catalog snapshot. Unlike queued render jobs, direct publishing
+// does not create a Velox delivery-plan row, so requiring a second local copy
+// of every InstaEdit destination would reject valid live channels.
+func (h *Handlers) resolveDirectSocialTargets(ctx context.Context, workspaceID int64, targets []SubmitPublishingTarget) ([]directSocialTarget, error) {
+	if h == nil || h.targetResolver == nil || workspaceID <= 0 || len(targets) == 0 {
+		return nil, targetpublishing.ErrInvalidRequest
+	}
+	catalogs := make(map[string]*targetpublishing.Catalog)
+	selected := make([]directSocialTarget, 0, len(targets))
+	seen := make(map[string]struct{}, len(targets))
+	add := func(externalID string) error {
+		externalID = strings.TrimSpace(externalID)
+		if externalID == "" {
+			return fmt.Errorf("%w: external destination id is empty", targetpublishing.ErrTargetDestinationInvalid)
+		}
+		if _, ok := seen[externalID]; ok {
+			return nil
+		}
+		seen[externalID] = struct{}{}
+		selected = append(selected, directSocialTarget{
+			ExternalDestinationID: externalID,
+		})
+		if len(selected) > maxDirectPublishTargets {
+			return fmt.Errorf("%w: resolved selection exceeds %d destinations", targetpublishing.ErrInvalidRequest, maxDirectPublishTargets)
+		}
+		return nil
+	}
+
+	for i := range targets {
+		target := targets[i]
+		if target.WorkspaceID != workspaceID {
+			return nil, fmt.Errorf("%w: publishing_targets[%d] workspace mismatch", targetpublishing.ErrInvalidRequest, i)
+		}
+		platform := strings.ToLower(strings.TrimSpace(target.Platform))
+		if platform == "" {
+			return nil, fmt.Errorf("%w: publishing_targets[%d].platform is required", targetpublishing.ErrInvalidRequest, i)
+		}
+		catalog := catalogs[platform]
+		if catalog == nil {
+			var err error
+			catalog, err = h.targetResolver.ResolveCatalog(ctx, targetpublishing.CatalogRequest{WorkspaceID: workspaceID, Platform: platform})
+			if err != nil {
+				return nil, err
+			}
+			catalogs[platform] = catalog
+		}
+
+		switch strings.ToLower(strings.TrimSpace(target.Type)) {
+		case "channel":
+			matches := make([]targetpublishing.Channel, 0, 1)
+			if name := strings.TrimSpace(target.ChannelName); name != "" {
+				for _, channel := range catalog.Channels {
+					if strings.EqualFold(strings.TrimSpace(channel.Name), name) {
+						matches = append(matches, channel)
+					}
+				}
+			} else {
+				id := strings.TrimSpace(target.DestinationID)
+				for _, channel := range catalog.Channels {
+					if channel.DestinationID == id {
+						matches = append(matches, channel)
+					}
+				}
+			}
+			if len(matches) == 0 {
+				return nil, fmt.Errorf("%w: publishing_targets[%d]", targetpublishing.ErrTargetNotFound, i)
+			}
+			if len(matches) > 1 {
+				return nil, fmt.Errorf("%w: channel_name=%q", targetpublishing.ErrChannelNameAmbiguous, target.ChannelName)
+			}
+			channel := matches[0]
+			if !channel.Eligible || channel.WorkspaceID != workspaceID || channel.Platform != platform {
+				return nil, fmt.Errorf("%w: publishing_targets[%d]", targetpublishing.ErrTargetNotPublishable, i)
+			}
+			if err := add(channel.ExternalDestinationID); err != nil {
+				return nil, err
+			}
+		case "group":
+			var group *targetpublishing.Group
+			for j := range catalog.Groups {
+				if catalog.Groups[j].GroupID == target.GroupID {
+					group = &catalog.Groups[j]
+					break
+				}
+			}
+			if group == nil {
+				return nil, fmt.Errorf("%w: group_id=%d", targetpublishing.ErrGroupNotFound, target.GroupID)
+			}
+			if !group.Eligible || group.WorkspaceID != workspaceID || len(group.Members) == 0 {
+				return nil, fmt.Errorf("%w: group_id=%d", targetpublishing.ErrGroupNotPublishable, target.GroupID)
+			}
+			for _, member := range group.Members {
+				if (member.WorkspaceID != 0 && member.WorkspaceID != workspaceID) || !member.Enabled || !member.CanPost || !directOptionalBoolTrue(member.AccountActive) || !directOptionalBoolTrue(member.WorkspaceBindingEnabled) || !member.Capabilities.UploadVideo {
+					return nil, fmt.Errorf("%w: group_id=%d member account=%d", targetpublishing.ErrGroupNotPublishable, target.GroupID, member.PlatformAccountID)
+				}
+				if err := add(member.ExternalDestinationID); err != nil {
+					return nil, err
+				}
+			}
+		default:
+			return nil, fmt.Errorf("%w: unsupported target type %q", targetpublishing.ErrInvalidRequest, target.Type)
+		}
+	}
+	if len(selected) == 0 {
+		return nil, targetpublishing.ErrTargetNotPublishable
+	}
+	return selected, nil
+}
+
+func directOptionalBoolTrue(value *bool) bool {
+	return value == nil || *value
 }
 
 func (h *Handlers) registerDirectMP4(ctx context.Context, header *multipart.FileHeader, policy inputsecurity.Policy) (*voiceoverassets.Asset, error) {
