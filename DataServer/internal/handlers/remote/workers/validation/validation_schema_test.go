@@ -52,6 +52,23 @@ CREATE TABLE worker_validations (
   updated_at TEXT NOT NULL
 );
 CREATE TABLE calendar_events (id TEXT PRIMARY KEY);
+-- Migration 188 adds the workspace binding to the M2M key table. This sparse
+-- legacy upgrade fixture records 101 as already applied, so mirror its
+-- pre-188 shape just as for the other tables extended below.
+CREATE TABLE m2m_api_keys (
+  client_id TEXT PRIMARY KEY,
+  secret_hash TEXT NOT NULL,
+  scopes TEXT NOT NULL DEFAULT 'jobs.submit',
+  is_active INTEGER NOT NULL DEFAULT 1,
+  description TEXT NOT NULL DEFAULT '',
+  rate_limit_rps INTEGER NOT NULL DEFAULT 0,
+  rate_limit_burst INTEGER NOT NULL DEFAULT 0,
+  quota_max_scenes INTEGER NOT NULL DEFAULT 0,
+  quota_max_total_secs REAL NOT NULL DEFAULT 0.0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_used_at TEXT
+);
 -- This fixture records migration 094 as applied below, so it must also
 -- provide the pre-138 worker runtime table that migration 138 extends.
 -- The production migration chain creates this table in 094; this test
