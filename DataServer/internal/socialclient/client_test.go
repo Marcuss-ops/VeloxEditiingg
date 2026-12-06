@@ -351,8 +351,51 @@ func TestClient_DerivedURLs_EmptyCallback(t *testing.T) {
 	if got := c.ArtifactDownloadURL("art-1"); got != "" {
 		t.Fatalf("want empty ArtifactDownloadURL when CallbackBaseURL is unset, got %q", got)
 	}
+	if got := c.DirectAssetDownloadURL("asset-1"); got != "" {
+		t.Fatalf("want empty DirectAssetDownloadURL when CallbackBaseURL is unset, got %q", got)
+	}
 	if got := c.CallbackURL("delivery-1"); got != "" {
 		t.Fatalf("want empty CallbackURL when CallbackBaseURL is unset, got %q", got)
+	}
+}
+
+func TestClient_DirectAssetDownloadURL(t *testing.T) {
+	c := New(Config{BaseURL: "http://social.example", CallbackBaseURL: "https://master.example/"})
+	if got, want := c.DirectAssetDownloadURL("asset-id"), "https://master.example/api/internal/assets/asset-id/download"; got != want {
+		t.Fatalf("DirectAssetDownloadURL() = %q, want %q", got, want)
+	}
+}
+
+func TestClient_DeliverArtifactBatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/velox/deliveries/batch" {
+			t.Errorf("path=%q, want batch delivery route", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer service-token" {
+			t.Errorf("authorization=%q, want configured service token", got)
+		}
+		var request DeliverArtifactBatchRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode batch request: %v", err)
+		}
+		if len(request.Deliveries) != 2 || request.Deliveries[0].Metadata["privacy_status"] != "private" {
+			t.Errorf("batch request did not preserve private deliveries: %+v", request)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"accepted_count":2,"failed_count":0,"deliveries":[{"external_delivery_id":"d1","social_delivery_id":"s1","status":"accepted"},{"external_delivery_id":"d2","social_delivery_id":"s2","status":"accepted"}]}`)
+	}))
+	defer server.Close()
+	client := New(Config{BaseURL: server.URL, APIKey: "service-token"})
+	request := DeliverArtifactBatchRequest{Deliveries: []DeliverArtifactRequest{
+		{ContractVersion: ContractVersionDelivery, ExternalDeliveryID: "d1", IdempotencyKey: "i1", ExternalDestinationID: "x1", Metadata: map[string]any{"privacy_status": "private"}},
+		{ContractVersion: ContractVersionDelivery, ExternalDeliveryID: "d2", IdempotencyKey: "i2", ExternalDestinationID: "x2", Metadata: map[string]any{"privacy_status": "private"}},
+	}}
+	response, err := client.DeliverArtifactBatch(context.Background(), request)
+	if err != nil {
+		t.Fatalf("DeliverArtifactBatch: %v", err)
+	}
+	if response.AcceptedCount != 2 || response.FailedCount != 0 || len(response.Deliveries) != 2 || response.Deliveries[1].SocialDeliveryID != "s2" {
+		t.Fatalf("batch response=%+v", response)
 	}
 }
 

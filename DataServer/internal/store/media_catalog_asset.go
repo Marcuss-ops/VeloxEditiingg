@@ -33,7 +33,8 @@ func scanMediaCatalogAsset(row mediaCatalogScanner) (MediaCatalogAsset, error) {
 
 func (s *SQLiteStore) GetMediaCatalogAsset(ctx context.Context, assetID string) (*MediaCatalogAsset, error) {
 	row := s.db.QueryRowContext(ctx, mediaCatalogSelect+`
-		 WHERE a.asset_id=? AND a.deleted_at IS NULL`, assetID)
+		 WHERE a.asset_id=? AND a.deleted_at IS NULL
+		   AND NOT EXISTS (SELECT 1 FROM asset_sources private_s WHERE private_s.asset_id=a.asset_id AND private_s.source_type='direct_social_upload')`, assetID)
 	asset, err := scanMediaCatalogAsset(row)
 	if err != nil {
 		return nil, fmt.Errorf("media catalogue asset %s: %w", assetID, err)
@@ -50,7 +51,8 @@ func (s *SQLiteStore) GetMediaCatalogStorage(ctx context.Context, assetID string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(storage_provider,''), COALESCE(storage_key,''),
 		       COALESCE(mime_type,''), COALESCE(sha256,'')
-		  FROM assets WHERE asset_id=? AND deleted_at IS NULL`, assetID).
+		  FROM assets a WHERE asset_id=? AND deleted_at IS NULL
+		   AND NOT EXISTS (SELECT 1 FROM asset_sources private_s WHERE private_s.asset_id=a.asset_id AND private_s.source_type='direct_social_upload')`, assetID).
 		Scan(&storage.Provider, &storage.StorageKey, &storage.MIMEType, &storage.SHA256)
 	if err != nil {
 		if err == sql.ErrNoRows {

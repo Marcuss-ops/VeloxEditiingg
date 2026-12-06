@@ -27,7 +27,7 @@ const (
 
 func NormalizeKind(value string) Kind {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "clip", "video", "stock_clip", "video_clip":
+	case "clip", "video", "stock_clip", "video_clip", "direct_social_upload":
 		return KindClip
 	case "image", "scene_image", "still":
 		return KindImage

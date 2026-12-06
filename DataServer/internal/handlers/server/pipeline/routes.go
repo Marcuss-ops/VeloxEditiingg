@@ -54,6 +54,12 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	publishing.POST("/catalog", retiredCatalogHandler)
 	r.GET("/api/v1/social/channels", m2mJobsAuth, h.PublishingChannels())
 	r.GET("/api/v1/social/channels/:destination_id/videos", m2mJobsAuth, h.PublishingChannelVideos())
+	r.POST("/api/v1/social/publish", m2mJobsAuth, h.DirectSocialPublish())
+	// InstaEdit's delivery worker downloads creator-uploaded MP4 bytes from
+	// this service-authenticated route after the direct publish request has
+	// been accepted. It is intentionally not exposed to browser/M2M callers.
+	r.GET("/api/internal/assets/:asset_id/download", NewSocialServiceTokenAuthMiddleware(h.cfg), h.DirectSocialAssetDownload())
+	r.HEAD("/api/internal/assets/:asset_id/download", NewSocialServiceTokenAuthMiddleware(h.cfg), h.DirectSocialAssetDownload())
 
 	// Simplified job submission for external M2M automation.
 	jobs := r.Group("/api/v1/jobs")

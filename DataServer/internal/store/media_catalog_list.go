@@ -12,7 +12,7 @@ type MediaCatalogFilter struct {
 }
 
 func mediaCatalogWhere(filter MediaCatalogFilter) (string, []any) {
-	clauses := []string{"a.deleted_at IS NULL"}
+	clauses := []string{"a.deleted_at IS NULL", `NOT EXISTS (SELECT 1 FROM asset_sources private_s WHERE private_s.asset_id=a.asset_id AND private_s.source_type='direct_social_upload')`}
 	args := []any{}
 	add := func(clause string, values ...any) {
 		clauses = append(clauses, clause)

@@ -91,3 +91,23 @@ type DeliverArtifactResponse struct {
 	SocialDeliveryID string `json:"social_delivery_id"`
 	Status           string `json:"status"`
 }
+
+// DeliverArtifactBatchRequest batches direct, already-rendered uploads into
+// one InstaEdit service call. Each child retains the canonical single-delivery
+// contract and its own idempotency key.
+type DeliverArtifactBatchRequest struct {
+	Deliveries []DeliverArtifactRequest `json:"deliveries"`
+}
+
+type DeliverArtifactBatchItem struct {
+	ExternalDeliveryID string `json:"external_delivery_id"`
+	SocialDeliveryID   string `json:"social_delivery_id,omitempty"`
+	Status             string `json:"status"`
+	Error              string `json:"error,omitempty"`
+}
+
+type DeliverArtifactBatchResponse struct {
+	AcceptedCount int                         `json:"accepted_count"`
+	FailedCount   int                         `json:"failed_count"`
+	Deliveries    []DeliverArtifactBatchItem `json:"deliveries"`
+}

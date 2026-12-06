@@ -117,6 +117,53 @@ func TestMediaListAndSearch_PreserveFiltersAndPagination(t *testing.T) {
 	}
 }
 
+func TestDirectSocialUploadIsHiddenFromSharedMediaCatalog(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := openHandlerTestDB(t)
+	defer db.Close()
+	if _, err := db.DB().Exec(`INSERT INTO assets
+		(asset_id,kind,status,sha256,mime_type,size_bytes,storage_provider,storage_key,created_at)
+		VALUES ('private-direct-asset','direct_social_upload','READY',?, 'video/mp4', 42, 'local', 'private/key.mp4', '2026-12-06T12:00:00Z')`, strings.Repeat("a", 64)); err != nil {
+		t.Fatalf("seed private direct asset: %v", err)
+	}
+	if _, err := db.DB().Exec(`INSERT INTO asset_sources
+		(source_id,asset_id,source_type,source_reference,created_at)
+		VALUES ('private-direct-source','private-direct-asset','direct_social_upload','private-upload','2026-12-06T12:00:00Z')`); err != nil {
+		t.Fatalf("seed private direct source: %v", err)
+	}
+	h := &Handlers{store: db}
+	router := gin.New()
+	router.GET("/assets", h.MediaAssets())
+	router.GET("/assets/:asset_id", h.MediaAsset())
+	router.GET("/assets/:asset_id/download", h.MediaAssetDownload())
+	router.GET("/facets", h.MediaFacets())
+	router.POST("/search", h.MediaSearch())
+
+	if status, body := requestJSON(t, router, http.MethodGet, "/assets"); status != http.StatusOK || body["total"] != float64(0) {
+		t.Fatalf("private upload list: status=%d body=%v", status, body)
+	}
+	for _, path := range []string{"/assets/private-direct-asset", "/assets/private-direct-asset/download"} {
+		if status, body := requestJSON(t, router, http.MethodGet, path); status != http.StatusNotFound || body["error"] != "asset_not_found" {
+			t.Fatalf("private upload read %s: status=%d body=%v", path, status, body)
+		}
+	}
+	searchReq := httptest.NewRequest(http.MethodPost, "/search", strings.NewReader(`{"query":"private-upload"}`))
+	searchResp := httptest.NewRecorder()
+	router.ServeHTTP(searchResp, searchReq)
+	var searchBody map[string]any
+	if err := json.Unmarshal(searchResp.Body.Bytes(), &searchBody); err != nil {
+		t.Fatal(err)
+	}
+	if searchResp.Code != http.StatusOK || searchBody["total"] != float64(0) {
+		t.Fatalf("private upload search: status=%d body=%v", searchResp.Code, searchBody)
+	}
+	if status, body := requestJSON(t, router, http.MethodGet, "/facets"); status != http.StatusOK {
+		t.Fatalf("private upload facets: status=%d body=%v", status, body)
+	} else if encoded, _ := json.Marshal(body); strings.Contains(string(encoded), "direct_social_upload") {
+		t.Fatalf("direct-upload source leaked in media facets: %s", encoded)
+	}
+}
+
 func TestMediaAssetRead_DistinguishesMissingAssetFromStoreFailure(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := openHandlerTestDB(t)

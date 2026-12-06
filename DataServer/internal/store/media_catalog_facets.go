@@ -20,13 +20,13 @@ func (s *SQLiteStore) MediaCatalogFacets(ctx context.Context) (map[string][]Medi
 	}{
 		{"sources", `SELECT COALESCE(NULLIF(s.source_type,''),'unknown'), COUNT(DISTINCT s.asset_id)
 			FROM asset_sources s JOIN assets a ON a.asset_id=s.asset_id
-			WHERE a.deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC`},
+			WHERE a.deleted_at IS NULL AND s.source_type!='direct_social_upload' GROUP BY 1 ORDER BY 2 DESC`},
 		{"providers", `SELECT COALESCE(NULLIF(storage_provider,''),'unknown'), COUNT(*)
-			FROM assets WHERE deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC`},
+			FROM assets a WHERE deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM asset_sources private_s WHERE private_s.asset_id=a.asset_id AND private_s.source_type='direct_social_upload') GROUP BY 1 ORDER BY 2 DESC`},
 		{"media_types", `SELECT COALESCE(NULLIF(kind,''),'unknown'), COUNT(*)
-			FROM assets WHERE deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC`},
+			FROM assets a WHERE deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM asset_sources private_s WHERE private_s.asset_id=a.asset_id AND private_s.source_type='direct_social_upload') GROUP BY 1 ORDER BY 2 DESC`},
 		{"lifecycle_states", `SELECT COALESCE(NULLIF(status,''),'unknown'), COUNT(*)
-			FROM assets WHERE deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC`},
+			FROM assets a WHERE deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM asset_sources private_s WHERE private_s.asset_id=a.asset_id AND private_s.source_type='direct_social_upload') GROUP BY 1 ORDER BY 2 DESC`},
 	}
 	result := make(map[string][]MediaFacet, len(queries)+2)
 	for _, query := range queries {

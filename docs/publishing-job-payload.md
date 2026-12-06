@@ -88,6 +88,37 @@ render plan (`compiled_render_plan_json` and its exact-byte SHA-256). Legacy
 `scenes`, `manifest_ref`, raw `layers`, `overlays`, and
 `visual_replacements` are not accepted as render inputs.
 
+## Publish an MP4 that is already rendered
+
+For a finished MP4, use `POST /api/v1/social/publish` instead of creating a
+render job. This multipart endpoint accepts one MP4 and one or more channel or
+group selectors, registers the file in the Master asset store, and submits an
+independent delivery to InstaEdit for each resolved destination. It does not
+dispatch the worker. The M2M key must be bound to `workspace_id` and have both
+`jobs.submit` and `social.channels.read` scopes.
+
+```bash
+curl --fail-with-body -sS -X POST "$VELOX_MASTER_URL/api/v1/social/publish" \
+  -H "Authorization: Bearer $VELOX_M2M_SECRET" \
+  -F 'workspace_id=5' \
+  -F 'idempotency_key=black-video-test-001' \
+  -F 'publishing_targets=[{"workspace_id":5,"type":"channel","platform":"youtube","destination_id":"instaedit_extdst_001"},{"workspace_id":5,"type":"channel","platform":"youtube","destination_id":"instaedit_extdst_002"}]' \
+  -F 'publication_metadata={"title":"Velox private upload test","description":"Five-second black test video","privacy_status":"private"}' \
+  -F 'file=@./black-5s.mp4;type=video/mp4'
+```
+
+The response lists each destination and its `social_delivery_id`. `202` means
+at least one destination was accepted by InstaEdit; inspect `failed_count` and
+the per-destination `status` before retrying. Reuse the same idempotency key
+and the same file to resume safely: accepted destinations deduplicate, while
+failed destinations can be retried. `privacy_status` defaults to `private`
+when omitted and accepts `private`, `unlisted`, or `public`.
+
+InstaEdit downloads the registered MP4 from the Master using the existing
+service token, then performs OAuth upload and publication. The Master never
+receives OAuth credentials. Check private uploads and copyright results with
+`GET /api/v1/social/channels/{destination_id}/videos?workspace_id=5`.
+
 ## Delivery lifecycle
 
 Velox renders one artifact and creates one independent delivery per resolved

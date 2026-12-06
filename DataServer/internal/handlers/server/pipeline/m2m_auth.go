@@ -121,6 +121,29 @@ func NewServiceOrM2MOrAdminAuthMiddleware(cfg *config.Config, st *store.SQLiteSt
 	}
 }
 
+// NewSocialServiceTokenAuthMiddleware protects direct-upload asset reads.
+// Only the server-to-server SOCIAL_API_TOKEN may retrieve them; M2M and
+// operator credentials are deliberately not accepted on this byte-serving
+// surface. The shared token is already used by InstaEdit for artifact reads.
+func NewSocialServiceTokenAuthMiddleware(cfg *config.Config) gin.HandlerFunc {
+	serviceToken := ""
+	if cfg != nil {
+		serviceToken = strings.TrimSpace(cfg.Runtime.Social.APIKey)
+	}
+	return func(c *gin.Context) {
+		if c.GetHeader("Origin") != "" {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "direct browser access forbidden"})
+			return
+		}
+		token := workersreg.ExtractBearerToken(c.GetHeader("Authorization"), "", "")
+		if serviceToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(serviceToken)) != 1 {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "service_token_rejected"})
+			return
+		}
+		c.Next()
+	}
+}
+
 // =====================================================================
 // gin.Context keys
 // =====================================================================

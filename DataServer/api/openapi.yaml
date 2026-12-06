@@ -349,6 +349,89 @@ components:
             required:
                 - destination_id
             type: object
+        DirectSocialPublishDelivery:
+            properties:
+                destination_id:
+                    type: string
+                error:
+                    type: string
+                social_delivery_id:
+                    type: string
+                status:
+                    type: string
+            required:
+                - destination_id
+                - status
+            type: object
+        DirectSocialPublishRequest:
+            description: |
+                Multipart form. `publishing_targets` is a JSON-encoded array
+                using the same selectors as POST /api/v1/jobs. The MP4 is
+                uploaded once and delivered independently to each resolved
+                destination. Privacy defaults to private.
+            properties:
+                file:
+                    description: Already-rendered MP4 file.
+                    format: binary
+                    type: string
+                idempotency_key:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                publication_metadata:
+                    description: JSON object, for example {"title":"Test","privacy_status":"private"}.
+                    type: string
+                publishing_targets:
+                    description: JSON array of channel/group selectors.
+                    type: string
+                workspace_id:
+                    minimum: 1
+                    type: integer
+            required:
+                - file
+                - idempotency_key
+                - publication_metadata
+                - publishing_targets
+                - workspace_id
+            type: object
+        DirectSocialPublishResponse:
+            properties:
+                accepted_count:
+                    minimum: 0
+                    type: integer
+                asset_id:
+                    type: string
+                deliveries:
+                    items:
+                        $ref: '#/components/schemas/DirectSocialPublishDelivery'
+                    type: array
+                duration_ms:
+                    minimum: 0
+                    type: integer
+                failed_count:
+                    minimum: 0
+                    type: integer
+                ok:
+                    type: boolean
+                privacy_status:
+                    enum:
+                        - private
+                        - unlisted
+                        - public
+                    type: string
+                sha256:
+                    pattern: ^[a-f0-9]{64}$
+                    type: string
+                size_bytes:
+                    minimum: 0
+                    type: integer
+            required:
+                - accepted_count
+                - deliveries
+                - failed_count
+                - ok
+                - privacy_status
+            type: object
         ErrorCode:
             description: |
                 Machine-readable error codes returned in `ErrorEnvelope.error`.
@@ -2846,6 +2929,68 @@ paths:
             security:
                 - bearerM2MToken: []
             summary: List private videos and copyright status for a workspace channel.
+            tags:
+                - publishing
+    /api/v1/social/publish:
+        post:
+            operationId: directSocialPublish
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/DirectSocialPublishRequest'
+                required: true
+            responses:
+                "202":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/DirectSocialPublishResponse'
+                    description: Accepted.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Bad Request.
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Forbidden.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "413":
+                    description: Payload Too Large.
+                "422":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unprocessable Entity.
+                "502":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/DirectSocialPublishResponse'
+                    description: Response.
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Response.
+            security:
+                - bearerM2MToken: []
+            summary: Upload an already-rendered MP4 and queue delivery to selected channels.
             tags:
                 - publishing
 security:

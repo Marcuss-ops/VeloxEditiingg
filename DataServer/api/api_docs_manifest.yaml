@@ -262,6 +262,34 @@ routes:
       "502":
         $ref: "#/components/schemas/ErrorEnvelope"
 
+  - path: /api/v1/social/publish
+    method: post
+    operationId: directSocialPublish
+    tag: publishing
+    summary: "Upload an already-rendered MP4 and queue delivery to selected channels."
+    security: bearerM2MToken
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+    requestBody:
+      $ref: "#/components/schemas/DirectSocialPublishRequest"
+    responses:
+      "202":
+        $ref: "#/components/schemas/DirectSocialPublishResponse"
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "403":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "413": null
+      "422":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "502":
+        $ref: "#/components/schemas/DirectSocialPublishResponse"
+      "503":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
   - path: /api/v1/jobs/{job_id}
     method: get
     operationId: getSubmittedJob

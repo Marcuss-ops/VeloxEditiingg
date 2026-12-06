@@ -89,6 +89,52 @@ func (c *Client) DeliverArtifact(ctx context.Context, req DeliverArtifactRequest
 	return c.deliverArtifact(ctx, req, c.cfg.APIKey)
 }
 
+// DeliverArtifactBatch submits several idempotent deliveries through one
+// service request. InstaEdit persists each item independently and reports
+// partial acceptance so callers can retry safely with the same keys.
+func (c *Client) DeliverArtifactBatch(ctx context.Context, req DeliverArtifactBatchRequest) (*DeliverArtifactBatchResponse, error) {
+	if c == nil || c.cfg.BaseURL == "" {
+		return nil, ErrNotConfigured
+	}
+	if len(req.Deliveries) == 0 {
+		return nil, fmt.Errorf("%w: empty delivery batch", ErrPermanent)
+	}
+	for i := range req.Deliveries {
+		if err := req.Deliveries[i].Validate(); err != nil {
+			return nil, fmt.Errorf("%w: delivery %d: %w", ErrPermanent, i, err)
+		}
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: marshal batch request: %w", ErrPermanent, err)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("/api/v1/velox/deliveries/batch"), bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("%w: build batch request: %w", ErrTransient, err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if c.cfg.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	}
+	resp, err := c.client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("%w: social api batch request failed: %w", ErrTransient, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(resp.Body)
+		return nil, classifyStatusError(resp.StatusCode, credentials.JSON(string(bytes.TrimSpace(respBody))), resp.Header.Get("Retry-After"))
+	}
+	var out DeliverArtifactBatchResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("%w: decode batch response: %w", ErrTransient, err)
+	}
+	if len(out.Deliveries) != len(req.Deliveries) {
+		return nil, fmt.Errorf("%w: batch response item count mismatch", ErrTransient)
+	}
+	return &out, nil
+}
+
 // DeliverArtifactWithAccessToken sends one request with the short-lived
 // access token supplied by the central credential vault.
 func (c *Client) DeliverArtifactWithAccessToken(ctx context.Context, req DeliverArtifactRequest, accessToken string) (*DeliverArtifactResponse, error) {
@@ -184,6 +230,17 @@ func (c *Client) ArtifactDownloadURL(artifactID string) string {
 		return ""
 	}
 	return c.cfg.CallbackBaseURL + "/api/internal/artifacts/" + artifactID + "/download"
+}
+
+// DirectAssetDownloadURL builds the service-authenticated URL used by an
+// InstaEdit delivery to download a creator-uploaded, already-final MP4.
+// Direct uploads live in the canonical asset registry rather than the
+// renderer artifact table, so they use the sibling asset download route.
+func (c *Client) DirectAssetDownloadURL(assetID string) string {
+	if c == nil || c.cfg.CallbackBaseURL == "" || assetID == "" {
+		return ""
+	}
+	return strings.TrimRight(c.cfg.CallbackBaseURL, "/") + "/api/internal/assets/" + url.PathEscape(assetID) + "/download"
 }
 
 // CallbackURL builds the post-publish callback URL. Returns empty when
