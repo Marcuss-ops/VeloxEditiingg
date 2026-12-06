@@ -6,13 +6,10 @@
 # Purpose:
 #   1. Use $VELOX_ADMIN_TOKEN to mint an ephemeral M2M client via
 #      POST /api/v1/admin/m2m/keys (operator-only admin surface).
-#   2. POST /api/v1/publishing/targets with the M2M bearer; filter targets
-#      by can_post=true AND capabilities.upload_video=true; capture the
-#      canonical destination_id (Velox-side opaque id) and the
-#      external_destination_id (InstaeditLogin opaque id).
-#   3. POST /api/v1/jobs with delivery_plan[0].destination_id set to the
-#      Velox-side destination_id captured in step 2 (no channel /
-#      platform_account_id in metadata; the opaque id is authoritative).
+#   2. GET /api/v1/social/channels with a workspace-bound M2M bearer; select
+#      a publishable channel and capture its opaque destination_id.
+#   3. POST /api/v1/jobs with publishing_targets[].channel_name; Velox resolves
+#      the unique name against InstaEdit and persists only destination IDs.
 #   4. Poll GET /api/v1/jobs/{job_id} with exponential backoff
 #      (1s → 2s → 4s → 8s → 16s, capped at $PUBLISHING_POLL_TIMEOUT_S,
 #      default 300 = 5 minutes) until SUCCEEDED.
@@ -26,26 +23,20 @@
 #   7. Cleanup: DELETE the ephemeral M2M key on every exit path.
 #
 # Cross-repo contract:
-#   POST {VELOX_MASTER_URL}/api/v1/publishing/targets
-#     Bearer: M2M (scope: jobs.submit)
-#     Body:   { "workspace_id": <int64>, "platform": "youtube",
-#               "platform_account_id": <int64> (optional filter) }
-#     200     → { "workspace_id": ..., "platform": ..., "targets": [
-#                   { "destination_id": "instaedit_...",
-#                     "external_destination_id": "extdst_01J...",
-#                     "platform_account_id": ..., "platform": "youtube",
-#                     "channel_id": "UC...", "channel_name": "...",
-#                     "status": "active|reauth_required|...",
-#                     "enabled": true, "can_post": true,
-#                     "capabilities": { "upload_video": true, ... }, ... }
+#   GET {VELOX_MASTER_URL}/api/v1/social/channels?workspace_id=...&platform=...
+#     Bearer: workspace-bound M2M (scopes: jobs.submit, social.channels.read)
+#     200     → { "workspace_id": ..., "platform": ..., "channels": [
+#                   { "destination_id": "instaedit_extdst_...",
+#                     "platform_account_id": ..., "channel_name": "...",
+#                     "can_publish": true, "capabilities": { ... } }
 #                 ] }
-#     The script picks the FIRST target with can_post=true AND
-#     capabilities.upload_video=true; if none exists, exit 5.
 #
 #   POST {VELOX_MASTER_URL}/api/v1/jobs
 #     Bearer: same M2M
 #     Body:   { "idempotency_key": "...", "video_name": "...", ...,
-#               "delivery_plan": [ { "destination_id": "<velox-side id>", ... } ] }
+#               "publishing_targets": [{ "workspace_id": ..., "type": "channel",
+#                 "platform": "youtube", "channel_name": "..." }],
+#               "publication_metadata": { "title": "..." } }
 #     202     → { "ok": true, "job_id": "job_...", "status_url": "..." }
 #
 #   GET  {VELOX_MASTER_URL}/api/v1/jobs/{job_id}
@@ -118,8 +109,8 @@
 #   4  HTTP non-200/202 on a Velox endpoint (M2M issuance, targets, jobs)
 #      OR HTTP non-200 on the InstaeditLogin
 #      /integrations/velox/destinations catalog GET (step 1b)
-#   5  no publishable target found in /publishing/targets response
-#      (can_post=true && capabilities.upload_video=true)
+#   5  no publishable channel found in /social/channels response
+#      (can_publish=true && capabilities.upload_video=true)
 #   6  job reached SUCCEEDED but the API response was missing
 #      `job_id` (202 envelope shape drift)
 #   7  job reached FAILED or CANCELLED on /api/v1/jobs polling
@@ -130,7 +121,7 @@
 #      $INSTAEDIT_BASE_URL is set)
 #  10  catalog cross-validation failed — either the chosen Velox
 #      destination_id does not start with "instaedit_" (per
-#      publishing_targets.go::veloxDestinationID mapping contract),
+#      resolver_normalize.go::DestinationIDForExternal mapping contract),
 #      OR (when step 1b ran) the Velox destination_id's suffix is
 #      not present in the InstaeditLogin catalog for the requested
 #      workspace. Indicates catalog drift between Velox and
@@ -241,7 +232,7 @@ TMP_HDRS=$(mktemp)
 TMP_TRACE=$(mktemp)
 
 ADMIN_KEYS_URL="${MASTER_URL}/api/v1/admin/m2m/keys"
-TARGETS_URL="${MASTER_URL}/api/v1/publishing/targets"
+TARGETS_URL="${MASTER_URL}/api/v1/social/channels"
 JOBS_URL="${MASTER_URL}/api/v1/jobs"
 
 # Track cleanup state.
@@ -257,8 +248,9 @@ IDEM_KEY="${PUBLISHING_IDEM_KEY:-pub-smoke-${EPOCH}-$$}"
 ISSUE_REQ=$(cat <<JSON
 {
   "client_id": "${CLIENT_ID}",
+  "workspace_id": ${PUBLISHING_WORKSPACE_ID},
   "description": "publishing_flow_smoke ephemeral client (auto-cleaned)",
-  "scopes": ["jobs.submit"],
+  "scopes": ["jobs.submit", "social.channels.read"],
   "rate_limit_rps": 5,
   "rate_limit_burst": 10,
   "quota_max_scenes": 100,

@@ -46,12 +46,13 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 		panic("pipeline.RegisterRoutes: M2M publishing/job routes require m2mJobsAuth")
 	}
 
-	// Social target discovery is InstaEdit-owned. Velox intentionally does
-	// not expose a global groups/channels catalog; old callers receive 410.
+	// Legacy discovery routes remain retired. The scoped channels endpoint is
+	// a live proxy to InstaEdit and never stores a second catalog in Velox.
 	publishing := r.Group("/api/v1/publishing")
 	publishing.Use(m2mJobsAuth)
 	publishing.POST("/targets", retiredCatalogHandler)
 	publishing.POST("/catalog", retiredCatalogHandler)
+	r.GET("/api/v1/social/channels", m2mJobsAuth, h.PublishingChannels())
 
 	// Simplified job submission for external M2M automation.
 	jobs := r.Group("/api/v1/jobs")

@@ -147,6 +147,15 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	if vErr, bad := ValidateSubmitJobRequest(req); bad {
 		return validationRejection(vErr)
 	}
+	if requiresWorkspacePublishingScope(req) {
+		if identity.Quota == nil || !identity.Quota.HasScope("social.channels.read") {
+			return reject(http.StatusForbidden, "m2m_scope_rejected", "social.channels.read scope required for publishing_targets or channel_name")
+		}
+		workspaceID := identity.Quota.WorkspaceID
+		if workspaceID <= 0 || !publishingTargetsUseWorkspace(req, workspaceID) {
+			return reject(http.StatusNotFound, "workspace_not_found", "publishing target workspace is not available to this M2M client")
+		}
+	}
 	plan, err := preflightCompiledPlan(req)
 	if err != nil {
 		return reject(http.StatusUnprocessableEntity, "invalid_v2_plan", err.Error())
@@ -160,7 +169,7 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	// all-or-nothing: once this returns, DeliveryPlan contains the
 	// deterministic concrete snapshot that every downstream validator and
 	// enqueue step must observe.
-	if req.PublishingTarget != nil {
+	if req.PublishingTarget != nil || len(req.PublishingTargets) > 0 {
 		resolvedReq, targetErr := h.resolvePublishingTarget(ctx, req)
 		if targetErr != nil {
 			status, body, header := publishingTargetErrorEnvelope(targetErr)

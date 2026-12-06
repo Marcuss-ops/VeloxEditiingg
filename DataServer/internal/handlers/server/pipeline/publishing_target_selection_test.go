@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"velox-server/internal/m2mkeys"
 	targetpublishing "velox-server/internal/publishing"
 	"velox-server/internal/socialclient"
 	"velox-server/internal/store"
@@ -21,6 +22,59 @@ import (
 type publishingTargetDestinationReader struct {
 	statuses map[string]deliverystore.DeliveryDestinationStatus
 	rows     map[string]*deliverystore.DeliveryDestination
+}
+
+func TestPublishingChannelsRequiresWorkspaceBoundReadScopeAndReturnsOpaqueIDs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	channel := socialclient.PublishingTarget{
+		WorkspaceID: 42, PlatformAccountID: 101, Platform: "youtube",
+		ChannelID: "UC-101", ChannelName: "News", ExternalDestinationID: "ext-101",
+		Status: "active", Enabled: true, CanPost: true,
+		Capabilities: socialclient.PublishingCapabilities{UploadVideo: true, Publish: true},
+	}
+	destinationID := targetpublishing.DestinationIDForExternal(channel.ExternalDestinationID)
+	h := &Handlers{targetResolver: targetpublishing.NewTargetResolver(
+		publishingTargetCatalogClient{response: &socialclient.PublishingTargetCatalogResponse{
+			Valid: true, ResolvedTargets: []socialclient.PublishingTarget{channel},
+			ResolvedGroups: []socialclient.PublishingGroup{{
+				WorkspaceID: 42, GroupID: 7, Name: "News team", MemberCount: 1,
+				PublishableMemberCount: 1, Status: "active", CanPost: true,
+				Members: []socialclient.PublishingGroupMember{{
+					WorkspaceID: 42, PlatformAccountID: 101, ExternalDestinationID: channel.ExternalDestinationID,
+					Enabled: true, CanPost: true, Capabilities: channel.Capabilities,
+				}},
+			}},
+		}},
+		publishingTargetDestinationReader{
+			statuses: map[string]deliverystore.DeliveryDestinationStatus{destinationID: deliverystore.DeliveryDestinationEnabled},
+			rows: map[string]*deliverystore.DeliveryDestination{destinationID: {
+				DestinationID: destinationID, Provider: targetpublishing.ProviderSocialGateway,
+				Enabled: true, ExternalDestinationID: channel.ExternalDestinationID,
+			}},
+		},
+	)}
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/v1/social/channels?workspace_id=42&platform=youtube", nil)
+	ctx.Set(m2mCtxKeyM2MKey, &m2mkeys.M2MAPIKey{WorkspaceID: 42, Scopes: []string{"social.channels.read"}})
+	h.PublishingChannels()(ctx)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("discovery status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var response publishingChannelsResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.Channels) != 1 || response.Channels[0].DestinationID != destinationID || !response.Channels[0].CanPublish {
+		t.Fatalf("unexpected channels response: %+v", response)
+	}
+	if len(response.Groups) != 1 || response.Groups[0].GroupID != 7 || !response.Groups[0].CanPublish {
+		t.Fatalf("unexpected groups response: %+v", response.Groups)
+	}
+	if strings.Contains(recorder.Body.String(), "external_destination_id") || strings.Contains(recorder.Body.String(), "access_token") {
+		t.Fatalf("discovery leaked upstream identifier or credential field: %s", recorder.Body.String())
+	}
 }
 
 func (f publishingTargetDestinationReader) BatchDeliveryDestinations(_ context.Context, ids []string) (map[string]*deliverystore.DeliveryDestination, error) {
@@ -53,6 +107,8 @@ func TestValidateSubmitJobRequestPublishingTargetRules(t *testing.T) {
 		issue  string
 	}{
 		{"channel requires destination", &SubmitPublishingTarget{WorkspaceID: 1, Type: "channel"}, nil, "required_for_channel"},
+		{"channel name requires platform", &SubmitPublishingTarget{WorkspaceID: 1, Type: "channel", ChannelName: "News"}, nil, "required_for_channel_name"},
+		{"channel cannot have both selectors", &SubmitPublishingTarget{WorkspaceID: 1, Type: "channel", DestinationID: "dest", ChannelName: "News", Platform: "youtube"}, nil, "conflicting_channel_selectors"},
 		{"group requires id", &SubmitPublishingTarget{WorkspaceID: 1, Type: "group"}, nil, "required_for_group"},
 		{"channel forbids group id", &SubmitPublishingTarget{WorkspaceID: 1, Type: "channel", DestinationID: "dest", GroupID: 2}, nil, "forbidden_for_channel"},
 		{"group forbids destination", &SubmitPublishingTarget{WorkspaceID: 1, Type: "group", GroupID: 2, DestinationID: "dest"}, nil, "forbidden_for_group"},
@@ -74,6 +130,66 @@ func TestValidateSubmitJobRequestPublishingTargetRules(t *testing.T) {
 			}
 			t.Fatalf("missing issue %q in details: %#v", tc.issue, verr.Details)
 		})
+	}
+}
+
+func TestResolvePublishingTargetsResolvesUniqueNamesToOpaqueDestinations(t *testing.T) {
+	channels := []socialclient.PublishingTarget{
+		{WorkspaceID: 42, PlatformAccountID: 101, Platform: "youtube", ChannelID: "UC-101", ChannelName: "News Italy", ExternalDestinationID: "ext-101", Status: "active", Enabled: true, CanPost: true, Capabilities: socialclient.PublishingCapabilities{UploadVideo: true}},
+		{WorkspaceID: 42, PlatformAccountID: 102, Platform: "youtube", ChannelID: "UC-102", ChannelName: "History Italy", ExternalDestinationID: "ext-102", Status: "active", Enabled: true, CanPost: true, Capabilities: socialclient.PublishingCapabilities{UploadVideo: true}},
+	}
+	rows := make(map[string]*deliverystore.DeliveryDestination, len(channels))
+	statuses := make(map[string]deliverystore.DeliveryDestinationStatus, len(channels))
+	for _, channel := range channels {
+		id := targetpublishing.DestinationIDForExternal(channel.ExternalDestinationID)
+		rows[id] = &deliverystore.DeliveryDestination{DestinationID: id, Provider: targetpublishing.ProviderSocialGateway, Enabled: true, ExternalDestinationID: channel.ExternalDestinationID}
+		statuses[id] = deliverystore.DeliveryDestinationEnabled
+	}
+	h := &Handlers{
+		targetResolver: targetpublishing.NewTargetResolver(publishingTargetCatalogClient{response: &socialclient.PublishingTargetCatalogResponse{Valid: true, ResolvedTargets: channels}}, publishingTargetDestinationReader{statuses: statuses, rows: rows}),
+		socialClient:   socialclient.New(socialclient.Config{BaseURL: "http://catalog.test"}),
+		store:          &store.SQLiteStore{},
+	}
+	metadata := map[string]interface{}{"title": "Shared release", "privacy": "public"}
+	resolved, err := h.resolvePublishingTarget(context.Background(), SubmitJobRequest{
+		PublishingTargets: []SubmitPublishingTarget{
+			{WorkspaceID: 42, Type: "channel", Platform: "youtube", ChannelName: " news italy "},
+			{WorkspaceID: 42, Type: "channel", Platform: "youtube", ChannelName: "History Italy"},
+		},
+		PublicationMetadata: metadata,
+	})
+	if err != nil {
+		t.Fatalf("resolvePublishingTarget: %v", err)
+	}
+	if len(resolved.DeliveryPlan) != 2 {
+		t.Fatalf("resolved plan length=%d, want 2: %#v", len(resolved.DeliveryPlan), resolved.DeliveryPlan)
+	}
+	for i, externalID := range []string{"ext-101", "ext-102"} {
+		if got, want := resolved.DeliveryPlan[i].DestinationID, targetpublishing.DestinationIDForExternal(externalID); got != want {
+			t.Errorf("plan[%d].destination_id=%q, want %q", i, got, want)
+		}
+		if got := resolved.DeliveryPlan[i].Metadata; got == nil {
+			t.Errorf("plan[%d].metadata is nil", i)
+		}
+	}
+	if resolved.PublishingTarget != nil || len(resolved.PublishingTargets) != 0 || resolved.PublicationMetadata != nil {
+		t.Fatalf("selector leaked past resolution: %#v", resolved)
+	}
+}
+
+func TestResolvePublishingTargetsRejectsAmbiguousChannelName(t *testing.T) {
+	channels := []socialclient.PublishingTarget{
+		{WorkspaceID: 42, PlatformAccountID: 101, Platform: "youtube", ChannelID: "UC-101", ChannelName: "News", ExternalDestinationID: "ext-101", Status: "active", Enabled: true, CanPost: true, Capabilities: socialclient.PublishingCapabilities{UploadVideo: true}},
+		{WorkspaceID: 42, PlatformAccountID: 102, Platform: "youtube", ChannelID: "UC-102", ChannelName: "news", ExternalDestinationID: "ext-102", Status: "active", Enabled: true, CanPost: true, Capabilities: socialclient.PublishingCapabilities{UploadVideo: true}},
+	}
+	h := &Handlers{
+		targetResolver: targetpublishing.NewTargetResolver(publishingTargetCatalogClient{response: &socialclient.PublishingTargetCatalogResponse{Valid: true, ResolvedTargets: channels}}, publishingTargetDestinationReader{}),
+		socialClient:   socialclient.New(socialclient.Config{BaseURL: "http://catalog.test"}),
+		store:          &store.SQLiteStore{},
+	}
+	_, err := h.resolvePublishingTarget(context.Background(), SubmitJobRequest{PublishingTargets: []SubmitPublishingTarget{{WorkspaceID: 42, Type: "channel", Platform: "youtube", ChannelName: "News"}}})
+	if !errors.Is(err, targetpublishing.ErrChannelNameAmbiguous) {
+		t.Fatalf("resolve error=%v, want ErrChannelNameAmbiguous", err)
 	}
 }
 

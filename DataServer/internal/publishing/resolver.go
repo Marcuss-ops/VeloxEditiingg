@@ -41,6 +41,7 @@ var (
 	ErrDestinationDisabled      = errors.New("publishing target resolver: destination is disabled")
 	ErrGroupNotFound            = errors.New("publishing target resolver: group not found")
 	ErrGroupNotPublishable      = errors.New("publishing target resolver: group is not publishable")
+	ErrChannelNameAmbiguous     = errors.New("publishing target resolver: channel name is ambiguous")
 	ErrConflictingDuplicate     = errors.New("publishing target resolver: conflicting duplicate")
 )
 

@@ -81,6 +81,13 @@ type SubmitJobRequest struct {
 	// It is never serialized into the renderer payload: the resolver expands
 	// it into concrete DeliveryPlan entries before the canonical projection.
 	PublishingTarget *SubmitPublishingTarget `json:"publishing_target,omitempty"`
+	// PublishingTargets selects one or more channels/groups in one workspace.
+	// Names are convenience selectors; the submit boundary resolves them to
+	// authoritative opaque destination IDs before persisting the delivery plan.
+	PublishingTargets []SubmitPublishingTarget `json:"publishing_targets,omitempty"`
+	// PublicationMetadata is copied to each concrete delivery created from a
+	// publishing selector. Provider-specific fields remain opaque to Velox.
+	PublicationMetadata map[string]interface{} `json:"publication_metadata,omitempty"`
 
 	// Publications are the canonical publication intents for the
 	// rendered outputs. They are kept separate from the renderer
@@ -289,10 +296,10 @@ type SubmitVisualReplacement struct {
 }
 
 // SubmitPublishingTarget selects one concrete channel or one upstream group.
-// Channel selection uses the opaque Velox destination_id returned by the
-// publishing catalog; group selection uses the upstream group_id. The
-// workspace_id is explicit so the server can fail closed against a catalog
-// from another workspace.
+// Channels may use the opaque Velox destination_id or a unique channel_name;
+// names are resolved against the live InstaEdit catalog and never persisted.
+// Group selection uses the upstream group_id. The workspace_id is explicit
+// so the server can fail closed against a catalog from another workspace.
 //
 // Platform is opaque and provider-neutral. It is optional for channel
 // selection (derived from the destination registry) but required for group
@@ -302,6 +309,7 @@ type SubmitPublishingTarget struct {
 	WorkspaceID   int64  `json:"workspace_id"`
 	Type          string `json:"type"`
 	DestinationID string `json:"destination_id,omitempty"`
+	ChannelName   string `json:"channel_name,omitempty"`
 	GroupID       int64  `json:"group_id,omitempty"`
 	Platform      string `json:"platform,omitempty"`
 }

@@ -48,7 +48,8 @@ func BatchItemFingerprint(item SubmitJobRequest) (string, error) {
 
 func canDedupeBatchItem(item SubmitJobRequest) bool {
 	return item.RenderOnly && len(item.Publications) == 0 && len(item.DeliveryPlan) == 0 &&
-		item.PublishingTarget == nil && item.Assembly == nil && !item.RuntimeAssetsPending &&
+		item.PublishingTarget == nil && len(item.PublishingTargets) == 0 && item.PublicationMetadata == nil &&
+		item.Assembly == nil && !item.RuntimeAssetsPending &&
 		item.RuntimeFinalizeRequest == nil
 }
 

@@ -56,6 +56,7 @@ import (
 //   - QuotaMaxTotalS:     0 → cfg.M2M.MaxTotalDurationSecondsPerRequest
 type issueM2MKeyRequest struct {
 	ClientID          string   `json:"client_id"`
+	WorkspaceID       int64    `json:"workspace_id"`
 	Description       string   `json:"description"`
 	Scopes            []string `json:"scopes"`
 	RateLimitRPS      *int     `json:"rate_limit_rps"`
@@ -70,6 +71,7 @@ type issueM2MKeyRequest struct {
 // SHA-256 hash.
 type issueM2MKeyResponse struct {
 	ClientID        string    `json:"client_id"`
+	WorkspaceID     int64     `json:"workspace_id"`
 	PlaintextSecret string    `json:"plaintext_secret"` // returned ONCE
 	SecretHash      string    `json:"secret_hash"`
 	Scopes          []string  `json:"scopes"`
@@ -101,8 +103,16 @@ func validateIssueM2MKeyRequest(req *issueM2MKeyRequest) error {
 	}
 	for _, s := range req.Scopes {
 		s = strings.TrimSpace(s)
-		if s != "" && s != "jobs.submit" && s != "media.read" {
-			return errAdminBadRequest("unsupported scope: " + s + " (supported: jobs.submit, media.read)")
+		if s != "" && s != "jobs.submit" && s != "media.read" && s != "social.channels.read" {
+			return errAdminBadRequest("unsupported scope: " + s + " (supported: jobs.submit, media.read, social.channels.read)")
+		}
+	}
+	if req.WorkspaceID < 0 {
+		return errAdminBadRequest("workspace_id must be positive when supplied")
+	}
+	for _, scope := range req.Scopes {
+		if strings.TrimSpace(scope) == "social.channels.read" && req.WorkspaceID <= 0 {
+			return errAdminBadRequest("workspace_id is required for social.channels.read")
 		}
 	}
 	// Range guards: RPS+Burst non-negative; quotas non-negative.
@@ -164,6 +174,19 @@ func IssueM2MKey(st *store.SQLiteStore) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_payload", "message": err.Error()})
 			return
 		}
+		if req.WorkspaceID > 0 {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+			defer cancel()
+			var exists bool
+			if err := st.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = ?)`, req.WorkspaceID).Scan(&exists); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "store_failure", "message": "workspace validation failed"})
+				return
+			}
+			if !exists {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_payload", "message": "workspace_id does not exist"})
+				return
+			}
+		}
 		plaintext := m2mkeys.GenerateM2MSecret()
 		hash := m2mkeys.HashM2MSecret(plaintext)
 		scopes := req.Scopes
@@ -172,6 +195,7 @@ func IssueM2MKey(st *store.SQLiteStore) gin.HandlerFunc {
 		}
 		key := m2mkeys.M2MAPIKey{
 			ClientID:       req.ClientID,
+			WorkspaceID:    req.WorkspaceID,
 			SecretHash:     hash,
 			Scopes:         scopes,
 			IsActive:       true,
@@ -205,6 +229,7 @@ func IssueM2MKey(st *store.SQLiteStore) gin.HandlerFunc {
 		// their password manager without re-parsing.
 		c.JSON(http.StatusCreated, issueM2MKeyResponse{
 			ClientID:        key.ClientID,
+			WorkspaceID:     key.WorkspaceID,
 			PlaintextSecret: plaintext,
 			SecretHash:      hash,
 			Scopes:          key.Scopes,
@@ -240,6 +265,7 @@ func ListM2MKeys(st *store.SQLiteStore) gin.HandlerFunc {
 		for _, r := range rows {
 			out = append(out, gin.H{
 				"client_id":         r.ClientID,
+				"workspace_id":      r.WorkspaceID,
 				"secret_hash":       r.SecretHash,
 				"scopes":            r.Scopes,
 				"is_active":         r.IsActive,
@@ -284,6 +310,7 @@ func GetM2MKey(st *store.SQLiteStore) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, gin.H{
 			"client_id":         k.ClientID,
+			"workspace_id":      k.WorkspaceID,
 			"secret_hash":       k.SecretHash,
 			"scopes":            k.Scopes,
 			"is_active":         k.IsActive,

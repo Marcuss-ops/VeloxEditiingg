@@ -9,47 +9,28 @@ import (
 
 func validateSubmitDelivery(req SubmitJobRequest) []gin.H {
 	var details []gin.H
-	// publishing_target is an alternate server-side selector. A non-empty
-	// delivery_plan and a selector are ambiguous, so reject the combination
-	// before any catalog/store lookup. An explicitly empty delivery_plan is
-	// treated as absent for backward compatibility with clients that always
-	// serialize arrays.
+	// Selectors are an alternate server-side delivery source. Reject mixed
+	// forms before catalog/store access so a client cannot accidentally publish
+	// to both a manually supplied plan and a resolved target list.
+	selectorCount := len(req.PublishingTargets)
 	if req.PublishingTarget != nil {
-		target := req.PublishingTarget
-		path := "publishing_target"
-		if target.WorkspaceID <= 0 {
-			details = append(details, gin.H{"path": path + ".workspace_id", "issue": "must_be_positive"})
+		selectorCount++
+	}
+	if selectorCount > 1 {
+		details = append(details, gin.H{"path": "publishing_targets", "issue": "conflicts_with_publishing_target"})
+	}
+	if selectorCount > 0 {
+		if req.PublishingTarget != nil {
+			details = append(details, validatePublishingTarget(*req.PublishingTarget, "publishing_target")...)
 		}
-		targetType := strings.TrimSpace(target.Type)
-		if targetType != "channel" && targetType != "group" {
-			details = append(details, gin.H{
-				"path":    path + ".type",
-				"issue":   "unsupported_value",
-				"allowed": []string{"channel", "group"},
-			})
+		for i, target := range req.PublishingTargets {
+			details = append(details, validatePublishingTarget(target, fmt.Sprintf("publishing_targets.%d", i))...)
 		}
 		if len(req.DeliveryPlan) > 0 {
-			details = append(details, gin.H{
-				"path":  path,
-				"issue": "conflicts_with_delivery_plan",
-			})
+			details = append(details, gin.H{"path": "publishing_targets", "issue": "conflicts_with_delivery_plan"})
 		}
-		switch targetType {
-		case "channel":
-			if strings.TrimSpace(target.DestinationID) == "" {
-				details = append(details, gin.H{"path": path + ".destination_id", "issue": "required_for_channel"})
-			}
-			if target.GroupID != 0 {
-				details = append(details, gin.H{"path": path + ".group_id", "issue": "forbidden_for_channel"})
-			}
-		case "group":
-			if target.GroupID <= 0 {
-				details = append(details, gin.H{"path": path + ".group_id", "issue": "required_for_group"})
-			}
-			if strings.TrimSpace(target.DestinationID) != "" {
-				details = append(details, gin.H{"path": path + ".destination_id", "issue": "forbidden_for_group"})
-			}
-		}
+	} else if req.PublicationMetadata != nil {
+		details = append(details, gin.H{"path": "publication_metadata", "issue": "requires_publishing_target"})
 	}
 
 	// Per-delivery-plan-entry validation: destination_id non-empty
@@ -74,5 +55,49 @@ func validateSubmitDelivery(req SubmitJobRequest) []gin.H {
 		}
 	}
 
+	return details
+}
+
+func validatePublishingTarget(target SubmitPublishingTarget, path string) []gin.H {
+	var details []gin.H
+	if target.WorkspaceID <= 0 {
+		details = append(details, gin.H{"path": path + ".workspace_id", "issue": "must_be_positive"})
+	}
+	targetType := strings.TrimSpace(target.Type)
+	if targetType != "channel" && targetType != "group" {
+		details = append(details, gin.H{
+			"path":    path + ".type",
+			"issue":   "unsupported_value",
+			"allowed": []string{"channel", "group"},
+		})
+	}
+	switch targetType {
+	case "channel":
+		hasDestination := strings.TrimSpace(target.DestinationID) != ""
+		hasName := strings.TrimSpace(target.ChannelName) != ""
+		if hasDestination == hasName {
+			issue := "required_for_channel"
+			if hasDestination {
+				issue = "conflicting_channel_selectors"
+			}
+			details = append(details, gin.H{"path": path, "issue": issue})
+		}
+		if target.GroupID != 0 {
+			details = append(details, gin.H{"path": path + ".group_id", "issue": "forbidden_for_channel"})
+		}
+		if hasName && strings.TrimSpace(target.Platform) == "" {
+			details = append(details, gin.H{"path": path + ".platform", "issue": "required_for_channel_name"})
+		}
+	case "group":
+		if target.GroupID <= 0 {
+			details = append(details, gin.H{"path": path + ".group_id", "issue": "required_for_group"})
+		}
+		if strings.TrimSpace(target.DestinationID) != "" {
+			details = append(details, gin.H{"path": path + ".destination_id", "issue": "forbidden_for_group"})
+		}
+		if strings.TrimSpace(target.ChannelName) != "" {
+			details = append(details, gin.H{"path": path + ".channel_name", "issue": "forbidden_for_group"})
+		}
+	}
 	return details
 }

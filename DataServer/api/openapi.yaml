@@ -24,6 +24,30 @@ components:
             schema:
                 minLength: 1
                 type: string
+        PlatformAccountIDQuery:
+            description: Optional filter for one platform account in the workspace.
+            in: query
+            name: platform_account_id
+            required: false
+            schema:
+                minimum: 1
+                type: integer
+        PlatformQuery:
+            description: Social platform to query, such as youtube.
+            in: query
+            name: platform
+            required: true
+            schema:
+                minLength: 1
+                type: string
+        WorkspaceIDQuery:
+            description: Workspace bound to the calling M2M key.
+            in: query
+            name: workspace_id
+            required: true
+            schema:
+                minimum: 1
+                type: integer
         XRequestIDHeader:
             description: |
                 Optional client-supplied correlation ID, forwarded verbatim
@@ -305,7 +329,6 @@ components:
                     minimum: 0
                     type: integer
                 retry_budget:
-                    default: 3
                     minimum: 0
                     type: integer
             required:
@@ -531,10 +554,6 @@ components:
                             drive_file_id:
                                 maxLength: 128
                                 type: string
-                            drive_link:
-                                format: uri
-                                maxLength: 2048
-                                type: string
                             end_frame:
                                 minimum: 1
                                 type: integer
@@ -553,10 +572,6 @@ components:
                             size_bytes:
                                 minimum: 1
                                 type: integer
-                            source_uri:
-                                format: uri
-                                maxLength: 2048
-                                type: string
                             start_frame:
                                 minimum: 0
                                 type: integer
@@ -823,6 +838,99 @@ components:
                 clip_link: ClipLink
                 clip_path: ClipLink
             x-wire-format: false
+        SocialCapabilities:
+            properties:
+                publish:
+                    type: boolean
+                schedule:
+                    type: boolean
+                set_thumbnail:
+                    type: boolean
+                upload_video:
+                    type: boolean
+            type: object
+        SocialChannel:
+            properties:
+                block_reason:
+                    type: string
+                can_publish:
+                    type: boolean
+                capabilities:
+                    $ref: '#/components/schemas/SocialCapabilities'
+                channel_id:
+                    type: string
+                channel_name:
+                    minLength: 1
+                    type: string
+                destination_id:
+                    minLength: 1
+                    type: string
+                platform:
+                    minLength: 1
+                    type: string
+                platform_account_id:
+                    minimum: 1
+                    type: integer
+                status:
+                    minLength: 1
+                    type: string
+            required:
+                - capabilities
+                - channel_name
+                - platform
+                - platform_account_id
+                - status
+            type: object
+        SocialChannelsResponse:
+            properties:
+                channels:
+                    items:
+                        $ref: '#/components/schemas/SocialChannel'
+                    minItems: 0
+                    type: array
+                groups:
+                    items:
+                        $ref: '#/components/schemas/SocialGroup'
+                    minItems: 0
+                    type: array
+                platform:
+                    minLength: 1
+                    type: string
+                workspace_id:
+                    minimum: 1
+                    type: integer
+            required:
+                - channels
+                - groups
+                - platform
+                - workspace_id
+            type: object
+        SocialGroup:
+            properties:
+                block_reason:
+                    type: string
+                can_publish:
+                    type: boolean
+                group_id:
+                    minimum: 1
+                    type: integer
+                member_count:
+                    minimum: 0
+                    type: integer
+                name:
+                    minLength: 1
+                    type: string
+                publishable_member_count:
+                    minimum: 0
+                    type: integer
+                status:
+                    minLength: 1
+                    type: string
+            required:
+                - group_id
+                - name
+                - status
+            type: object
         SubmitClip:
             properties:
                 asset_id:
@@ -830,10 +938,6 @@ components:
                     type: string
                 drive_file_id:
                     maxLength: 128
-                    type: string
-                drive_link:
-                    format: uri
-                    maxLength: 2048
                     type: string
                 duration_ms:
                     minimum: 0
@@ -845,13 +949,6 @@ components:
                     maxLength: 64
                     minLength: 64
                     pattern: ^[0-9a-f]{64}$
-                    type: string
-                size_bytes:
-                    minimum: 1
-                    type: integer
-                source_uri:
-                    format: uri
-                    maxLength: 2048
                     type: string
                 start_ms:
                     minimum: 0
@@ -879,7 +976,6 @@ components:
                     minimum: 0
                     type: integer
                 retry_budget:
-                    default: 3
                     minimum: 0
                     type: integer
                 subfolder_name:
@@ -940,16 +1036,7 @@ components:
                         phase means no timing evidence was recorded; zero is
                         reserved for an explicitly measured zero-duration phase.
                     properties:
-                        leased_at:
-                            nullable: true
-                            type: string
-                        started_at:
-                            nullable: true
-                            type: string
-                        finished_at:
-                            nullable: true
-                            type: string
-                        download_ms:
+                        compose_ms:
                             format: double
                             nullable: true
                             type: number
@@ -957,7 +1044,11 @@ components:
                             format: double
                             nullable: true
                             type: number
-                        compose_ms:
+                        download_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        encode_fps:
                             format: double
                             nullable: true
                             type: number
@@ -965,19 +1056,24 @@ components:
                             format: double
                             nullable: true
                             type: number
-                        mux_ms:
-                            format: double
+                        finished_at:
                             nullable: true
-                            type: number
-                        upload_ms:
-                            format: double
-                            nullable: true
-                            type: number
+                            type: string
                         frames:
                             format: int64
                             nullable: true
                             type: integer
-                        encode_fps:
+                        leased_at:
+                            nullable: true
+                            type: string
+                        mux_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        started_at:
+                            nullable: true
+                            type: string
+                        upload_ms:
                             format: double
                             nullable: true
                             type: number
@@ -1115,10 +1211,6 @@ components:
                             drive_file_id:
                                 maxLength: 128
                                 type: string
-                            drive_link:
-                                format: uri
-                                maxLength: 2048
-                                type: string
                             end_frame:
                                 minimum: 1
                                 type: integer
@@ -1137,10 +1229,6 @@ components:
                             size_bytes:
                                 minimum: 1
                                 type: integer
-                            source_uri:
-                                format: uri
-                                maxLength: 2048
-                                type: string
                             start_frame:
                                 minimum: 0
                                 type: integer
@@ -1355,13 +1443,6 @@ components:
                 drive_file_id:
                     description: Present only after a successful Drive delivery.
                     type: string
-                finalized_at:
-                    description: |
-                        Time the runtime payload became executable after PREPARE/FINALIZE.
-                        Null for jobs that do not use split finalization.
-                    format: date-time
-                    nullable: true
-                    type: string
                 failure_code:
                     description: |
                         Worker-reported error code of the failed attempt (or
@@ -1376,6 +1457,13 @@ components:
                         `status == FAILED`.
                     example: 'velox_video_engine exited with code 1: plan segment 5 decode error'
                     type: string
+                finalized_at:
+                    description: |
+                        Time the runtime payload became executable after PREPARE/FINALIZE.
+                        Null for jobs that do not use split finalization.
+                    format: date-time
+                    nullable: true
+                    type: string
                 job_id:
                     description: Echoed from the URL path.
                     example: job_a1b2c3d4
@@ -1386,9 +1474,14 @@ components:
                         - true
                     example: true
                     type: boolean
-                sha256:
-                    description: SHA-256 of the verified primary artifact.
-                    type: string
+                queue_ms:
+                    description: |
+                        Time from job submission to worker lease for ordinary jobs,
+                        or from successful FINALIZE to worker lease for split jobs.
+                        Null when the required lifecycle boundary is unavailable.
+                    format: int64
+                    nullable: true
+                    type: integer
                 queue_telemetry:
                     description: |
                         Durable queue/prefetch/lease breakdown and per-asset
@@ -1444,10 +1537,6 @@ components:
                             description: Downloaded bytes beyond the first observed transfer for the same SHA-256.
                             format: int64
                             type: integer
-                        network_bytes_downloaded:
-                            description: Bytes actually reported as downloaded by worker progress checkpoints.
-                            format: int64
-                            type: integer
                         lease_accepted_at:
                             format: date-time
                             nullable: true
@@ -1456,6 +1545,10 @@ components:
                             format: date-time
                             nullable: true
                             type: string
+                        network_bytes_downloaded:
+                            description: Bytes actually reported as downloaded by worker progress checkpoints.
+                            format: int64
+                            type: integer
                         prefetch_completed_at:
                             format: date-time
                             nullable: true
@@ -1478,14 +1571,9 @@ components:
                                 - none
                             type: string
                     type: object
-                queue_ms:
-                    description: |
-                        Time from job submission to worker lease for ordinary jobs,
-                        or from successful FINALIZE to worker lease for split jobs.
-                        Null when the required lifecycle boundary is unavailable.
-                    format: int64
-                    nullable: true
-                    type: integer
+                sha256:
+                    description: SHA-256 of the verified primary artifact.
+                    type: string
                 status:
                     description: |
                         jobs.Status (canonical render state) when the jobs row
@@ -1521,68 +1609,6 @@ components:
                         is the sum of concurrent per-asset work and can exceed
                         `download_wall_ms`.
                     properties:
-                        leased_at:
-                            nullable: true
-                            type: string
-                        started_at:
-                            nullable: true
-                            type: string
-                        finished_at:
-                            nullable: true
-                            type: string
-                        download_ms:
-                            format: double
-                            nullable: true
-                            type: number
-                        decode_ms:
-                            format: double
-                            nullable: true
-                            type: number
-                        compose_ms:
-                            format: double
-                            nullable: true
-                            type: number
-                        encode_ms:
-                            format: double
-                            nullable: true
-                            type: number
-                        mux_ms:
-                            format: double
-                            nullable: true
-                            type: number
-                        upload_ms:
-                            format: double
-                            nullable: true
-                            type: number
-                        frames:
-                            format: int64
-                            nullable: true
-                            type: integer
-                        encode_fps:
-                            format: double
-                            nullable: true
-                            type: number
-                        wall_clock_ms:
-                            format: double
-                            nullable: true
-                            type: number
-                        waterfall:
-                            items:
-                                properties:
-                                    name:
-                                        type: string
-                                    duration_ms:
-                                        format: int64
-                                        nullable: true
-                                        type: integer
-                                    started_at:
-                                        type: string
-                                    completed_at:
-                                        type: string
-                                required:
-                                    - name
-                                type: object
-                            type: array
                         asset_preparation:
                             nullable: true
                             properties:
@@ -1594,23 +1620,23 @@ components:
                                     format: int64
                                     nullable: true
                                     type: integer
+                                cache_hit_bytes:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
                                 cache_hits:
                                     format: int64
                                     nullable: true
                                     type: integer
-                                cache_misses:
-                                    format: int64
-                                    nullable: true
-                                    type: integer
-                                ready_before_attempt:
-                                    format: int64
-                                    nullable: true
-                                    type: integer
-                                downloaded_during_attempt:
-                                    format: int64
-                                    nullable: true
-                                    type: integer
                                 cache_lookup_ms:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                cache_miss_bytes:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                cache_misses:
                                     format: int64
                                     nullable: true
                                     type: integer
@@ -1623,6 +1649,10 @@ components:
                                     format: int64
                                     nullable: true
                                     type: integer
+                                downloaded_during_attempt:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
                                 hash_verify_ms:
                                     format: int64
                                     nullable: true
@@ -1631,19 +1661,7 @@ components:
                                     format: int64
                                     nullable: true
                                     type: integer
-                                cache_hit_bytes:
-                                    format: int64
-                                    nullable: true
-                                    type: integer
-                                cache_miss_bytes:
-                                    format: int64
-                                    nullable: true
-                                    type: integer
-                                runtime_downloads:
-                                    format: int64
-                                    nullable: true
-                                    type: integer
-                                runtime_download_bytes:
+                                ready_before_attempt:
                                     format: int64
                                     nullable: true
                                     type: integer
@@ -1651,7 +1669,77 @@ components:
                                     format: int64
                                     nullable: true
                                     type: integer
+                                runtime_download_bytes:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
+                                runtime_downloads:
+                                    format: int64
+                                    nullable: true
+                                    type: integer
                             type: object
+                        compose_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        decode_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        download_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        encode_fps:
+                            format: double
+                            nullable: true
+                            type: number
+                        encode_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        finished_at:
+                            nullable: true
+                            type: string
+                        frames:
+                            format: int64
+                            nullable: true
+                            type: integer
+                        leased_at:
+                            nullable: true
+                            type: string
+                        mux_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        started_at:
+                            nullable: true
+                            type: string
+                        upload_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        wall_clock_ms:
+                            format: double
+                            nullable: true
+                            type: number
+                        waterfall:
+                            items:
+                                properties:
+                                    completed_at:
+                                        type: string
+                                    duration_ms:
+                                        format: int64
+                                        nullable: true
+                                        type: integer
+                                    name:
+                                        type: string
+                                    started_at:
+                                        type: string
+                                required:
+                                    - name
+                                type: object
+                            type: array
                     type: object
             required:
                 - ok
@@ -2152,8 +2240,7 @@ paths:
                     description: Response.
             security:
                 - bearerM2MToken: []
-                - bearerAdminToken: []
-            summary: Download a final artifact with resumable byte ranges and an X-Content-SHA256 digest. M2M callers are ownership-scoped; operator admin callers may read any job.
+            summary: Download an owned final artifact with resumable byte ranges and an X-Content-SHA256 digest.
             tags:
                 - jobs
         head:
@@ -2190,8 +2277,7 @@ paths:
                     description: Response.
             security:
                 - bearerM2MToken: []
-                - bearerAdminToken: []
-            summary: Inspect the size and digest of a job artifact before downloading. M2M callers are ownership-scoped; operator admin callers may read any job.
+            summary: Inspect the size and digest of a job artifact before downloading.
             tags:
                 - jobs
     /api/v1/jobs/{job_id}/finalize:
@@ -2421,6 +2507,63 @@ paths:
             security:
                 - bearerM2MToken: []
             summary: 'Retired: Velox does not expose the InstaEdit-owned channel catalog.'
+            tags:
+                - publishing
+    /api/v1/social/channels:
+        get:
+            operationId: listSocialChannels
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+                - $ref: '#/components/parameters/WorkspaceIDQuery'
+                - $ref: '#/components/parameters/PlatformQuery'
+                - $ref: '#/components/parameters/PlatformAccountIDQuery'
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SocialChannelsResponse'
+                    description: OK.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Bad Request.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Forbidden.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "502":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Response.
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Response.
+            security:
+                - bearerM2MToken: []
+            summary: List workspace-bound channel destinations from InstaEdit.
             tags:
                 - publishing
 security:

@@ -49,7 +49,7 @@ help:
 	@echo "  make api-docs-apply              -- regenerate + overwrite api/openapi.yaml (local publish)"
 	@echo "  make pilot                        -- full pilot pipeline (build + start + submit + work + poll)"
 	@echo "  make jobs-smoke                  -- POST + GET polling smoke for /api/v1/jobs (auto-provisions M2M key)"
-	@echo "  make publishing-flow-smoke       -- Cross-repo publishing flow smoke (Velox → InstaeditLogin catalog → /publishing/targets → /jobs → SUCCEEDED → PRIVATE_UPLOADED)"
+	@echo "  make publishing-flow-smoke       -- Cross-repo publishing flow smoke (workspace channels → /jobs → delivery status)"
 	@echo "  make video-smoke                  -- C++ RenderPlan smoke + CTest + MP4/sidecar contract"
 	@echo "  make media-smoke                  -- FFmpeg media contract smokes (audio, subtitle sync, chars, styles)"
 	@echo "  make e2e-grpc                     -- PR 3 gRPC control-plane E2E matrix (6 cases, ~90s)"
@@ -205,11 +205,10 @@ jobs-smoke:
 # Steps (mirrors docs/SOCIAL_API_MIGRATION_RUNBOOK.md §0.3 + §3):
 #   1. Self-provision an ephemeral M2M client via /api/v1/admin/m2m/keys
 #      (same pattern as jobs-smoke).
-#   2. POST /api/v1/publishing/targets — Velox forwards to the InstaeditLogin
-#      catalog and upserts delivery_destinations on the way back.
-#   3. Pick the FIRST target with can_post=true AND capabilities.upload_video=true.
-#   4. POST /api/v1/jobs with delivery_plan[0].destination_id set to the
-#      Velox-side opaque id (no channel / platform_account_id in metadata).
+#   2. GET /api/v1/social/channels — workspace-bound M2M query to InstaeditLogin.
+#   3. Pick a channel with can_publish=true AND capabilities.upload_video=true.
+#   4. POST /api/v1/jobs with publishing_targets[].channel_name; Velox resolves
+#      the unique name to the opaque destination ID before enqueue.
 #   5. Poll GET /api/v1/jobs/{id} until SUCCEEDED (exponential backoff).
 #   6. If $INSTAEDIT_BASE_URL is set, discover external_delivery_id from the
 #      polled job body and poll the InstaeditLogin delivery endpoint until

@@ -35,11 +35,13 @@ func NormalizeCatalog(req CatalogRequest, response *socialclient.PublishingTarge
 		if err != nil {
 			return nil, err
 		}
-		if previous, exists := seenExternal[channel.ExternalDestinationID]; exists {
-			if channelsEqual(previous, channel) {
-				continue
+		if channel.ExternalDestinationID != "" {
+			if previous, exists := seenExternal[channel.ExternalDestinationID]; exists {
+				if channelsEqual(previous, channel) {
+					continue
+				}
+				return nil, fmt.Errorf("%w: external_destination_id=%q", ErrConflictingDuplicate, channel.ExternalDestinationID)
 			}
-			return nil, fmt.Errorf("%w: external_destination_id=%q", ErrConflictingDuplicate, channel.ExternalDestinationID)
 		}
 		if channel.PlatformAccountID > 0 {
 			if previousExternal, exists := seenAccounts[channel.PlatformAccountID]; exists && previousExternal != channel.ExternalDestinationID {
@@ -47,7 +49,9 @@ func NormalizeCatalog(req CatalogRequest, response *socialclient.PublishingTarge
 			}
 			seenAccounts[channel.PlatformAccountID] = channel.ExternalDestinationID
 		}
-		seenExternal[channel.ExternalDestinationID] = channel
+		if channel.ExternalDestinationID != "" {
+			seenExternal[channel.ExternalDestinationID] = channel
+		}
 		out.Channels = append(out.Channels, channel)
 	}
 
@@ -86,16 +90,20 @@ func normalizeChannel(workspaceID int64, platform string, target socialclient.Pu
 		return Channel{}, fmt.Errorf("%w: channel platform mismatch", ErrCatalogInvalid)
 	}
 	externalID := strings.TrimSpace(target.ExternalDestinationID)
-	if externalID == "" {
-		return Channel{}, fmt.Errorf("%w: channel external_destination_id is empty", ErrCatalogInvalid)
+	if externalID == "" && target.CanPost {
+		return Channel{}, fmt.Errorf("%w: publishable channel external_destination_id is empty", ErrCatalogInvalid)
 	}
 	publishable := target.Enabled && target.CanPost && optionalBoolTrue(target.AccountActive) && optionalBoolTrue(target.WorkspaceBindingEnabled) && target.Capabilities.UploadVideo && strings.EqualFold(strings.TrimSpace(target.Status), "active")
 	if publishable && (target.PlatformAccountID <= 0 || strings.TrimSpace(target.ChannelID) == "" || strings.TrimSpace(target.ChannelName) == "" || strings.TrimSpace(target.Status) == "") {
 		return Channel{}, fmt.Errorf("%w: channel identity/account fields are incomplete", ErrCatalogInvalid)
 	}
+	destinationID := ""
+	if externalID != "" {
+		destinationID = DestinationIDForExternal(externalID)
+	}
 	return Channel{
 		Type:                    "channel",
-		DestinationID:           DestinationIDForExternal(externalID),
+		DestinationID:           destinationID,
 		ExternalDestinationID:   externalID,
 		WorkspaceID:             workspaceID,
 		PlatformAccountID:       target.PlatformAccountID,
@@ -167,16 +175,18 @@ func normalizeGroupMembers(workspaceID int64, members []socialclient.PublishingG
 	valid := true
 	for _, member := range sortedMembers {
 		externalID := strings.TrimSpace(member.ExternalDestinationID)
-		if member.WorkspaceID != 0 && member.WorkspaceID != workspaceID || member.PlatformAccountID <= 0 || externalID == "" {
+		if member.WorkspaceID != 0 && member.WorkspaceID != workspaceID || member.PlatformAccountID <= 0 || (member.CanPost && externalID == "") {
 			valid = false
 		}
-		if _, duplicate := seenExternal[externalID]; duplicate {
-			valid = false
+		if externalID != "" {
+			if _, duplicate := seenExternal[externalID]; duplicate {
+				valid = false
+			}
+			seenExternal[externalID] = struct{}{}
 		}
 		if _, duplicate := seenAccounts[member.PlatformAccountID]; duplicate {
 			valid = false
 		}
-		seenExternal[externalID] = struct{}{}
 		seenAccounts[member.PlatformAccountID] = struct{}{}
 		if !member.Enabled || !member.CanPost || !optionalBoolTrue(member.AccountActive) || !optionalBoolTrue(member.WorkspaceBindingEnabled) || !member.Capabilities.UploadVideo {
 			valid = false

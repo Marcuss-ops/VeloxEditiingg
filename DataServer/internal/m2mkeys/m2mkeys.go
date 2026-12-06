@@ -45,6 +45,7 @@ import (
 // hash).
 type M2MAPIKey struct {
 	ClientID       string
+	WorkspaceID    int64 // 0 means the legacy unbound/global key
 	SecretHash     string
 	Scopes         []string // parsed from the comma-separated DB column
 	IsActive       bool
@@ -103,17 +104,18 @@ func InsertM2MAPIKey(ctx context.Context, db *sql.DB, k M2MAPIKey) error {
 	}
 	_, err := db.ExecContext(ctx, `
 		INSERT INTO m2m_api_keys (
-			client_id, secret_hash, scopes, is_active, description,
+			client_id, secret_hash, scopes, is_active, description, workspace_id,
 			rate_limit_rps, rate_limit_burst,
 			quota_max_scenes, quota_max_total_secs,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
 	`,
 		strings.TrimSpace(k.ClientID),
 		strings.ToLower(strings.TrimSpace(k.SecretHash)),
 		strings.Join(k.Scopes, ","),
 		boolToInt(k.IsActive),
 		strings.TrimSpace(k.Description),
+		nullableWorkspaceID(k.WorkspaceID),
 		k.RateLimitRPS,
 		k.RateLimitBurst,
 		k.Quotas.MaxScenes,
@@ -130,7 +132,7 @@ func InsertM2MAPIKey(ctx context.Context, db *sql.DB, k M2MAPIKey) error {
 func GetM2MAPIKeyByClientID(ctx context.Context, db *sql.DB, clientID string) (*M2MAPIKey, error) {
 	row := db.QueryRowContext(ctx, `
 		SELECT
-			client_id, secret_hash, scopes, is_active, description,
+			client_id, secret_hash, scopes, is_active, description, workspace_id,
 			rate_limit_rps, rate_limit_burst,
 			quota_max_scenes, quota_max_total_secs,
 			created_at, updated_at, last_used_at
@@ -152,7 +154,7 @@ func GetActiveM2MAPIKeyBySecretHash(ctx context.Context, db *sql.DB, secretHash 
 	}
 	rows, err := db.QueryContext(ctx, `
 		SELECT
-			client_id, secret_hash, scopes, is_active, description,
+			client_id, secret_hash, scopes, is_active, description, workspace_id,
 			rate_limit_rps, rate_limit_burst,
 			quota_max_scenes, quota_max_total_secs,
 			created_at, updated_at, last_used_at
@@ -176,7 +178,7 @@ func GetActiveM2MAPIKeyBySecretHash(ctx context.Context, db *sql.DB, secretHash 
 func ListM2MAPIKeys(ctx context.Context, db *sql.DB) ([]M2MAPIKey, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT
-			client_id, secret_hash, scopes, is_active, description,
+			client_id, secret_hash, scopes, is_active, description, workspace_id,
 			rate_limit_rps, rate_limit_burst,
 			quota_max_scenes, quota_max_total_secs,
 			created_at, updated_at, last_used_at
@@ -247,13 +249,14 @@ func scanM2MAPIKey(row rowScanner) (*M2MAPIKey, error) {
 	var (
 		clientID, secretHash, scopes, description string
 		isActive                                  int
+		workspaceID                               sql.NullInt64
 		rateRPS, rateBurst, maxScenes             int
 		maxDur                                    float64
 		createdAt, updatedAt                      string
 		lastUsed                                  sql.NullTime
 	)
 	if err := row.Scan(
-		&clientID, &secretHash, &scopes, &isActive, &description,
+		&clientID, &secretHash, &scopes, &isActive, &description, &workspaceID,
 		&rateRPS, &rateBurst, &maxScenes, &maxDur,
 		&createdAt, &updatedAt, &lastUsed,
 	); err != nil {
@@ -272,6 +275,7 @@ func scanM2MAPIKey(row rowScanner) (*M2MAPIKey, error) {
 	}
 	return &M2MAPIKey{
 		ClientID:       clientID,
+		WorkspaceID:    workspaceID.Int64,
 		SecretHash:     secretHash,
 		Scopes:         splitCSV(scopes),
 		IsActive:       isActive == 1,
@@ -283,6 +287,13 @@ func scanM2MAPIKey(row rowScanner) (*M2MAPIKey, error) {
 		UpdatedAt:      updatedT,
 		LastUsedAt:     lastUsed,
 	}, nil
+}
+
+func nullableWorkspaceID(workspaceID int64) any {
+	if workspaceID <= 0 {
+		return nil
+	}
+	return workspaceID
 }
 
 func boolToInt(b bool) int {

@@ -208,6 +208,35 @@ routes:
       "401":
         $ref: "#/components/schemas/ErrorEnvelope"
 
+  - path: /api/v1/social/channels
+    method: get
+    operationId: listSocialChannels
+    tag: publishing
+    summary: "List workspace-bound channel destinations from InstaEdit."
+    security: bearerM2MToken
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+      - WorkspaceIDQuery
+      - PlatformQuery
+      - PlatformAccountIDQuery
+    requestBody: null
+    responses:
+      "200":
+        $ref: "#/components/schemas/SocialChannelsResponse"
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "403":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "502":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "503":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
   - path: /api/v1/jobs/{job_id}
     method: get
     operationId: getSubmittedJob

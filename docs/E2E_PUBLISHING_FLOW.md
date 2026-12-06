@@ -30,9 +30,9 @@ canonical publishing chain in 6 numbered phases plus cleanup:
 
 | # | Phase | Endpoint | Why |
 |---|---|---|---|
-| 1 | Auth bootstrap | `POST /api/v1/admin/m2m/keys` (Velox admin) | Mint an ephemeral M2M client with `jobs.submit` scope. Reused across all subsequent calls. `cleanup` trap DELETEs it on every exit path. |
-| 2 | Catalog discovery | `POST /api/v1/publishing/targets` (Velox M2M) | Worker asks the principal API for "what CAN I publish to in workspace X?" — picks the first entry where `can_post == true` AND `capabilities.upload_video == true`. Captures the Velox-side opaque `destination_id` and the cross-repo `external_destination_id`. |
-| 3 | Job submission | `POST /api/v1/jobs` (Velox M2M) | Submit a minimal one-clip + one-voiceover scene with `delivery_plan[0].destination_id = <velox-side id>`. The opaque id is the authoritative pick; the metadata block does NOT echo channel / platform_account_id — that would violate the contract. |
+| 1 | Auth bootstrap | `POST /api/v1/admin/m2m/keys` (Velox admin) | Mint an ephemeral M2M client bound to the workspace with `jobs.submit` and `social.channels.read` scopes. Reused across all subsequent calls. `cleanup` trap DELETEs it on every exit path. |
+| 2 | Catalog discovery | `GET /api/v1/social/channels` (Velox M2M) | Worker asks for the current channel list in its bound workspace and selects an entry where `can_publish == true` and `capabilities.upload_video == true`. |
+| 3 | Job submission | `POST /api/v1/jobs` (Velox M2M) | Submit `publishing_targets[].channel_name` plus `publication_metadata`. Velox resolves each unique name to an opaque destination ID before enqueue. |
 | 4 | Job polling | `GET /api/v1/jobs/{id}` (Velox M2M) | Exponential backoff 1s → 2s → 4s → 8s → 16s, capped at `$PUBLISHING_POLL_TIMEOUT_S` (default **300s = 5 minutes** because the canonical render + chunked upload takes real time). |
 | 5 | External-delivery discovery | best-effort body scan | The Velox job body may carry `deliveries[].remote_id` / `external_delivery_id` / `social_delivery_id` (any/all are tolerated). If absent, the script not-skips step 6; it logs and proceeds. |
 | 6 | Private-upload verification (optional) | `GET ${INSTAEDIT_BASE_URL}/api/v1/integrations/velox/deliveries/{remote_id}` (InstaEdit) | Polls until `status == "PRIVATE_UPLOADED"`. Skipped silently when `INSTAEDIT_BASE_URL` is unset. |
@@ -40,8 +40,8 @@ canonical publishing chain in 6 numbered phases plus cleanup:
 A run completes successfully (exit 0) iff:
 
 * phase 1 minted a M2M bearer and the trap will clean it up;
-* phase 2 found at least one publishable target satisfying `can_post=true && capabilities.upload_video=true`;
-* phase 3 submitted a job under that destination_id;
+* phase 2 found at least one publishable channel satisfying `can_publish=true && capabilities.upload_video=true`;
+* phase 3 submitted a job under that channel name and workspace-bound M2M identity;
 * phase 4 polled until the job reached `SUCCEEDED` (terminal) without `FAILED` / `CANCELLED` or timeout;
 * phase 5 discovered the `remote_id` AND phase 6 reached `PRIVATE_UPLOADED` UNLESS `INSTAEDIT_BASE_URL` is unset (in which case phase 6 is skipped and the smoke still exits 0).
 
@@ -62,7 +62,7 @@ a notice + proceed.
   `VELOX_ADMIN_TOKEN=…`) — the **only** secret the smoke reads directly
   with the admin scope; all downstream HTTP calls use the ephemeral M2M
   secret minted in phase 1,
-* `PUBLISHING_WORKSPACE_ID` — an integer workspace id whose catalog has
+* `PUBLISHING_WORKSPACE_ID` — an integer workspace id bound to the ephemeral M2M key whose catalog has
   at least one channel satisfying the four publish-readiness conditions:
   * workspace binding enabled,
   * platform account active (`status='active'`, `reauth_required_at IS NULL`),
@@ -146,7 +146,7 @@ re-applies cleanly).
 | 2 | Missing env or wrong flag. | Print the `FATAL:` line to find which variable / flag was wrong. |
 | 3 | `curl` could not reach `VELOX_MASTER_URL` (or `INSTAEDIT_BASE_URL` in step 6) before `-m` timeout. | Check network egress; check service health (`curl -sf ${MASTER_URL}/ready`). |
 | 4 | HTTP non-{200,202} on a Velox endpoint. | Print the response body that the smoke dumps. Common 401 ⇒ admin token rotated; 422 ⇒ contract drift on /api/v1/jobs. |
-| 5 | `/publishing/targets` did not surface a `can_post=true && capabilities.upload_video=true` entry. | Inspect the targets array. Common cause: every row is `reauth_required` (channel requires OAuth re-consent) or `external_destination.enabled=false`. Re-run the `target_resolver_publish_ready_test.go` baseline on InstaEdit side to diagnose. |
+| 5 | `/social/channels` did not surface a `can_publish=true && capabilities.upload_video=true` entry. | Inspect the channels array. Common cause: every row is `reauth_required` (channel requires OAuth re-consent), its workspace binding is disabled, or no enabled Velox destination exists. Re-run the `target_resolver_publish_ready_test.go` baseline on InstaEdit side to diagnose. |
 | 6 | HTTP 202 from `/api/v1/jobs` but `job_id` is empty. | Wire-shape drift on the jobs handler. Roll-back the recent commit touching `job_submit.go` and re-run. |
 | 7 | Job reached `FAILED` or `CANCELLED` while polling. | Print the last response body. If the job is `FAILED` with `last_error_code=DESTINATION_UNMAPPED`, the InstaEdit-side `external_destinations` row has been pruned — co-ordinate with the InstaEdit repo to seed it. |
 | 8 | Polling exhausted `PUBLISHING_POLL_TIMEOUT_S` without a terminal state. | Raise the cap (the canonical 5-minute budget covers render + upload); check the master log for the dispatched job; verify at least one worker is registered. |

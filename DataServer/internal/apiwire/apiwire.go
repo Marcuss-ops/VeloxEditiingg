@@ -239,6 +239,45 @@ type PublishingCatalogResponse struct {
 	Groups      []PublishingCatalogGroup   `json:"groups"`
 }
 
+// SocialChannelsResponse is the workspace-scoped live catalog returned by
+// GET /api/v1/social/channels. Velox publishes only its opaque destination IDs;
+// InstaEdit remains the owner of external destination IDs and OAuth state.
+type SocialChannelsResponse struct {
+	WorkspaceID int64           `json:"workspace_id" validate:"required,gte=1"`
+	Platform    string          `json:"platform" validate:"required,min=1"`
+	Channels    []SocialChannel `json:"channels" validate:"required,dive"`
+	Groups      []SocialGroup   `json:"groups" validate:"required,dive"`
+}
+
+type SocialChannel struct {
+	DestinationID     string             `json:"destination_id,omitempty" validate:"omitempty,min=1"`
+	PlatformAccountID int64              `json:"platform_account_id" validate:"required,gte=1"`
+	ChannelName       string             `json:"channel_name" validate:"required,min=1"`
+	Platform          string             `json:"platform" validate:"required,min=1"`
+	ChannelID         string             `json:"channel_id,omitempty"`
+	Status            string             `json:"status" validate:"required,min=1"`
+	CanPublish        bool               `json:"can_publish"`
+	BlockReason       string             `json:"block_reason,omitempty"`
+	Capabilities      SocialCapabilities `json:"capabilities" validate:"required"`
+}
+
+type SocialCapabilities struct {
+	UploadVideo  bool `json:"upload_video"`
+	SetThumbnail bool `json:"set_thumbnail"`
+	Publish      bool `json:"publish"`
+	Schedule     bool `json:"schedule"`
+}
+
+type SocialGroup struct {
+	GroupID                int64  `json:"group_id" validate:"required,gte=1"`
+	Name                   string `json:"name" validate:"required,min=1"`
+	MemberCount            int    `json:"member_count" validate:"gte=0"`
+	PublishableMemberCount int    `json:"publishable_member_count" validate:"gte=0"`
+	Status                 string `json:"status" validate:"required,min=1"`
+	CanPublish             bool   `json:"can_publish"`
+	BlockReason            string `json:"block_reason,omitempty"`
+}
+
 // SubmitPublication describes one concrete publication of a rendered output.
 // Publication metadata is intentionally separate from the render worker payload.
 type SubmitPublication struct {
