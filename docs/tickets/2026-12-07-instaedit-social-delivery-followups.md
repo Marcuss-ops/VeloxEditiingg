@@ -17,6 +17,40 @@ operator visibility. The rendering worker 57 is out of scope.
 - This verifies upload and YouTube state. It does not certify that every
   internal delivery ledger row reached a terminal success state.
 
+## Implementation progress — 2026-12-07
+
+The following code changes are now present on `main`:
+
+- InstaEdit `36f24acf`: save the YouTube media checkpoint with the external
+  delivery and resume publication from that checkpoint; do not send an
+  already-uploaded delivery back through artifact download.
+- InstaEdit `e9162f4b`: retry only the saved-video publication phase. The retry
+  endpoint refuses a delivery without a persisted platform media ID.
+- InstaEdit `c9e058e0`: persist effective YouTube privacy only after read-back,
+  separately from requested privacy.
+- InstaEdit `48d390c6`: park expired upload leases as
+  `upload_result_unknown` with `UPLOAD_RESULT_UNKNOWN`. They are not eligible
+  for automatic upload retry until the remote outcome is reconciled. The
+  content-pipeline response exposes the state and error code.
+- InstaEdit `ad7b44e5`: skip a redundant privacy update only when a live
+  YouTube read-back matches privacy and all non-empty requested metadata, and
+  no publish schedule needs applying.
+- InstaEdit `c7c4d599`: persist empty copyright-region lists. The scheduled
+  worker-to-Master-to-UI cycle remains to be certified.
+- Velox Master `693dfc98`: intermediate InstaEdit delivery states project as
+  `processing`; the API also returns the saved media ID and URL.
+- Velox Master `b3f04124`, `fd4a4732`, `a1a2e1b0`, and `b2348581`: persist direct
+  publication operations, expose live delivery reconciliation and verified
+  privacy, and refresh InstaEdit state before retrying. A retry requires a
+  current failed/retry-wait state plus a saved remote media ID.
+- Velox Master `d0ce8219`: validate batch response count and delivery ID
+  correlation before associating results with requested destinations.
+
+These are implementation and repository-test results. They do not prove that
+the previously observed 20 production deliveries have since converged; no
+production database or logs were queried during this follow-up. PipelineGen is
+an inactive branch and is explicitly outside this work.
+
 ## Remaining issues
 
 ### P1 — Reconcile internal delivery state with the actual YouTube result
@@ -28,15 +62,22 @@ read API normalized these to `waiting_thumbnail`. This makes job status
 misrepresent the result and risks repeating work against a video that already
 exists.
 
-- [ ] Trace state transitions from YouTube upload completion through
+- [x] Trace state transitions from YouTube upload completion through
   `external_deliveries`, `post_targets`, callback/reconciliation, and the
-  Master delivery projection.
-- [ ] Reconcile an existing YouTube video ID before retrying an upload or
-  returning a retryable failure.
+  Master delivery projection. Intermediate states now remain processing;
+  saved IDs and privacy evidence are projected.
+- [x] Never repeat an upload when the media ID was saved: retry resumes the
+  publish phase from that checkpoint.
+- [x] Park an expired upload lease with no saved ID instead of automatically
+  uploading again. The row now requires remote reconciliation.
+- [ ] Add an operator-safe reconciliation action for
+  `upload_result_unknown`; it must verify the media belongs to the intended
+  channel before attaching its ID or authorizing a new upload.
 - [ ] Make terminal API status, internal ledger status, and platform evidence
-  converge idempotently; preserve the real `platform_media_id` and URL.
+  converge idempotently for the 20 previously observed deliveries; preserve
+  the real `platform_media_id` and URL.
 - [ ] Add regression coverage for upload-success followed by metadata or
-  privacy-update failure, and for callback/reconciliation retries.
+  privacy-update failure, and for duplicate/out-of-order callbacks.
 - [ ] Confirm the per-channel Master job status reports the reconciled result
   without relying on a separate live video-list lookup.
 
@@ -73,9 +114,12 @@ effective privacy before declaring success.
   failing update; do not log OAuth tokens or full provider request secrets.
 - [ ] Check whether the update request contains fields rejected by YouTube or
   uses a stale video ID/resource shape.
-- [ ] Read back the effective privacy after update, and record success only
+- [x] Read back the effective privacy after update, and record success only
   when it matches the requested value.
-- [ ] Add focused tests for provider HTTP 400 and successful privacy read-back.
+- [x] Skip redundant updates only after read-back confirms the requested
+  privacy and metadata, with no pending schedule change.
+- [ ] Add focused tests for each provider HTTP 400 reason and live transitions
+  `private → unlisted` and `private → public` on authorized test channels.
 
 ### P2 — Keep copyright evidence durable and visible
 
@@ -119,5 +163,7 @@ full scheduled checker cycle during this run.
 ## Explicitly out of scope
 
 - No changes to the Velox Rendering Worker 57 or its rendering payload.
+- No changes to PipelineGen; that branch is inactive and not part of this
+  delivery path.
 - No social OAuth credentials or channel names are sent to the rendering
   worker.
