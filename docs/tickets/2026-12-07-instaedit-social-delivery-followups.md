@@ -125,15 +125,16 @@ and production evidence collected on 2026-12-07 are recorded below.
   and recent successful copyright checks. No second upload was performed.
 - A controlled operator retry of one rate-limited dead-letter target completed
   as `published`. The YouTube ID before and after the retry was identical, so
-  the worker resumed from the saved video and did not upload a duplicate.
-  At the 2026-12-07 12:55 UTC snapshot, the 57 private test videos comprised
-  39 published deliveries, 17 dead-letter deliveries, and one bounded retry
-  waiting on provider backoff. All 57 had distinct saved YouTube IDs and
-  persisted `clear`/`succeeded` copyright evidence with empty blocked-region
-  lists; the latest `checked_at` was 12:24 UTC. The remaining terminal errors
-  were 11 identical translation outputs, four YouTube `invalidTitle` responses,
-  and two earlier translation rate limits; the active retry was another
-  rate-limited target.
+  the worker resumed from the saved video and did not upload a duplicate. A
+  second rate-limited retry exhausted its bounded budget and returned to
+  `dead_letter`, also preserving the same video ID.
+- At the 2026-12-07 13:04 UTC snapshot, all 57 private test videos had distinct
+  saved YouTube IDs and persisted `clear`/`succeeded` copyright evidence with
+  empty blocked-region lists. The latest `checked_at` was 12:24 UTC. Delivery
+  state converged to 39 `published` and 18 `dead_letter`; there were zero
+  `retry_wait`/`retrying` targets. The 18 terminal errors were 12 identical
+  translation outputs, four YouTube `invalidTitle` responses, and two
+  translation rate limits.
   Retry pickup respects the stored counter and expired-lease recovery never
   re-uploads a video whose ID is already saved.
 - The Master-facing per-channel projection of these live states and live
@@ -176,9 +177,12 @@ exists.
   `upload_result_unknown`; it must verify the media belongs to the intended
   channel before attaching its ID. The endpoint only binds the verified
   private video and never authorizes or starts another upload.
-- [ ] Make terminal API status, internal ledger status, and platform evidence
+- [x] Make terminal API status, internal ledger status, and platform evidence
   converge idempotently for the 20 previously observed deliveries; preserve
-  the real `platform_media_id` and URL.
+  the real `platform_media_id` and URL. The live snapshot now has zero active
+  retries; all 57 test videos retain distinct platform IDs and verified
+  private privacy evidence, with matching `published` or `dead_letter` ledger
+  states.
 - [x] Add regression coverage for upload-success followed by privacy-update
   failure; the retry preserves the saved YouTube video and skips a second
   upload. The Master callback journal also deduplicates replayed event IDs and
