@@ -71,6 +71,13 @@ The following code changes are now present on `main`:
   target query and scan it into the worker model. Before this fix the worker
   always saw zero, so its configured eight-attempt retry budget did not stop
   repeated translation failures.
+- InstaEdit `d5487961`, `7afbd75b`, `fde769f2`, `bec33bf2`, and `3a3f743f`:
+  allow an explicit retry of a dead-lettered publish only when the matching
+  YouTube video ID is still checkpointed; resolve its exact post target from
+  `upload_job_id`, reset only the publish retry budget, and keep the worker
+  transition map terminal. The operator-only `dead_letter → retry_wait` edge
+  is modeled separately. A database enum constraint is respected (`dlq`, not
+  the legacy `dead_letter` target value).
 - Velox Master `693dfc98`: intermediate InstaEdit delivery states project as
   `processing`; the API also returns the saved media ID and URL.
 - Velox Master `b3f04124`, `fd4a4732`, `a1a2e1b0`, and `b2348581`: persist direct
@@ -116,12 +123,19 @@ and production evidence collected on 2026-12-07 are recorded below.
   `published`, 19 `dead_letter`/`dlq`, zero `retry_wait`, and zero `publishing`.
   All 56 still have distinct saved video IDs, effective `private` read-backs,
   and recent successful copyright checks. No second upload was performed.
-- The 19 terminal failures remain private and visible as
-  `PUBLISH_RETRIES_EXHAUSTED`. The two recovered rows failed again because the
-  metadata translator remained rate limited. Their historical per-attempt
-  causes are no longer available from the current aggregate evidence. Retry
-  pickup now respects the stored counter and recovers expired leases without
-  re-uploading a YouTube video whose ID is saved.
+- A controlled operator retry of one rate-limited dead-letter target completed
+  as `published`. The YouTube ID before and after the retry was identical, so
+  the worker resumed from the saved video and did not upload a duplicate.
+  At the 2026-12-07 12:55 UTC snapshot, the 57 private test videos comprised
+  39 published deliveries, 17 dead-letter deliveries, and one bounded retry
+  waiting on provider backoff. All 57 had distinct saved YouTube IDs and
+  persisted `clear`/`succeeded` copyright evidence with empty blocked-region
+  lists; the latest `checked_at` was 12:24 UTC. The remaining terminal errors
+  were 11 identical translation outputs, four YouTube `invalidTitle` responses,
+  and two earlier translation rate limits; the active retry was another
+  rate-limited target.
+  Retry pickup respects the stored counter and expired-lease recovery never
+  re-uploads a video whose ID is already saved.
 - The Master-facing per-channel projection of these live states and live
   `private → unlisted` / `private → public` transitions remain unverified.
 - After the above audit, a live Master direct-publish smoke selected one of
