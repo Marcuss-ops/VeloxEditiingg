@@ -56,6 +56,9 @@ The following code changes are now present on `main`:
 - InstaEdit `a6cbe942`: the workspace-bound private-video inspection API now
   returns the live copyright result with `copyright_source=youtube_live` and
   `copyright_checked_at`; the Master channel-video proxy preserves both.
+- InstaEdit `8c1e5e30`: exercise the `videos.update` payload for `unlisted` and
+  `public`, and safely capture representative YouTube HTTP 400 machine reasons
+  without returning provider messages.
 - Velox Master `693dfc98`: intermediate InstaEdit delivery states project as
   `processing`; the API also returns the saved media ID and URL.
 - Velox Master `b3f04124`, `fd4a4732`, `a1a2e1b0`, and `b2348581`: persist direct
@@ -136,14 +139,18 @@ effective privacy before declaring success.
 
 - [x] Capture the safe YouTube machine reason and `videos.update` phase in the
   delivery error; provider messages and OAuth/request secrets are discarded.
-- [ ] Check whether the update request contains fields rejected by YouTube or
-  uses a stale video ID/resource shape.
+- [x] Audit the local request shape: privacy-only updates send `part=status`;
+  metadata updates send `part=snippet,status` with a valid category ID; the
+  Phase-2 path uses the saved video ID. Focused API tests cover these shapes.
+  This does not identify the provider-side reason for the five observed 400s.
 - [x] Read back the effective privacy after update, and record success only
   when it matches the requested value.
 - [x] Skip redundant updates only after read-back confirms the requested
   privacy and metadata, with no pending schedule change.
-- [ ] Add focused tests for each provider HTTP 400 reason and live transitions
-  `private → unlisted` and `private → public` on authorized test channels.
+- [x] Add local tests for representative provider HTTP 400 reasons and the
+  `unlisted`/`public` request payloads.
+- [ ] Verify `private → unlisted` and `private → public` against authorized
+  YouTube test channels; local request tests are not live transition evidence.
 
 ### P2 — Keep copyright evidence durable and visible
 
