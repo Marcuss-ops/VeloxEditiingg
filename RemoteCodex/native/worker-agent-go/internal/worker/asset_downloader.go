@@ -37,7 +37,10 @@ func (w *Worker) downloadVeloxAssetWithMetadata(ctx context.Context, assetID, ex
 	}
 
 	jobID, role := telemetry.CacheAccessContextFromContext(ctx)
-	sourceURI := w.sourceLocator(assetID)
+	// A typed V2 resolution supplies this asset's Producer-authorized locator
+	// on its own context. Use it first so correctness never depends on the
+	// out-of-band prefetch map having won a race with task dispatch.
+	sourceURI := w.assetSourceURI(ctx, assetID)
 	cacheKey := assetref.AssetKey(assetID)
 	if expectedSHA256 == "" {
 		if remembered, ok := w.rememberedAssetIntegrity(assetID); ok {

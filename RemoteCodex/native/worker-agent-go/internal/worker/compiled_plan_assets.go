@@ -70,6 +70,7 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 	seenIdentities := make(map[string]string, len(planAssets))
 	runtimeDriveIDs := compiledRuntimeDriveFileIDs(payload["runtime_assets"])
 	runtimeDriveSources := compiledRuntimeDriveSourceURIs(payload["runtime_assets"])
+	runtimeDirectSources, runtimeInvalidDirectSources := compiledRuntimeDirectSourceURIs(payload["runtime_assets"])
 	for _, asset := range planAssets {
 		identity := compiledAssetIdentity(asset)
 		if identity == "" {
@@ -80,7 +81,11 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 		}
 		seenIdentities[identity] = asset.AssetID
 		uri := compiledAssetReference(asset)
-		sourceURL := uri
+		// sourceURL is the DIRECT transport locator pinned on this asset's
+		// resolution context, so it only ever holds a vetted HTTPS source.
+		// The internal velox-asset/velox-drive reference is a cache identity,
+		// not a fetchable URL, and pinning it broke the bridge fallback.
+		sourceURL := ""
 		driveID := strings.TrimSpace(asset.DriveFileID)
 		if driveID == "" {
 			driveID = runtimeDriveIDs[strings.TrimSpace(asset.AssetID)]
@@ -88,7 +93,8 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 		if driveID == "" {
 			driveID = runtimeDriveIDs[strings.TrimSpace(asset.AssetKey)]
 		}
-		if asset.SourceKind == "drive" || driveID != "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(asset.AssetID)), "drive:") {
+		isDriveAsset := asset.SourceKind == "drive" || driveID != "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(asset.AssetID)), "drive:")
+		if isDriveAsset {
 			if driveID == "" && strings.HasPrefix(strings.ToLower(asset.AssetID), "drive:") {
 				driveID = strings.TrimSpace(asset.AssetID[len("drive:"):])
 			}
@@ -109,7 +115,32 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 			// asset bridge. The worker must not request Drive directly without
 			// the Master-held credential.
 			w.rememberSourceLocator(identity, sourceURI)
-			sourceURL = sourceURI
+			if workerDirectSourceAllowed(sourceURI) {
+				sourceURL = sourceURI
+			}
+		} else {
+			// Prepared fragments carry their own Producer-signed HTTPS locator
+			// in the runtime manifest. Selecting it here (and later pinning it
+			// on this asset's resolution context) means a missed or reordered
+			// FutureAssetPlan cannot silently send the fragment to the Master
+			// asset bridge, which never had those local bytes.
+			sourceURI := firstNonBlank(
+				runtimeDirectSources[strings.TrimSpace(asset.AssetID)],
+				runtimeDirectSources[strings.TrimSpace(asset.AssetKey)],
+			)
+			if sourceURI == "" {
+				if invalid := firstNonBlank(
+					runtimeInvalidDirectSources[strings.TrimSpace(asset.AssetID)],
+					runtimeInvalidDirectSources[strings.TrimSpace(asset.AssetKey)],
+				); invalid != "" {
+					return nil, fmt.Errorf("compiled render plan v2: asset %q declares a non-HTTPS direct source or a host outside the worker allowlist: %q", asset.AssetID, invalid)
+				}
+			} else {
+				w.rememberSourceLocator(identity, sourceURI)
+				if workerDirectSourceAllowed(sourceURI) {
+					sourceURL = sourceURI
+				}
+			}
 		}
 		assetCacheKeys = append(assetCacheKeys, identity)
 		sourceURLs = append(sourceURLs, sourceURL)
@@ -165,8 +196,12 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 					metadata.SHA256 = asset.SHA256
 					metadata.SizeBytes = asset.SizeBytes
 				}
+				resolveAssetCtx := resolveCtx
+				if sourceURL := strings.TrimSpace(sourceURLs[index]); sourceURL != "" {
+					resolveAssetCtx = withAssetSourceURI(resolveCtx, sourceURL)
+				}
 				resolvedPath, resolveErr := w.resolveVerifiedAssetReferenceWithMetadata(
-					withCacheAccessContext(resolveCtx, "", cacheRole("assets[0].uri")),
+					withCacheAccessContext(resolveAssetCtx, "", cacheRole("assets[0].uri")),
 					reference, metadata, "assets[0].uri")
 				if resolveErr != nil {
 					errMu.Lock()
@@ -467,6 +502,62 @@ func compiledRuntimeDriveSourceURIs(raw interface{}) map[string]string {
 		}
 	}
 	return byIdentity
+}
+
+// compiledRuntimeDirectSourceURIs joins the runtime transport manifest to the
+// plan identities for every non-Drive asset. The Producer already requires an
+// HTTPS source_uri on each runtime asset; the worker must consume that field
+// per task instead of relying on a worker-wide locator map populated by an
+// out-of-band prefetch message. A locator that is present but not HTTPS is
+// reported separately so the plan resolver can fail closed instead of asking
+// the Master bridge for bytes it never had.
+func compiledRuntimeDirectSourceURIs(raw interface{}) (map[string]string, map[string]string) {
+	encoded, err := json.Marshal(raw)
+	if err != nil || len(encoded) == 0 || string(encoded) == "null" {
+		return nil, nil
+	}
+	var assets []struct {
+		AssetID     string `json:"asset_id"`
+		AssetKey    string `json:"asset_key"`
+		DriveFileID string `json:"drive_file_id"`
+		SourceURI   string `json:"source_uri"`
+		URL         string `json:"url"`
+	}
+	if err := json.Unmarshal(encoded, &assets); err != nil {
+		return nil, nil
+	}
+	valid := make(map[string]string, len(assets)*2)
+	invalid := make(map[string]string, len(assets))
+	for _, asset := range assets {
+		sourceURI := strings.TrimSpace(asset.SourceURI)
+		if sourceURI == "" {
+			sourceURI = strings.TrimSpace(asset.URL)
+		}
+		if sourceURI == "" || isDeferredDriveSourceURI(sourceURI) {
+			// Drive locators stay on the authenticated bridge path and are
+			// handled by compiledRuntimeDriveSourceURIs.
+			continue
+		}
+		identities := []string{strings.TrimSpace(asset.AssetID), strings.TrimSpace(asset.AssetKey)}
+		// The transfer policy is the sole authority for what the worker may
+		// fetch (HTTPS, port 443, exact host allowlist). A declared locator
+		// outside it is a contract violation, not a reason to fall back to the
+		// Master bridge.
+		if !workerDirectSourceAllowed(sourceURI) {
+			for _, identity := range identities {
+				if identity != "" {
+					invalid[identity] = sourceURI
+				}
+			}
+			continue
+		}
+		for _, identity := range identities {
+			if identity != "" {
+				valid[identity] = sourceURI
+			}
+		}
+	}
+	return valid, invalid
 }
 
 // compiledAssetIdentity is the one V2-to-cache identity rule. AssetKey is

@@ -245,11 +245,24 @@ func registeredBlobPresent(reader interface {
 	return true
 }
 
+// stockPoolDriveFileID unwraps the plan-level stockpool:<driveID> identity to
+// the Drive locator the bridge can actually resolve. The prefix is Producer
+// plan syntax, not part of the Drive file ID; passing it through made the
+// Master request Drive with id=stockpool%3A<file>, which is always a 404.
+func stockPoolDriveFileID(assetID string) string {
+	const prefix = "stockpool:"
+	assetID = strings.TrimSpace(assetID)
+	if len(assetID) >= len(prefix) && strings.EqualFold(assetID[:len(prefix)], prefix) {
+		return strings.TrimSpace(assetID[len(prefix):])
+	}
+	return assetID
+}
+
 // DeferredDriveReference returns the canonical resolver reference for a
 // deferred Drive file ID. Keeping this in the asset service guarantees that
 // registration and worker serving use the same source key.
 func DeferredDriveReference(fileID string) (string, error) {
-	deferred, err := assetref.NewDeferredDrive(strings.TrimSpace(fileID))
+	deferred, err := assetref.NewDeferredDrive(stockPoolDriveFileID(fileID))
 	if err != nil {
 		return "", fmt.Errorf("invalid deferred Drive asset: %w", err)
 	}
@@ -315,7 +328,7 @@ func (s *AssetService) ResolveDeferredDriveSource(ctx context.Context, fileID st
 	if s == nil || s.registry == nil {
 		return nil, fmt.Errorf("asset external source resolution unavailable")
 	}
-	deferred, err := assetref.NewDeferredDrive(strings.TrimSpace(fileID))
+	deferred, err := assetref.NewDeferredDrive(stockPoolDriveFileID(fileID))
 	if err != nil {
 		return nil, fmt.Errorf("invalid deferred Drive asset: %w", err)
 	}
