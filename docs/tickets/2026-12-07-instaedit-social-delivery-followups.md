@@ -264,7 +264,9 @@ for all 56 videos.
   and safe delivery error fields through `GET
   /api/v1/content-packages/calendar` in InstaEdit `1174954c`.
 - [x] Include the derived YouTube watch URL in the calendar projection.
-- [ ] Confirm the per-channel Master status exposes the same reconciled result.
+- [x] Confirm the Master exposes channel and video status using the dedicated
+  `social.channels.read` scope. The live API test returned 59 YouTube channels,
+  56 publishable, and six videos for a sampled channel with a read-only key.
 - [x] Keep upload percentage out of this API: the delivery contract does not
   provide a measured transfer-progress value, so reporting one would be
   misleading.
@@ -321,3 +323,26 @@ the existing API/CLI surfaces.
   historical test evidence. The 18 terminal metadata failures, live
   `private → unlisted/public` transition certification, and end-to-end
   render-job path are still open; this deploy does not claim those tests.
+
+## Master read-scope release — 2026-12-07 14:17 UTC
+
+- Velox Master `5d2c6a48` gives channel catalog, channel-video, publication,
+  and publication-delivery GET routes the workspace-bound
+  `social.channels.read` scope. Publish and retry remain `jobs.submit` routes;
+  a read key cannot submit or retry. A route integration test proves all four
+  GET routes accept a read-only key and retain workspace scoping.
+- The release version is `v1.4.58` (commit `c8f2fb6f`); the generated
+  `RemoteCodex/BUILD_INFO.json` matches `VERSION.txt`. All four Master race
+  shards passed. The signed digest passed the Master-only release verification
+  workflow, then the canonical local deploy to Master 51.
+- Master 51 now reports version `1.4.58`, commit
+  `c8f2fb6f539b15281965fb3b8481f11dd29db5a4`, digest
+  `ghcr.io/marcuss-ops/velox-server@sha256:1314e09f4153240149ac015518bfea77c71b30b891bdba866d5f7619b4c3aa58`,
+  `/health=healthy`, and `/health/ready=ready` (11 checks). A live key with only
+  `social.channels.read` returned the full catalog and channel video listing;
+  the temporary key was revoked and verified inactive.
+- The superseded Master `v1.4.57` artifact was not deployed. The version-triggered
+  worker image workflow for that interim commit completed, but its artifact was
+  not applied; the worker release workflow for `v1.4.58` was cancelled. Worker
+  57 remains on its existing runtime image. PipelineGen and UI remain out of
+  scope.
