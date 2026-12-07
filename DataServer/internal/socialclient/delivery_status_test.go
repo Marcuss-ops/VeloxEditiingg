@@ -38,6 +38,26 @@ func TestClient_GetDelivery_RejectsMissingCanonicalDeliveryID(t *testing.T) {
 	}
 }
 
+func TestClient_RetryDeliveryUsesAuthenticatedRetryRoute(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/velox/deliveries/sdel-1/retry" {
+			t.Errorf("unexpected retry request: %s %s", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer service-token" {
+			t.Errorf("authorization = %q", got)
+		}
+		_, _ = w.Write([]byte(`{"delivery_id":"sdel-1","publish_status":"processing","status":"scheduled"}`))
+	}))
+	defer server.Close()
+	got, err := New(Config{BaseURL: server.URL, APIKey: "service-token"}).RetryDelivery(context.Background(), "sdel-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DeliveryID != "sdel-1" || got.PublishStatus != "processing" {
+		t.Fatalf("retry response = %#v", got)
+	}
+}
+
 func TestDeliveryStatusResponse_DoesNotDecodeV0Aliases(t *testing.T) {
 	var got DeliveryStatusResponse
 	if err := json.Unmarshal([]byte(`{"id":"old-id","status":"published","platform_media_id":"old-media","platform_url":"https://old.example"}`), &got); err != nil {

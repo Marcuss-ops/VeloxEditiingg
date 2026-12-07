@@ -174,3 +174,55 @@ func (h *Handlers) DirectSocialPublicationDeliveries() gin.HandlerFunc {
 		c.JSON(http.StatusOK, gin.H{"publication_id": response.PublicationID, "accepted_count": response.AcceptedCount, "failed_count": response.FailedCount, "deliveries": response.Deliveries})
 	}
 }
+
+func (h *Handlers) RetryDirectSocialPublication() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		key := KeyFromContext(c)
+		if key == nil || !key.HasScope("jobs.submit") || !key.HasScope("social.channels.read") {
+			c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": "m2m_scope_rejected"})
+			return
+		}
+		if key.WorkspaceID <= 0 {
+			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "workspace_not_found"})
+			return
+		}
+		if h == nil || h.socialClient == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "social_retry_unavailable"})
+			return
+		}
+		response, err := h.getDirectPublication(c.Request.Context(), key.WorkspaceID, c.Param("publication_id"))
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "publication_lookup_failed"})
+			return
+		}
+		if response == nil {
+			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "publication_not_found"})
+			return
+		}
+		attempted := 0
+		for i := range response.Deliveries {
+			item := &response.Deliveries[i]
+			status := strings.ToLower(strings.TrimSpace(item.Status))
+			if (status != "failed" && status != "retry_wait") || strings.TrimSpace(item.SocialDeliveryID) == "" {
+				continue
+			}
+			attempted++
+			retry, retryErr := h.socialClient.RetryDelivery(c.Request.Context(), item.SocialDeliveryID)
+			if retryErr != nil {
+				item.Error = directPublishErrorCode(retryErr)
+				continue
+			}
+			item.Status = retry.PublishStatus
+			item.Error = ""
+		}
+		if attempted == 0 {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "no_retryable_deliveries", "publication_id": response.PublicationID})
+			return
+		}
+		if err := h.updateDirectPublication(c.Request.Context(), *response); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "publication_state_persistence_failed"})
+			return
+		}
+		c.JSON(http.StatusAccepted, gin.H{"ok": true, "publication_id": response.PublicationID, "attempted_count": attempted, "deliveries": response.Deliveries})
+	}
+}

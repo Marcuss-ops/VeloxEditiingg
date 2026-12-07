@@ -37,6 +37,12 @@ type DeliveryStatusResponse struct {
 	LastErrorMessage string `json:"last_error_message"`
 }
 
+type RetryDeliveryResponse struct {
+	DeliveryID    string `json:"delivery_id"`
+	PublishStatus string `json:"publish_status"`
+	Status        string `json:"status"`
+}
+
 // New builds a Client from a validated Config. If the Config has
 // BaseURL == "", New still returns a non-nil Client so the caller can
 // decide what to do at DeliverArtifact time (typically: return
@@ -175,6 +181,40 @@ func (c *Client) GetDelivery(ctx context.Context, deliveryID string) (*DeliveryS
 	}
 	if out.DeliveryID == "" {
 		return nil, fmt.Errorf("%w: response missing delivery_id", ErrPermanent)
+	}
+	return &out, nil
+}
+
+// RetryDelivery asks InstaEdit to resume a failed publish phase. InstaEdit
+// accepts this only when it has a saved platform_media_id, which prevents a
+// retry from repeating the video upload.
+func (c *Client) RetryDelivery(ctx context.Context, deliveryID string) (*RetryDeliveryResponse, error) {
+	if c == nil || c.cfg.BaseURL == "" || strings.TrimSpace(deliveryID) == "" {
+		return nil, ErrNotConfigured
+	}
+	endpoint := c.endpoint("/api/v1/velox/deliveries/" + url.PathEscape(deliveryID) + "/retry")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: build retry request: %w", ErrTransient, err)
+	}
+	if c.cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: retry request failed: %w", ErrTransient, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, classifyStatusError(resp.StatusCode, credentials.JSON(string(bytes.TrimSpace(body))), resp.Header.Get("Retry-After"))
+	}
+	var out RetryDeliveryResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("%w: decode retry response: %w", ErrTransient, err)
+	}
+	if out.DeliveryID != deliveryID {
+		return nil, fmt.Errorf("%w: retry response delivery id mismatch", ErrPermanent)
 	}
 	return &out, nil
 }
