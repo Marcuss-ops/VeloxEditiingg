@@ -90,6 +90,11 @@ and production evidence collected on 2026-12-07 are recorded below.
   The signed image was verified against the `master-image.yml` workflow and
   deployed with the canonical production script. `/health` reported healthy
   and `/health/ready` reported ready.
+- The live Master SQLite database has zero `direct_social_publications` rows.
+  The 56-video InstaEdit audit therefore has no matching Master direct-publish
+  operation to correlate with its per-channel delivery projection. The Master
+  routes and persistence are covered by repository tests, but live
+  Master-to-InstaEdit direct-publish tracking remains unverified.
 - InstaEdit commit `0aa8a384` passed `integration-fast` run `47813679005`,
   including all three Go race shards, static checks, worker tests, and database
   integration lanes. The canonical backend deploy completed on Master 51;
