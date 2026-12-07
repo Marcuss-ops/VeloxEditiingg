@@ -25,6 +25,33 @@ func TestStableDirectDeliveryID(t *testing.T) {
 	}
 }
 
+func TestDirectPublicationPersistenceIsWorkspaceScopedAndIdempotent(t *testing.T) {
+	bundle := newM2MBundle(t, m2mBundleOpts{clientID: "direct-publication-store-test", rps: 10, burst: 10})
+	defer bundle.db.Close()
+	publicationID := stableDirectPublicationID(5, "request-1")
+	response := directPublishResponse{OK: true, PublicationID: publicationID, AssetID: "asset-a", Deliveries: []directPublishDelivery{{DestinationID: "dest-a", Status: "pending"}}}
+	if err := bundle.h.persistDirectPublication(context.Background(), 5, "request-1", "hash-a", response); err != nil {
+		t.Fatalf("persist direct publication: %v", err)
+	}
+	// An exact idempotency replay is accepted and retains the same operation.
+	if err := bundle.h.persistDirectPublication(context.Background(), 5, "request-1", "hash-a", response); err != nil {
+		t.Fatalf("persist idempotent replay: %v", err)
+	}
+	if err := bundle.h.persistDirectPublication(context.Background(), 5, "request-1", "hash-b", response); !errors.Is(err, errDirectPublicationConflict) {
+		t.Fatalf("conflicting idempotency replay error = %v", err)
+	}
+	got, err := bundle.h.getDirectPublication(context.Background(), 5, publicationID)
+	if err != nil || got == nil {
+		t.Fatalf("get publication = %#v, %v", got, err)
+	}
+	if got.PublicationID != publicationID || got.AssetID != "asset-a" || len(got.Deliveries) != 1 {
+		t.Fatalf("stored publication = %#v", got)
+	}
+	if otherWorkspace, err := bundle.h.getDirectPublication(context.Background(), 6, publicationID); err != nil || otherWorkspace != nil {
+		t.Fatalf("cross-workspace lookup = %#v, %v; want not found", otherWorkspace, err)
+	}
+}
+
 func TestIsDirectMP4MetadataAcceptsCanonicalISOBMFFName(t *testing.T) {
 	if !isDirectMP4Metadata(&voiceoverassets.MediaMetadata{Container: "mov", DurationMs: 5000, VideoCodec: "h264"}) {
 		t.Fatal("canonical ffprobe container name for MP4 was rejected")

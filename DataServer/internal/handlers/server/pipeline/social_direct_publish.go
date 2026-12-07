@@ -39,6 +39,7 @@ type directPublishDelivery struct {
 
 type directPublishResponse struct {
 	OK            bool                    `json:"ok"`
+	PublicationID string                  `json:"publication_id"`
 	AssetID       string                  `json:"asset_id,omitempty"`
 	SHA256        string                  `json:"sha256,omitempty"`
 	SizeBytes     int64                   `json:"size_bytes,omitempty"`
@@ -61,7 +62,7 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 			c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": "m2m_scope_rejected", "message": "jobs.submit and social.channels.read scopes required"})
 			return
 		}
-		if h == nil || h.assetService == nil || h.socialClient == nil || h.targetResolver == nil || h.artifactBlobStore == nil {
+		if h == nil || h.store == nil || h.assetService == nil || h.socialClient == nil || h.targetResolver == nil || h.artifactBlobStore == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "direct_publish_unavailable"})
 			return
 		}
@@ -178,6 +179,7 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 			PrivacyStatus: privacyStatus,
 			Deliveries:    make([]directPublishDelivery, 0, len(resolvedTargets)),
 		}
+		response.PublicationID = stableDirectPublicationID(workspaceID, idempotencyKey)
 		batch := socialclient.DeliverArtifactBatchRequest{Deliveries: make([]socialclient.DeliverArtifactRequest, 0, len(resolvedTargets))}
 		for _, target := range resolvedTargets {
 			localID := targetpublishing.DestinationIDForExternal(target.ExternalDestinationID)
@@ -200,6 +202,19 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 			batch.Deliveries = append(batch.Deliveries, request)
 			response.Deliveries = append(response.Deliveries, directPublishDelivery{DestinationID: localID, Status: "pending"})
 		}
+		requestHash, hashErr := directPublicationRequestHash(asset.SHA256, privacyStatus, batch.Deliveries)
+		if hashErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "publication_hash_failed"})
+			return
+		}
+		if err := h.persistDirectPublication(c.Request.Context(), workspaceID, idempotencyKey, requestHash, response); err != nil {
+			if errors.Is(err, errDirectPublicationConflict) {
+				c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "idempotency_key_conflict"})
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "publication_persistence_failed"})
+			return
+		}
 		batchResult, sendErr := h.socialClient.DeliverArtifactBatch(c.Request.Context(), batch)
 		if sendErr != nil {
 			for i := range response.Deliveries {
@@ -208,6 +223,7 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 			}
 			response.FailedCount = len(response.Deliveries)
 			response.OK = false
+			_ = h.updateDirectPublication(c.Request.Context(), response)
 			c.JSON(http.StatusBadGateway, response)
 			return
 		}
@@ -218,6 +234,10 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 		}
 		response.AcceptedCount = batchResult.AcceptedCount
 		response.FailedCount = batchResult.FailedCount
+		if err := h.updateDirectPublication(c.Request.Context(), response); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "publication_state_persistence_failed", "publication_id": response.PublicationID})
+			return
+		}
 		if response.AcceptedCount == 0 {
 			response.OK = false
 			c.JSON(http.StatusUnprocessableEntity, response)

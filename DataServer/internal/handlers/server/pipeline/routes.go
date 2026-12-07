@@ -55,6 +55,8 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	r.GET("/api/v1/social/channels", m2mJobsAuth, h.PublishingChannels())
 	r.GET("/api/v1/social/channels/:destination_id/videos", m2mJobsAuth, h.PublishingChannelVideos())
 	r.POST("/api/v1/social/publish", m2mJobsAuth, h.DirectSocialPublish())
+	r.GET("/api/v1/social/publications/:publication_id", m2mJobsAuth, h.DirectSocialPublication())
+	r.GET("/api/v1/social/publications/:publication_id/deliveries", m2mJobsAuth, h.DirectSocialPublicationDeliveries())
 	// InstaEdit's delivery worker downloads creator-uploaded MP4 bytes from
 	// this service-authenticated route after the direct publish request has
 	// been accepted. It is intentionally not exposed to browser/M2M callers.
