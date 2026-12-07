@@ -124,6 +124,19 @@ and production evidence collected on 2026-12-07 are recorded below.
   re-uploading a YouTube video whose ID is saved.
 - The Master-facing per-channel projection of these live states and live
   `private → unlisted` / `private → public` transitions remain unverified.
+- After the above audit, a live Master direct-publish smoke selected one of
+  the 56 publishable destinations from the 59-channel catalog. The request was
+  accepted and persisted as one Master publication with one correlated
+  InstaEdit delivery. The Master publication and delivery read APIs converged
+  to `published`, with a saved YouTube media ID and effective privacy
+  `private`. This verifies the direct-publish tracking path for one destination;
+  it does not certify the render-job path or public/unlisted transitions. The
+  smoke created one additional private test video, beyond the original 56.
+- The 19 original dead-letter deliveries were inspected by safe error code:
+  15 failed during translation/enrichment and four received YouTube
+  `invalidTitle` responses. All retain their uploaded video IDs and remain
+  private. The title rejection cause is not yet established. These failures
+  are terminal and bounded, but are not successful publications.
 - No UI, PipelineGen, or rendering worker 57 changes were made.
 
 ## Remaining issues
