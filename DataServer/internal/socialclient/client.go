@@ -130,7 +130,12 @@ func (c *Client) DeliverArtifactBatch(ctx context.Context, req DeliverArtifactBa
 		return nil, fmt.Errorf("%w: decode batch response: %w", ErrTransient, err)
 	}
 	if len(out.Deliveries) != len(req.Deliveries) {
-		return nil, fmt.Errorf("%w: batch response item count mismatch", ErrTransient)
+		return nil, fmt.Errorf("%w: batch response item count mismatch: got %d want %d", ErrPermanent, len(out.Deliveries), len(req.Deliveries))
+	}
+	for i, item := range out.Deliveries {
+		if item.ExternalDeliveryID != req.Deliveries[i].ExternalDeliveryID {
+			return nil, fmt.Errorf("%w: batch response order/identity mismatch at index %d: got %q want %q", ErrPermanent, i, item.ExternalDeliveryID, req.Deliveries[i].ExternalDeliveryID)
+		}
 	}
 	return &out, nil
 }

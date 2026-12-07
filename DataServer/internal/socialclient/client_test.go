@@ -399,6 +399,23 @@ func TestClient_DeliverArtifactBatch(t *testing.T) {
 	}
 }
 
+func TestClient_DeliverArtifactBatchRejectsMismatchedResponseOrder(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"accepted_count":2,"failed_count":0,"deliveries":[{"external_delivery_id":"second","social_delivery_id":"s2","status":"accepted"},{"external_delivery_id":"first","social_delivery_id":"s1","status":"accepted"}]}`))
+	}))
+	defer server.Close()
+
+	client := New(Config{BaseURL: server.URL})
+	_, err := client.DeliverArtifactBatch(context.Background(), DeliverArtifactBatchRequest{Deliveries: []DeliverArtifactRequest{
+		{ExternalDeliveryID: "first", IdempotencyKey: "i1", ExternalDestinationID: "d1", Artifact: ArtifactPayload{ArtifactID: "a1", SHA256: strings.Repeat("a", 64), SizeBytes: 1, MimeType: "video/mp4", DownloadURL: "https://example.test/a1"}},
+		{ExternalDeliveryID: "second", IdempotencyKey: "i2", ExternalDestinationID: "d2", Artifact: ArtifactPayload{ArtifactID: "a2", SHA256: strings.Repeat("b", 64), SizeBytes: 1, MimeType: "video/mp4", DownloadURL: "https://example.test/a2"}},
+	}})
+	if !errors.Is(err, ErrPermanent) {
+		t.Fatalf("DeliverArtifactBatch error = %v, want permanent identity/order error", err)
+	}
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // Wire-shape assertions for DeliverArtifactRequest.
 //
