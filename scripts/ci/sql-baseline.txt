@@ -9,6 +9,7 @@
 24 DataServer/internal/artifactsstore/media_probe.go
 6 DataServer/internal/artifactsstore/sqlite_artifact_reader.go
 7 DataServer/internal/artifactsstore/sqlite_job_delivery_counter.go
+3 DataServer/internal/audit/data_layer.go
 5 DataServer/internal/deliveries/plan_resolver.go
 10 DataServer/internal/deliverystore/deliverystore.go
 8 DataServer/internal/deliverystore/destinations.go
@@ -30,6 +31,7 @@
 7 DataServer/internal/handlers/server/api/workers_read_adapters.go
 1 DataServer/internal/handlers/server/pipeline/m2m_audit.go
 1 DataServer/internal/handlers/server/pipeline/media_m2m.go
+3 DataServer/internal/handlers/server/pipeline/social_direct_publication_store.go
 18 DataServer/internal/invariants/audit.go
 15 DataServer/internal/m2mkeys/m2mkeys.go
 6 DataServer/internal/m2mkeys/m2mkeys_audit.go
