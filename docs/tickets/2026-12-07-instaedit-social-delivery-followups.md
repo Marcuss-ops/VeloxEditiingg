@@ -195,9 +195,10 @@ effective privacy before declaring success.
 ### P2 — Keep copyright evidence durable and visible
 
 The live videos endpoint reported `copyright: clear` for all 56 test videos.
-The InstaEdit persistence fix for empty copyright-region lists is committed,
-but the background copyright-check persistence path was not observed through a
-full scheduled checker cycle during this run.
+The InstaEdit persistence fix for empty copyright-region lists is committed.
+The earlier follow-up had not observed the scheduled checker persistence
+cycle; the production verification below now confirms recent persisted checks
+for all 56 videos.
 
 - [x] Add test coverage for the scheduled worker cycle and repository's empty
   PostgreSQL array binding (`checked_at` is set by the repository update).
