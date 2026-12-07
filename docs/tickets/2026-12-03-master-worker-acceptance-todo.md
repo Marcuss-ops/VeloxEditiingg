@@ -541,3 +541,36 @@ sudo sqlite3 "$DB" "SELECT state FROM jobs WHERE id='<job-id>';"
 - The live Master checks remain separate from local code acceptance; this
   checklist does not infer a production 206 or successful Drive receipt from
   local tests.
+
+## 2026-12-07 release and live status
+
+- Master 51 runs `1.4.56`, commit `71e2936bb2f42ed46c633a80039ff2f3fedef832`,
+  pinned to
+  `ghcr.io/marcuss-ops/velox-server@sha256:e4cbe03e447ec3c78600ea00cd9cb0690d07b06eefc8f61440c5230e8b5961c9`.
+  `/health` is healthy,
+  `/health/ready` is ready (11 checks), and gRPC is started on port 9000.
+- Worker `host_57_129_132_133` is CONNECTED/HEALTHY, ready, not drained, and
+  has zero active jobs/slots. Its running, target, and last successful digest
+  match `ghcr.io/marcuss-ops/velox-worker@sha256:1f39a3f52dce26e2ea9f84963db71159f99859848358e2c3d09f639fc6875c4e`.
+  Fleet drain, update, and resume operations
+  (`467c0406-3584-45cc-9012-c0b5f570ba07`,
+  `c2ca3127-1a76-4631-b6d6-81e09226ca28`,
+  `82a5327f-d096-4fcc-906b-272bddc1204a`) all succeeded. The Level-D smoke
+  `smoke-host_57_129_132_133-1796642641907062593` succeeded on 2026-12-07
+  11:24 UTC in 7,799 ms.
+- The live DB still reports 676 `QUARANTINED` assets and 1,406 rows from
+  `PRAGMA foreign_key_check`; no repair or retention policy was applied.
+  The DB volume has approximately 48 GB available. These remain maintenance
+  work requiring a source-kind disposition policy before any destructive
+  cleanup or foreign-key enforcement change.
+- `worker_asset_downloads` contains 55,706 rows; the latest fetch was
+  2026-12-07 09:09 UTC, before this deployment. Historical rows include 46
+  HTTP 206 responses (10 with `content_range` populated), but there are no
+  post-release Producer media fetches yet. Do not treat those rows as
+  post-release certification.
+- Still open for live Producer 77 workloads: post-release media
+  `Content-Range`/cold-warm evidence; sequential-language CAS reuse and
+  latency; mixed/transcode phase timing; authenticated M2M owner telemetry;
+  active-job cancellation; and GPU PREPARE/render/FINALIZE acceptance. The
+  current Master/worker release and Level-D resume smoke do not certify these
+  workload-specific behaviors.
