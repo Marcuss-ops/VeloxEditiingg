@@ -63,6 +63,14 @@ The following code changes are now present on `main`:
   through the repository handoff, including verified-clear evidence and
   non-nil empty region lists. The repository test pins PostgreSQL empty-array
   binding; a real database cycle is still open.
+- InstaEdit `2eb59e63`: persist live YouTube privacy evidence from the
+  scheduled copyright checker and reconcile an already-uploaded external
+  delivery from the verified video ID, privacy, processing, and copyright
+  result. This does not initiate another upload.
+- InstaEdit `0aa8a384`: include `post_targets.attempt_count` in the pending
+  target query and scan it into the worker model. Before this fix the worker
+  always saw zero, so its configured eight-attempt retry budget did not stop
+  repeated translation failures.
 - Velox Master `693dfc98`: intermediate InstaEdit delivery states project as
   `processing`; the API also returns the saved media ID and URL.
 - Velox Master `b3f04124`, `fd4a4732`, `a1a2e1b0`, and `b2348581`: persist direct
@@ -72,10 +80,38 @@ The following code changes are now present on `main`:
 - Velox Master `d0ce8219`: validate batch response count and delivery ID
   correlation before associating results with requested destinations.
 
-These are implementation and repository-test results. They do not prove that
-the previously observed 20 production deliveries have since converged; no
-production database or logs were queried during this follow-up. PipelineGen is
-an inactive branch and is explicitly outside this work.
+PipelineGen is inactive and explicitly outside this work. The deployed state
+and production evidence collected on 2026-12-07 are recorded below.
+
+## Production verification — 2026-12-07
+
+- Master 51 runs Velox server v1.4.56, commit `71e2936b`, pinned to
+  `ghcr.io/marcuss-ops/velox-server@sha256:e4cbe03e447ec3c78600ea00cd9cb0690d07b06eefc8f61440c5230e8b5961c9`.
+  The signed image was verified against the `master-image.yml` workflow and
+  deployed with the canonical production script. `/health` reported healthy
+  and `/health/ready` reported ready.
+- InstaEdit commit `0aa8a384` passed `integration-fast` run `47813679005`,
+  including all three Go race shards, static checks, worker tests, and database
+  integration lanes. The canonical backend deploy completed on Master 51;
+  public `/ready` and `/api/v1/health` returned 200.
+- A read-only aggregate query against the live InstaEdit database found all 56
+  test rows with a saved YouTube video ID, 56 distinct IDs, 56 effective
+  `private` read-backs, and 56 recent copyright checks with
+  `copyright_status=clear`, `copyright_processing_status=succeeded`, and no
+  blocked regions.
+- The 56 delivery ledger rows currently agree across `external_deliveries`
+  and `post_targets`: 37 `published`, 17 `dead_letter`/`dlq`, and 2
+  `retry_wait`/`publishing`. The 19 unresolved rows still have their uploaded
+  private videos; they are not being re-uploaded. The two remaining retries
+  report `METADATA_TRANSLATION_RATE_LIMITED`. The others were closed after
+  their retry budget had already grown far beyond eight before the counter-load
+  fix; their original per-attempt causes are no longer available from the
+  current aggregate evidence.
+- The retry-count fix prevents another unbounded retry cycle, but it does not
+  resolve the 19 existing translation/privacy failures. The Master-facing
+  per-channel projection of these live states and live `private → unlisted` /
+  `private → public` transitions remain unverified.
+- No UI, PipelineGen, or rendering worker 57 changes were made.
 
 ## Remaining issues
 
@@ -165,8 +201,10 @@ full scheduled checker cycle during this run.
 
 - [x] Add test coverage for the scheduled worker cycle and repository's empty
   PostgreSQL array binding (`checked_at` is set by the repository update).
-- [ ] Verify that cycle against a real database and confirm `checked_at`,
-  status, and empty blocked-region arrays survive the database constraints.
+- [x] Verify the scheduled checker result in the live database: all 56 rows
+  have a recent `checked_at`, `clear` + `succeeded` evidence, and no blocked
+  regions. The query also confirmed 56 persisted video IDs and live private
+  privacy evidence.
 - [x] Confirm the Master video-inspection response exposes the current
   copyright status and check timestamp per video, with workspace ownership
   enforced. The InstaEdit response and Master proxy are covered by focused API
