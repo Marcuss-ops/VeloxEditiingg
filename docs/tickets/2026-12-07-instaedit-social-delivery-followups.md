@@ -94,23 +94,31 @@ and production evidence collected on 2026-12-07 are recorded below.
   including all three Go race shards, static checks, worker tests, and database
   integration lanes. The canonical backend deploy completed on Master 51;
   public `/ready` and `/api/v1/health` returned 200.
+- InstaEdit commit `863e2d59` passed `integration-fast` run `47815943121`,
+  including all three race shards, static checks, worker tests, frontend checks,
+  and database integration lanes. The canonical deploy completed on Master 51;
+  `/ready` and `/api/v1/health` returned 200. At worker startup, the publisher
+  reclaimed the two expired leases whose YouTube video IDs were already
+  persisted. Expired YouTube leases without a saved video ID are now excluded
+  from automatic requeue.
 - A read-only aggregate query against the live InstaEdit database found all 56
   test rows with a saved YouTube video ID, 56 distinct IDs, 56 effective
   `private` read-backs, and 56 recent copyright checks with
   `copyright_status=clear`, `copyright_processing_status=succeeded`, and no
   blocked regions.
-- The 56 delivery ledger rows currently agree across `external_deliveries`
-  and `post_targets`: 37 `published`, 17 `dead_letter`/`dlq`, and 2
-  `retry_wait`/`publishing`. The 19 unresolved rows still have their uploaded
-  private videos; they are not being re-uploaded. The two remaining retries
-  report `METADATA_TRANSLATION_RATE_LIMITED`. The others were closed after
-  their retry budget had already grown far beyond eight before the counter-load
-  fix; their original per-attempt causes are no longer available from the
-  current aggregate evidence.
-- The retry-count fix prevents another unbounded retry cycle, but it does not
-  resolve the 19 existing translation/privacy failures. The Master-facing
-  per-channel projection of these live states and live `private → unlisted` /
-  `private → public` transitions remain unverified.
+- After the lease-recovery deploy, one read-only aggregate query confirmed the
+  56 delivery rows agree across `external_deliveries` and `post_targets`: 37
+  `published`, 19 `dead_letter`/`dlq`, zero `retry_wait`, and zero `publishing`.
+  All 56 still have distinct saved video IDs, effective `private` read-backs,
+  and recent successful copyright checks. No second upload was performed.
+- The 19 terminal failures remain private and visible as
+  `PUBLISH_RETRIES_EXHAUSTED`. The two recovered rows failed again because the
+  metadata translator remained rate limited. Their historical per-attempt
+  causes are no longer available from the current aggregate evidence. Retry
+  pickup now respects the stored counter and recovers expired leases without
+  re-uploading a YouTube video whose ID is saved.
+- The Master-facing per-channel projection of these live states and live
+  `private → unlisted` / `private → public` transitions remain unverified.
 - No UI, PipelineGen, or rendering worker 57 changes were made.
 
 ## Remaining issues
