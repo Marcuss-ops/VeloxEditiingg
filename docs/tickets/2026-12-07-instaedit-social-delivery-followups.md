@@ -165,8 +165,9 @@ full scheduled checker cycle during this run.
   /api/v1/content-packages/calendar` in InstaEdit `1174954c`.
 - [x] Include the derived YouTube watch URL in the calendar projection.
 - [ ] Confirm the per-channel Master status exposes the same reconciled result.
-- [ ] Add upload percentage only if the delivery contract provides a
-  measured progress value; do not synthesize one.
+- [x] Keep upload percentage out of this API: the delivery contract does not
+  provide a measured transfer-progress value, so reporting one would be
+  misleading.
 - [x] Enforce workspace isolation on the calendar API and account ownership on
   upload reconciliation. Runtime OAuth reconnection behavior remains to be
   verified against authorized test channels.
