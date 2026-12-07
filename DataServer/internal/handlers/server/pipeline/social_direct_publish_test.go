@@ -25,6 +25,28 @@ func TestStableDirectDeliveryID(t *testing.T) {
 	}
 }
 
+func TestDirectDeliveryCanRetryRequiresLiveFailedStateAndRemoteMediaID(t *testing.T) {
+	cases := []struct {
+		name string
+		item *directPublishDelivery
+		want bool
+	}{
+		{"failed with saved video", &directPublishDelivery{SocialDeliveryID: "sdel-1", Status: "failed", RemoteMediaID: "yt-1"}, true},
+		{"retry wait with saved video", &directPublishDelivery{SocialDeliveryID: "sdel-1", Status: "retry_wait", RemoteMediaID: "yt-1"}, true},
+		{"unknown upload without video ID", &directPublishDelivery{SocialDeliveryID: "sdel-1", Status: "retry_wait"}, false},
+		{"already processing", &directPublishDelivery{SocialDeliveryID: "sdel-1", Status: "processing", RemoteMediaID: "yt-1"}, false},
+		{"missing delivery ID", &directPublishDelivery{Status: "failed", RemoteMediaID: "yt-1"}, false},
+		{"nil delivery", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := directDeliveryCanRetry(tc.item); got != tc.want {
+				t.Fatalf("directDeliveryCanRetry() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDirectPublicationPersistenceIsWorkspaceScopedAndIdempotent(t *testing.T) {
 	bundle := newM2MBundle(t, m2mBundleOpts{clientID: "direct-publication-store-test", rps: 10, burst: 10})
 	defer bundle.db.Close()

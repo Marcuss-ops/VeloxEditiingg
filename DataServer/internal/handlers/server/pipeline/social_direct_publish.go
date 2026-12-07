@@ -34,10 +34,34 @@ type directPublishDelivery struct {
 	DestinationID    string `json:"destination_id"`
 	SocialDeliveryID string `json:"social_delivery_id,omitempty"`
 	Status           string `json:"status"`
+	RemoteMediaID    string `json:"remote_media_id,omitempty"`
 	RequestedPrivacy string `json:"requested_privacy,omitempty"`
 	EffectivePrivacy string `json:"effective_privacy,omitempty"`
 	PrivacyCheckedAt string `json:"privacy_checked_at,omitempty"`
 	Error            string `json:"error,omitempty"`
+}
+
+func projectLiveDirectDelivery(item *directPublishDelivery, status *socialclient.DeliveryStatusResponse) {
+	if item == nil || status == nil {
+		return
+	}
+	item.Status = status.PublishStatus
+	item.RemoteMediaID = status.RemoteMediaID
+	item.RequestedPrivacy = status.RequestedPrivacy
+	item.EffectivePrivacy = status.EffectivePrivacy
+	item.PrivacyCheckedAt = status.PrivacyCheckedAt
+	item.Error = status.LastErrorCode
+	if status.LastErrorMessage != "" {
+		item.Error = status.LastErrorMessage
+	}
+}
+
+func directDeliveryCanRetry(item *directPublishDelivery) bool {
+	if item == nil || strings.TrimSpace(item.SocialDeliveryID) == "" || strings.TrimSpace(item.RemoteMediaID) == "" {
+		return false
+	}
+	status := strings.ToLower(strings.TrimSpace(item.Status))
+	return status == "failed" || status == "retry_wait"
 }
 
 type directPublishResponse struct {

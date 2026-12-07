@@ -161,14 +161,7 @@ func (h *Handlers) DirectSocialPublicationDeliveries() gin.HandlerFunc {
 				// into a fabricated delivery failure.
 				continue
 			}
-			item.Status = status.PublishStatus
-			item.RequestedPrivacy = status.RequestedPrivacy
-			item.EffectivePrivacy = status.EffectivePrivacy
-			item.PrivacyCheckedAt = status.PrivacyCheckedAt
-			item.Error = status.LastErrorCode
-			if status.LastErrorMessage != "" {
-				item.Error = status.LastErrorMessage
-			}
+			projectLiveDirectDelivery(item, status)
 		}
 		if err := h.updateDirectPublication(c.Request.Context(), *response); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "publication_state_persistence_failed"})
@@ -205,8 +198,19 @@ func (h *Handlers) RetryDirectSocialPublication() gin.HandlerFunc {
 		attempted := 0
 		for i := range response.Deliveries {
 			item := &response.Deliveries[i]
-			status := strings.ToLower(strings.TrimSpace(item.Status))
-			if (status != "failed" && status != "retry_wait") || strings.TrimSpace(item.SocialDeliveryID) == "" {
+			if strings.TrimSpace(item.SocialDeliveryID) == "" {
+				continue
+			}
+			// The persisted publication response is only the acceptance-time
+			// projection. Re-read InstaEdit before retrying so a delivery that
+			// has since published is not acted on from stale state.
+			status, statusErr := h.socialClient.GetDelivery(c.Request.Context(), item.SocialDeliveryID)
+			if statusErr != nil {
+				item.Error = directPublishErrorCode(statusErr)
+				continue
+			}
+			projectLiveDirectDelivery(item, status)
+			if !directDeliveryCanRetry(item) {
 				continue
 			}
 			attempted++
@@ -218,12 +222,12 @@ func (h *Handlers) RetryDirectSocialPublication() gin.HandlerFunc {
 			item.Status = retry.PublishStatus
 			item.Error = ""
 		}
-		if attempted == 0 {
-			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "no_retryable_deliveries", "publication_id": response.PublicationID})
-			return
-		}
 		if err := h.updateDirectPublication(c.Request.Context(), *response); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "publication_state_persistence_failed"})
+			return
+		}
+		if attempted == 0 {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "no_retryable_deliveries", "publication_id": response.PublicationID, "deliveries": response.Deliveries})
 			return
 		}
 		c.JSON(http.StatusAccepted, gin.H{"ok": true, "publication_id": response.PublicationID, "attempted_count": attempted, "deliveries": response.Deliveries})
