@@ -41,6 +41,13 @@ The following code changes are now present on `main`:
   processing evidence; only report `clear` after `processingStatus=succeeded`.
   Unknown results remain eligible for a later check, with migration 139
   updating the pending-check index.
+- InstaEdit `1174954c`: add a workspace-scoped calendar read API that returns
+  scheduled package metadata, channel targets, delivery state, video ID,
+  requested/effective privacy, retry timing, and errors. Add an owner-scoped
+  recovery endpoint for `upload_result_unknown`; it reads the supplied video
+  from YouTube, checks channel ownership and private visibility, and atomically
+  binds the ID without initiating another upload. The state-machine edge is
+  operator-only and duplicate video-ID bindings are rejected.
 - Velox Master `693dfc98`: intermediate InstaEdit delivery states project as
   `processing`; the API also returns the saved media ID and URL.
 - Velox Master `b3f04124`, `fd4a4732`, `a1a2e1b0`, and `b2348581`: persist direct
@@ -74,9 +81,10 @@ exists.
   publish phase from that checkpoint.
 - [x] Park an expired upload lease with no saved ID instead of automatically
   uploading again. The row now requires remote reconciliation.
-- [ ] Add an operator-safe reconciliation action for
+- [x] Add an operator-safe reconciliation action for
   `upload_result_unknown`; it must verify the media belongs to the intended
-  channel before attaching its ID or authorizing a new upload.
+  channel before attaching its ID. The endpoint only binds the verified
+  private video and never authorizes or starts another upload.
 - [ ] Make terminal API status, internal ledger status, and platform evidence
   converge idempotently for the 20 previously observed deliveries; preserve
   the real `platform_media_id` and URL.
@@ -142,13 +150,20 @@ full scheduled checker cycle during this run.
 
 ### P2 — Expose actionable per-destination progress
 
-- [ ] Show render completion separately from each social destination's
-  uploading, retrying, published, or reconnect-required state.
-- [ ] Include the published URL/media ID and a safe last-error summary when
-  available.
+- [x] Expose scheduled content package metadata, schedule, channel targets,
+  delivery state, video ID, effective privacy, retry timing, attempt count,
+  and safe delivery error fields through `GET
+  /api/v1/content-packages/calendar` in InstaEdit `1174954c`.
+- [ ] Include the published URL in the calendar projection and confirm the
+  per-channel Master status exposes the same reconciled result.
 - [ ] Add upload percentage only if the delivery contract provides a
   measured progress value; do not synthesize one.
-- [ ] Verify workspace isolation and OAuth reconnection behavior in the UI/API.
+- [x] Enforce workspace isolation on the calendar API and account ownership on
+  upload reconciliation. Runtime OAuth reconnection behavior remains to be
+  verified against authorized test channels.
+
+No UI work is in scope. The operator reads and manages this lifecycle through
+the existing API/CLI surfaces.
 
 ## Acceptance criteria
 
