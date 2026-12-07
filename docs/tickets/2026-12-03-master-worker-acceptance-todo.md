@@ -327,11 +327,18 @@ production evidence is tracked separately.
   `edbc5f6d-11cc-41c7-93a8-19bdbe22cc72`, and resume
   `4a7c4a5b-0f04-4a54-a679-77072facfe01` all succeeded. Final worker is
   CONNECTED/HEALTHY, readiness `ok`, zero active jobs, and digest-matched.
-- [ ] Follow up the existing `main-baseline` lint failure (workflow
+- [x] Follow up the existing `main-baseline` lint failure (workflow
   `47169272078`): `golangci-lint` reported eight findings in
   `artifact_projection_test.go`, `queue_telemetry.go`, three test imports, and
   two unused helpers in `response.go`. Vet, build, and the complete DataServer
   tests passed; the new `internal/audit` package produced no lint finding.
+  Closed 2026-12-07: `buildQueueTelemetry` was split into single-purpose
+  projection steps (funlen), the ineffectual `latestPlanVersion` seed was
+  removed, the two dead `response.go` helpers were deleted, the sql.ErrNoRows
+  check uses `errors.Is`, and the goimports drift (more than the three reported
+  — the linter caps repeated issues) was formatted, including the
+  `social_direct_publication_store.go` file that landed afterwards. Local
+  `golangci-lint run` in `DataServer/` reports `0 issues`.
 - [x] Build, sign, verify, certify, and deploy the replacement-overlay audio
   fix from `25bfc37745f495d0164ad253a1917133ef57867e`. Worker image workflow
   `47308265154` passed worker race tests, image build, signing, certification,
