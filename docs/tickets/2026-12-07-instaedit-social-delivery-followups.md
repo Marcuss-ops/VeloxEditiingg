@@ -253,7 +253,7 @@ for all 56 videos.
 - [x] Confirm the Master video-inspection response exposes the current
   copyright status and check timestamp per video, with workspace ownership
   enforced. The InstaEdit response and Master proxy are covered by focused API
-  tests; scheduled-worker persistence remains an independent open item.
+  tests; the live database also confirmed persisted scheduled checks.
 - [x] Keep unknown/not-yet-checked distinct from clear; `clear` requires
   successful processing evidence, and unknown results are rechecked.
 
@@ -296,3 +296,28 @@ the existing API/CLI surfaces.
   delivery path.
 - No social OAuth credentials or channel names are sent to the rendering
   worker.
+
+## Production follow-up — 2026-12-07 13:44 UTC
+
+- InstaEdit `8486efce` fixes a second state mismatch found during a live,
+  read-only audit: eight completed Google Drive exports had a completed Drive
+  session and published post target, but their Velox `external_deliveries`
+  rows were still `downloading` and the target rows had no remote file ID.
+- The worker now persists the Drive remote file ID/URL to the delivery journal
+  before completing the target. Migration 140 backfills only rows whose
+  upload job, post target, Drive session, and remote ID already agree; it does
+  not retry or start an upload. The SQL was dry-run in a transaction first and
+  matched exactly those eight rows.
+- Commit `8486efce` passed `integration-fast` after rerunning the one DB lane
+  that initially failed while downloading a Go dependency, and passed
+  `integration-slow` and `main-baseline`. The canonical backend deploy on
+  Master 51 completed; `/ready` and `/api/v1/health` returned healthy.
+- Post-deploy database verification: `google-drive/published=8`,
+  `youtube/published=39`, `youtube/dead_letter=18`; all eight Drive delivery
+  IDs match their completed session IDs and published target IDs. No upload
+  was repeated. YouTube’s 18 dead-lettered videos remain private with their
+  existing IDs and explicit metadata/translation errors.
+- The earlier 56-video YouTube sweep and the separate Master smoke remain
+  historical test evidence. The 18 terminal metadata failures, live
+  `private → unlisted/public` transition certification, and end-to-end
+  render-job path are still open; this deploy does not claim those tests.
