@@ -48,6 +48,11 @@ The following code changes are now present on `main`:
   from YouTube, checks channel ownership and private visibility, and atomically
   binds the ID without initiating another upload. The state-machine edge is
   operator-only and duplicate video-ID bindings are rejected.
+- InstaEdit `0da14d47`: cap publish-target retries at eight attempts, close
+  both the target and external delivery as dead-letter while preserving the
+  private video ID/URL, honor NVIDIA translation `Retry-After` on HTTP 429,
+  and fail closed for empty/identical output or an unconfigured translator.
+  The calendar projection now includes the derived YouTube watch URL.
 - Velox Master `693dfc98`: intermediate InstaEdit delivery states project as
   `processing`; the API also returns the saved media ID and URL.
 - Velox Master `b3f04124`, `fd4a4732`, `a1a2e1b0`, and `b2348581`: persist direct
@@ -108,12 +113,14 @@ leave an already uploaded video in an endless retry state.
 - [ ] Validate configured translation model IDs at startup or through a
   provider health check; surface a clear configuration error for retired
   models.
-- [ ] Bound retries for HTTP 429 using `Retry-After` and avoid retrying
-  unchanged/empty translations indefinitely.
-- [ ] Define whether failed translation falls back to original metadata, and
-  persist that decision in delivery status and diagnostics.
-- [ ] Add tests for empty, identical, rate-limited, and unavailable-model
-  responses.
+- [x] Bound retries for HTTP 429 using `Retry-After`; unchanged, empty, or
+  provider failures cannot retry indefinitely (the target reaches dead-letter
+  after eight attempts, while the video stays private).
+- [x] Choose the fail-closed policy: do not fall back to source-language
+  metadata when channel translation is enabled. Keep the uploaded video
+  private and expose the translation failure through the delivery error.
+- [x] Add unit coverage for empty, identical, rate-limited, unconfigured, and
+  unavailable-model responses.
 
 ### P1 — Diagnose YouTube privacy update HTTP 400
 
@@ -122,8 +129,8 @@ returned HTTP 400. The live video audit showed the tested videos as private,
 but the delivery path must explain the provider rejection and verify the
 effective privacy before declaring success.
 
-- [ ] Capture a safely redacted YouTube error reason and request phase for the
-  failing update; do not log OAuth tokens or full provider request secrets.
+- [x] Capture the safe YouTube machine reason and `videos.update` phase in the
+  delivery error; provider messages and OAuth/request secrets are discarded.
 - [ ] Check whether the update request contains fields rejected by YouTube or
   uses a stale video ID/resource shape.
 - [x] Read back the effective privacy after update, and record success only
@@ -154,8 +161,8 @@ full scheduled checker cycle during this run.
   delivery state, video ID, effective privacy, retry timing, attempt count,
   and safe delivery error fields through `GET
   /api/v1/content-packages/calendar` in InstaEdit `1174954c`.
-- [ ] Include the published URL in the calendar projection and confirm the
-  per-channel Master status exposes the same reconciled result.
+- [x] Include the derived YouTube watch URL in the calendar projection.
+- [ ] Confirm the per-channel Master status exposes the same reconciled result.
 - [ ] Add upload percentage only if the delivery contract provides a
   measured progress value; do not synthesize one.
 - [x] Enforce workspace isolation on the calendar API and account ownership on
