@@ -354,6 +354,141 @@ production evidence is tracked separately.
   Level-D smoke. Final inspect reports CONNECTED/HEALTHY, 0 active jobs, and
   the target digest matched.
 
+## Blocchi live — comandi per chiudere (2026-12-07)
+
+Le voci `- [ ]` qui sopra restano aperte perché richiedono il Master 51, un
+worker GPU della flotta o il credential M2M del Producer. Da questa macchina
+non sono raggiungibili: `ssh root@51.83.0.1` va in timeout e nessun worker è
+indirizzabile. **Nessun comando di questa sezione è stato eseguito e nessuna
+delle voci è stata simulata.** Il lavoro eseguibile nel repository è invece
+chiuso (lint `main-baseline` a `0 issues`, ticket `#26`/`#03`, `#21`
+Chronon3d con 10/10 casi CLI verdi).
+
+### 1. Inventario DB sul Master 51 — artefatti `QUARANTINED` e violazioni FK
+
+Da eseguire **sul** Master 51 (il percorso canonico è `--local`, non `ssh`):
+
+```bash
+# Percorso del DB effettivamente in uso (systemd è la source of truth).
+DB=$(sudo grep -oP '^VELOX_DB_PATH=\K.*' /etc/velox-server.env)
+echo "$DB"
+
+# Fotografia degli stati: qui si contano i QUARANTINED.
+sudo sqlite3 "$DB" "SELECT status, COUNT(*) FROM artifacts GROUP BY status ORDER BY 2 DESC;"
+
+# Violazioni di integrità referenziale (la cifra 1.406 veniva da qui).
+sudo sqlite3 "$DB" "PRAGMA foreign_keys;"
+sudo sqlite3 "$DB" "PRAGMA foreign_key_check;" > /tmp/velox-fk-check.txt
+wc -l < /tmp/velox-fk-check.txt && head -20 /tmp/velox-fk-check.txt
+
+# Perché sono in quarantena: l'evento che le ha messe lì, non solo lo stato.
+sudo sqlite3 -header -column "$DB" \
+  "SELECT created_at, aggregate_id FROM outbox_events
+    WHERE aggregate_type='artifact' AND event_type='ARTIFACT_QUARANTINED'
+    ORDER BY created_at DESC LIMIT 20;"
+```
+
+Attenzione: `PRAGMA foreign_keys` a `0` rende il check una fotografia, non un
+gate. Accendere il PRAGMA con 1.406 violazioni fa fallire l'avvio del Master,
+quindi la decisione (backfill o quarantena esplicita delle righe orfane) va
+presa prima, non dopo.
+
+### 2. Coppia cold/warm `Content-Range` per i fetch media
+
+```bash
+# SUL Master 51: stato/header della stessa risorsa, fredda e calda.
+JOB=<job-id-con-artefatto-locale>
+ART=$(sudo sqlite3 "$DB" "SELECT id FROM artifacts WHERE job_id='$JOB' AND status='READY' LIMIT 1;")
+for i in 1 2; do
+  curl -sS -o /dev/null -D - -H "Authorization: Bearer $OPERATOR_TOKEN" \
+    -H 'Range: bytes=0-0' "http://127.0.0.1:${VELOX_MASTER_PORT:-8000}/api/v1/artifacts/$ART/content" \
+    | grep -iE '^(HTTP/|content-range|content-length|accept-ranges|etag)'
+done
+# Poi la stessa coppia DAL Producer (egress 77.93.152.122) sull'host pubblico.
+```
+
+Da registrare: payload del job, byte totali, i due `Content-Range`, i tempi.
+Le metriche Master non contengono gli header dell'object store: la prova è
+solo questa risposta HTTP.
+
+### 3. Job misto/transcode — metriche di fase
+
+```bash
+# Dopo un job reale misto, dal DB del Master (una riga per fase eseguita):
+sudo sqlite3 -header -column "$DB" \
+  "SELECT t.phase, t.duration_ms
+     FROM task_phase_timings t JOIN task_attempts a ON a.id = t.attempt_id
+    WHERE a.task_id='<task-id>' AND t.phase IN
+          ('decode','compose','encode','mux','upload')
+    ORDER BY t.phase;"
+
+# frames / encode_fps stanno nel report durevole dell'attempt:
+sudo sqlite3 -header -column "$DB" \
+  "SELECT debug_json FROM task_attempt_metrics WHERE attempt_id='<attempt-id>';"
+```
+
+Atteso: una riga per fase eseguita, con `frames`/`encode_fps` nel JSON del
+report. Una fase saltata deve essere assente, non zero. Se uno dei nomi di
+fase non compare, il worker non la sta emettendo: è esattamente il difetto che
+la voce vuole dimostrare assente.
+
+### 4. Cancellazione di un job attivo
+
+```bash
+JOB=<job-id-running>
+curl -sS -X POST -H "Authorization: Bearer $OPERATOR_TOKEN" \
+  "http://127.0.0.1:${VELOX_MASTER_PORT:-8000}/api/v1/jobs/$JOB/cancel"
+# SUL WORKER che lo possiede:
+systemctl status velox-worker --no-pager | head -20
+pgrep -af 'ffmpeg|velox-worker' || echo 'nessun processo residuo'
+```
+
+La prova è tripla: il task esce, il worker riporta CANCELLED, nessun processo
+FFmpeg resta vivo.
+
+### 5. Riuso CAS ≥95% e ≤3m30s per lingua
+
+Due job sequenziali della stessa lingua, poi:
+
+```bash
+for JOB in <job-1> <job-2>; do
+  sudo sqlite3 -header -column "$DB" \
+    "SELECT COUNT(*) AS assets,
+            SUM(CASE WHEN cache_hit=1 THEN 1 ELSE 0 END) AS hits
+       FROM worker_asset_downloads
+      WHERE task_id IN (SELECT id FROM tasks WHERE job_id='$JOB');"
+done
+```
+
+Il riuso è `hits / assets` per il secondo job; il tempo per lingua è la durata
+del job nella `jobs` (`completed_at - created_at`). I byte riusati, se servono,
+sono in `task_attempt_metrics.bytes_from_local_cache`.
+
+### 6. `GET /api/v1/jobs/{id}` con il credential M2M del Producer
+
+Il credential non è installato su Master 51. Va creato/rifiutato dal Producer,
+non sostituito con l'admin token e senza indebolire il controllo di ownership:
+
+```bash
+curl -sS -H "Authorization: Bearer $PRODUCER_M2M_TOKEN" \
+  "http://127.0.0.1:${VELOX_MASTER_PORT:-8000}/api/v1/jobs/<job-id>" \
+  | jq '{worker_timing.waterfall, worker_timing.asset_preparation}'
+# Controllo negativo: lo stesso job con un altro owner deve dare 404/403.
+```
+
+### 7. Certificazione GPU PREPARE → render overlay → FINALIZE
+
+Serve un worker con GPU: non c'è un percorso CPU equivalente.
+
+```bash
+refactored/scripts/with-velox-auth bash -c '
+curl -sS "${VELOX_BASE_URL}/api/script/preflight" ...
+'
+velox scripts/submit-and-poll.sh <payload.json> <project> <idempotency-key>
+# Dal Master, durante il run:
+sudo sqlite3 "$DB" "SELECT state FROM jobs WHERE id='<job-id>';"
+```
+
 ## Evidence notes
 
 - Full gate output: `/tmp/velox-pre-removal-verify.txt` (`OVERALL_RC=0`).
