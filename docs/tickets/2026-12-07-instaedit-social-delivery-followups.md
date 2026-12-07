@@ -53,6 +53,9 @@ The following code changes are now present on `main`:
   private video ID/URL, honor NVIDIA translation `Retry-After` on HTTP 429,
   and fail closed for empty/identical output or an unconfigured translator.
   The calendar projection now includes the derived YouTube watch URL.
+- InstaEdit `a6cbe942`: the workspace-bound private-video inspection API now
+  returns the live copyright result with `copyright_source=youtube_live` and
+  `copyright_checked_at`; the Master channel-video proxy preserves both.
 - Velox Master `693dfc98`: intermediate InstaEdit delivery states project as
   `processing`; the API also returns the saved media ID and URL.
 - Velox Master `b3f04124`, `fd4a4732`, `a1a2e1b0`, and `b2348581`: persist direct
@@ -151,9 +154,10 @@ full scheduled checker cycle during this run.
 
 - [ ] Verify a scheduled copyright-check cycle persists `checked_at`, status,
   and empty blocked-region arrays without a database constraint error.
-- [ ] Confirm the Master video-inspection response exposes the current
+- [x] Confirm the Master video-inspection response exposes the current
   copyright status and check timestamp per video, with workspace ownership
-  enforced.
+  enforced. The InstaEdit response and Master proxy are covered by focused API
+  tests; scheduled-worker persistence remains an independent open item.
 - [x] Keep unknown/not-yet-checked distinct from clear; `clear` requires
   successful processing evidence, and unknown results are rechecked.
 

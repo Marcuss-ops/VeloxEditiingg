@@ -90,7 +90,7 @@ func TestPublishingChannelVideosProxiesWorkspaceScopedPrivateVideoInventory(t *t
 			t.Errorf("unexpected upstream authorization")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"workspace_id":42,"items":[{"id":"video1","privacy":"private","copyright":{"status":"clear"}}]}`))
+		_, _ = w.Write([]byte(`{"workspace_id":42,"items":[{"id":"video1","privacy":"private","copyright":{"status":"clear"},"copyright_source":"youtube_live","copyright_checked_at":"2026-12-07T12:00:00Z"}]}`))
 	}))
 	defer upstream.Close()
 	h := &Handlers{socialClient: socialclient.New(socialclient.Config{BaseURL: upstream.URL, APIKey: "service-token"})}
@@ -100,7 +100,7 @@ func TestPublishingChannelVideosProxiesWorkspaceScopedPrivateVideoInventory(t *t
 	ctx.Params = gin.Params{{Key: "destination_id", Value: "instaedit_extdst_1"}}
 	ctx.Set(m2mCtxKeyM2MKey, &m2mkeys.M2MAPIKey{WorkspaceID: 42, Scopes: []string{"social.channels.read"}})
 	h.PublishingChannelVideos()(ctx)
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"status":"clear"`) {
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"status":"clear"`) || !strings.Contains(recorder.Body.String(), `"copyright_source":"youtube_live"`) || !strings.Contains(recorder.Body.String(), `"copyright_checked_at":"2026-12-07T12:00:00Z"`) {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 }
