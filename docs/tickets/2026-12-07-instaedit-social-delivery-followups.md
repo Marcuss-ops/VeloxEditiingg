@@ -59,6 +59,10 @@ The following code changes are now present on `main`:
 - InstaEdit `8c1e5e30`: exercise the `videos.update` payload for `unlisted` and
   `public`, and safely capture representative YouTube HTTP 400 machine reasons
   without returning provider messages.
+- InstaEdit `8a0a94ec`: cover the copyright worker's scheduled initial cycle
+  through the repository handoff, including verified-clear evidence and
+  non-nil empty region lists. The repository test pins PostgreSQL empty-array
+  binding; a real database cycle is still open.
 - Velox Master `693dfc98`: intermediate InstaEdit delivery states project as
   `processing`; the API also returns the saved media ID and URL.
 - Velox Master `b3f04124`, `fd4a4732`, `a1a2e1b0`, and `b2348581`: persist direct
@@ -159,8 +163,10 @@ The InstaEdit persistence fix for empty copyright-region lists is committed,
 but the background copyright-check persistence path was not observed through a
 full scheduled checker cycle during this run.
 
-- [ ] Verify a scheduled copyright-check cycle persists `checked_at`, status,
-  and empty blocked-region arrays without a database constraint error.
+- [x] Add test coverage for the scheduled worker cycle and repository's empty
+  PostgreSQL array binding (`checked_at` is set by the repository update).
+- [ ] Verify that cycle against a real database and confirm `checked_at`,
+  status, and empty blocked-region arrays survive the database constraints.
 - [x] Confirm the Master video-inspection response exposes the current
   copyright status and check timestamp per video, with workspace ownership
   enforced. The InstaEdit response and Master proxy are covered by focused API
