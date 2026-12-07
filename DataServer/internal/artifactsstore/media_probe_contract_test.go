@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
 	"velox-server/internal/deliveries"
+
+	_ "github.com/mattn/go-sqlite3"
 )
 
 func mediaProbeContractDB(t *testing.T, requestJSON string) *sql.DB {

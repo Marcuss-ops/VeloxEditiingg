@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -45,7 +46,7 @@ func TestPrimaryReadyArtifactSelectionIsStableBeyondReadLimits(t *testing.T) {
 	if err != nil || selected == nil || selected.ID != "final" {
 		t.Fatalf("selected=%+v err=%v, want final", selected, err)
 	}
-	if _, err := db.GetPrimaryReadyArtifactForClient(ctx, "job-output", "other-client"); err != sql.ErrNoRows {
+	if _, err := db.GetPrimaryReadyArtifactForClient(ctx, "job-output", "other-client"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("cross-client lookup err=%v, want sql.ErrNoRows", err)
 	}
 }

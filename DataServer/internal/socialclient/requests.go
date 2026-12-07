@@ -107,7 +107,7 @@ type DeliverArtifactBatchItem struct {
 }
 
 type DeliverArtifactBatchResponse struct {
-	AcceptedCount int                         `json:"accepted_count"`
-	FailedCount   int                         `json:"failed_count"`
+	AcceptedCount int                        `json:"accepted_count"`
+	FailedCount   int                        `json:"failed_count"`
 	Deliveries    []DeliverArtifactBatchItem `json:"deliveries"`
 }

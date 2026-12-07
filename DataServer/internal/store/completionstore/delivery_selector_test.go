@@ -5,9 +5,10 @@ import (
 	"database/sql"
 	"testing"
 
-	_ "github.com/mattn/go-sqlite3"
 	"velox-server/internal/deliverycontract"
 	"velox-server/internal/storecore"
+
+	_ "github.com/mattn/go-sqlite3"
 )
 
 type completionPlanResolverStub struct{}

@@ -5,8 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	targetpublishing "velox-server/internal/publishing"
+
+	"github.com/gin-gonic/gin"
 )
 
 // PublishingChannelVideos proxies the private-video/copyright view for one
