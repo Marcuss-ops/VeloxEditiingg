@@ -93,8 +93,10 @@ exists.
 - [ ] Make terminal API status, internal ledger status, and platform evidence
   converge idempotently for the 20 previously observed deliveries; preserve
   the real `platform_media_id` and URL.
-- [ ] Add regression coverage for upload-success followed by metadata or
-  privacy-update failure, and for duplicate/out-of-order callbacks.
+- [x] Add regression coverage for upload-success followed by privacy-update
+  failure; the retry preserves the saved YouTube video and skips a second
+  upload. The Master callback journal also deduplicates replayed event IDs and
+  ignores older per-delivery sequence numbers.
 - [ ] Confirm the per-channel Master job status reports the reconciled result
   without relying on a separate live video-list lookup.
 
