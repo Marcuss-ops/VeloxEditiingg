@@ -105,7 +105,7 @@ func (h *Handlers) getDirectPublication(ctx context.Context, workspaceID int64, 
 func (h *Handlers) DirectSocialPublication() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		key := KeyFromContext(c)
-		if key == nil || !key.HasScope("jobs.submit") || !key.HasScope("social.channels.read") {
+		if key == nil || !key.HasScope("social.channels.read") {
 			c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": "m2m_scope_rejected"})
 			return
 		}
@@ -129,7 +129,7 @@ func (h *Handlers) DirectSocialPublication() gin.HandlerFunc {
 func (h *Handlers) DirectSocialPublicationDeliveries() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		key := KeyFromContext(c)
-		if key == nil || !key.HasScope("jobs.submit") || !key.HasScope("social.channels.read") {
+		if key == nil || !key.HasScope("social.channels.read") {
 			c.JSON(http.StatusForbidden, gin.H{"ok": false, "error": "m2m_scope_rejected"})
 			return
 		}
