@@ -37,6 +37,10 @@ The following code changes are now present on `main`:
   no publish schedule needs applying.
 - InstaEdit `c7c4d599`: persist empty copyright-region lists. The scheduled
   worker-to-Master-to-UI cycle remains to be certified.
+- InstaEdit `748f87d3`: report copyright as `unknown` when YouTube omits
+  processing evidence; only report `clear` after `processingStatus=succeeded`.
+  Unknown results remain eligible for a later check, with migration 139
+  updating the pending-check index.
 - Velox Master `693dfc98`: intermediate InstaEdit delivery states project as
   `processing`; the API also returns the saved media ID and URL.
 - Velox Master `b3f04124`, `fd4a4732`, `a1a2e1b0`, and `b2348581`: persist direct
@@ -133,8 +137,8 @@ full scheduled checker cycle during this run.
 - [ ] Confirm the Master video-inspection response exposes the current
   copyright status and check timestamp per video, with workspace ownership
   enforced.
-- [ ] Keep unknown/not-yet-checked distinct from clear; do not infer clear
-  solely from a missing row.
+- [x] Keep unknown/not-yet-checked distinct from clear; `clear` requires
+  successful processing evidence, and unknown results are rechecked.
 
 ### P2 — Expose actionable per-destination progress
 
