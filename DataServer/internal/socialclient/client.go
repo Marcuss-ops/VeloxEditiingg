@@ -33,6 +33,9 @@ type DeliveryStatusResponse struct {
 	PublishStatus    string `json:"publish_status"`
 	ThumbnailStatus  string `json:"thumbnail_status"`
 	RemoteMediaID    string `json:"remote_media_id"`
+	RequestedPrivacy string `json:"requested_privacy"`
+	EffectivePrivacy string `json:"effective_privacy"`
+	PrivacyCheckedAt string `json:"privacy_checked_at"`
 	LastErrorCode    string `json:"last_error_code"`
 	LastErrorMessage string `json:"last_error_message"`
 }

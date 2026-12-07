@@ -162,6 +162,9 @@ func (h *Handlers) DirectSocialPublicationDeliveries() gin.HandlerFunc {
 				continue
 			}
 			item.Status = status.PublishStatus
+			item.RequestedPrivacy = status.RequestedPrivacy
+			item.EffectivePrivacy = status.EffectivePrivacy
+			item.PrivacyCheckedAt = status.PrivacyCheckedAt
 			item.Error = status.LastErrorCode
 			if status.LastErrorMessage != "" {
 				item.Error = status.LastErrorMessage

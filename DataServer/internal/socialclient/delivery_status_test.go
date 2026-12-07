@@ -14,7 +14,7 @@ func TestClient_GetDelivery_CanonicalResponse(t *testing.T) {
 			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"delivery_id":"delivery-1","publish_status":"published","thumbnail_status":"applied","remote_media_id":"yt-1","last_error_code":"","last_error_message":""}`))
+		_, _ = w.Write([]byte(`{"delivery_id":"delivery-1","publish_status":"published","thumbnail_status":"applied","remote_media_id":"yt-1","requested_privacy":"private","effective_privacy":"public","privacy_checked_at":"2026-12-07T09:00:00Z","last_error_code":"","last_error_message":""}`))
 	}))
 	defer server.Close()
 
@@ -24,6 +24,9 @@ func TestClient_GetDelivery_CanonicalResponse(t *testing.T) {
 	}
 	if got.DeliveryID != "delivery-1" || got.PublishStatus != "published" || got.ThumbnailStatus != "applied" || got.RemoteMediaID != "yt-1" {
 		t.Fatalf("canonical response = %+v", got)
+	}
+	if got.RequestedPrivacy != "private" || got.EffectivePrivacy != "public" || got.PrivacyCheckedAt != "2026-12-07T09:00:00Z" {
+		t.Fatalf("privacy projection requested=%q effective=%q checked_at=%q", got.RequestedPrivacy, got.EffectivePrivacy, got.PrivacyCheckedAt)
 	}
 }
 

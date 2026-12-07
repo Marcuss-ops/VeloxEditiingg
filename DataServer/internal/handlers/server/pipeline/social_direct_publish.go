@@ -34,6 +34,9 @@ type directPublishDelivery struct {
 	DestinationID    string `json:"destination_id"`
 	SocialDeliveryID string `json:"social_delivery_id,omitempty"`
 	Status           string `json:"status"`
+	RequestedPrivacy string `json:"requested_privacy,omitempty"`
+	EffectivePrivacy string `json:"effective_privacy,omitempty"`
+	PrivacyCheckedAt string `json:"privacy_checked_at,omitempty"`
 	Error            string `json:"error,omitempty"`
 }
 
@@ -200,7 +203,7 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 				Metadata: cloneDirectMetadata(metadata),
 			}
 			batch.Deliveries = append(batch.Deliveries, request)
-			response.Deliveries = append(response.Deliveries, directPublishDelivery{DestinationID: localID, Status: "pending"})
+			response.Deliveries = append(response.Deliveries, directPublishDelivery{DestinationID: localID, Status: "pending", RequestedPrivacy: privacyStatus})
 		}
 		requestHash, hashErr := directPublicationRequestHash(asset.SHA256, privacyStatus, batch.Deliveries)
 		if hashErr != nil {
