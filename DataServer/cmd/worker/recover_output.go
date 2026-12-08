@@ -350,6 +350,20 @@ func hashFile(path string) (int64, string, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "commit-existing" {
+		opts, err := parseExistingCommitOptions(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "recover_output commit-existing: %v\n", err)
+			os.Exit(2)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := recoverExistingCommit(ctx, opts); err != nil {
+			fmt.Fprintf(os.Stderr, "recover_output commit-existing: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	opts, err := parseOptions(os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "recover_output: %v\n", err)
