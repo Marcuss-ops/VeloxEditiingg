@@ -387,6 +387,24 @@ func validateSegment(violations *CompiledRenderPlanV2ValidationErrors, path stri
 		if asset.Kind != "video" && asset.Kind != "prepared_video_fragment" {
 			violations.add(path+".asset_id", "wrong_asset_kind", "video or prepared_video_fragment", asset.Kind)
 		}
+		// A canonical profile ID and GOP declaration do not prove that two
+		// independently encoded clips carry the same H.264 decoder config.
+		// The Master has no media bytes to repair here: reject before dispatch
+		// unless the producer supplies the exact canonical avcC identity. Drive
+		// stock inputs are the one exception because they are certified by the
+		// worker and enriched before FINALIZE dispatch.
+		if !deferredDriveVideo && (asset.Kind == "video" || asset.Kind == "prepared_video_fragment") && asset.ExtradataSHA256 != CanonicalVideoExtradataSHA256 {
+			observed := strings.TrimSpace(asset.ExtradataSHA256)
+			if observed == "" {
+				observed = "<missing>"
+			}
+			violations.add(
+				path+".asset.extradata_sha256",
+				fmt.Sprintf("COPY_ONLY_MEDIA_NOT_CERTIFIED segment_id=%q asset_id=%q sha256=%q; rejected before dispatch, no encoding or re-encoding attempted", segment.SegmentID, asset.AssetID, asset.SHA256),
+				CanonicalVideoExtradataSHA256,
+				observed,
+			)
+		}
 		if !deferredDriveVideo && segment.SHA256 != asset.SHA256 {
 			violations.add(path+".sha256", "asset_hash_mismatch", asset.SHA256, segment.SHA256)
 		}

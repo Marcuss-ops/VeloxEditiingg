@@ -1,5 +1,16 @@
 ## [Unreleased] - 2026-11-26
 
+### Fixed — reject copy-only clips without a certified H.264 decoder configuration
+
+- The Master rejects a V2 segment before dispatch when its canonical
+  `extradata_sha256` is missing or differs from the required avcC identity.
+  The diagnostic identifies the segment, asset, content SHA, and expected and
+  declared values. The Master does not normalize or re-encode media.
+- The worker repeats the check before rendering and includes the segment ID,
+  timeline frame, asset ID, SHA, and field values in its fail-closed result.
+- Corrected the copy-only operations contract: incompatible media is rejected;
+  no normalization or re-encoding fallback is permitted.
+
 ### Fixed — explain packet-copy source incompatibility
 
 - Source certification now reports the exact canonical-profile fields that do

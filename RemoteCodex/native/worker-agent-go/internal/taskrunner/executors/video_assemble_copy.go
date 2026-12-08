@@ -420,8 +420,24 @@ func validateCopyOnlySegment(plan *contract.CompiledRenderPlanV2, profile contra
 	if asset.Kind == "video" && contract.PacketCopySourceWindowCertified(plan, segment, asset) {
 		return nil
 	}
+	if asset.ExtradataSHA256 != contract.CanonicalVideoExtradataSHA256 {
+		observed := strings.TrimSpace(asset.ExtradataSHA256)
+		if observed == "" {
+			observed = "<missing>"
+		}
+		return fmt.Errorf(
+			"%w: COPY_ONLY_MEDIA_NOT_CERTIFIED segment_id=%q timeline_start_frame=%d asset_id=%q sha256=%q field=extradata_sha256 expected=%q observed=%q; rejected before rendering, no encoding or re-encoding attempted",
+			ErrCopyOnlyCertification,
+			segment.SegmentID,
+			segment.TimelineStartFrame,
+			asset.AssetID,
+			asset.SHA256,
+			contract.CanonicalVideoExtradataSHA256,
+			observed,
+		)
+	}
 	if asset.SHA256 != segment.SHA256 || asset.ProfileID != profile.StreamProfile() || asset.FrameCount != segment.FrameCount || asset.TimelineRevision != plan.TimelineRevision || asset.TimelineSHA256 != plan.TimelineSHA256 || asset.DurationUS != segment.SourceDurationUS || !asset.FirstFrameKeyframe || !asset.ClosedGOP || segment.SourceInUS != 0 {
-		return fmt.Errorf("%w: segment %q manifest binding is not exact", ErrCopyOnlyCertification, segment.SegmentID)
+		return fmt.Errorf("%w: copy-only segment manifest binding is not exact segment_id=%q timeline_start_frame=%d asset_id=%q sha256=%q source_in_us=%d source_duration_us=%d frame_count=%d", ErrCopyOnlyCertification, segment.SegmentID, segment.TimelineStartFrame, asset.AssetID, asset.SHA256, segment.SourceInUS, segment.SourceDurationUS, segment.FrameCount)
 	}
 	return nil
 }
