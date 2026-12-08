@@ -63,7 +63,9 @@ done
 [[ -s "$OPENBAO_CA_FILE" ]] || fail "OpenBao CA mancante: $OPENBAO_CA_FILE"
 [[ -s "$OPENBAO_ROLE_ID_FILE" ]] || fail "Master AppRole role-id mancante"
 [[ -s "$OPENBAO_SECRET_ID_FILE" ]] || fail "Master AppRole secret-id mancante"
-[[ -r "$SSH_KEY" ]] || fail "chiave SSH master mancante: $SSH_KEY"
+if [[ "$LOCAL_MODE" != 1 ]]; then
+    [[ -r "$SSH_KEY" ]] || fail "chiave SSH master mancante: $SSH_KEY"
+fi
 
 : "${VELOX_MASTER_HOST:?impostare VELOX_MASTER_HOST}"
 : "${VELOX_SERVER_IMAGE:?impostare VELOX_SERVER_IMAGE con digest sha256}"
