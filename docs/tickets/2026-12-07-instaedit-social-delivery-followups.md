@@ -346,3 +346,40 @@ the existing API/CLI surfaces.
   not applied; the worker release workflow for `v1.4.58` was cancelled. Worker
   57 remains on its existing runtime image. PipelineGen and UI remain out of
   scope.
+
+## Direct MP4 channel sweep — 2026-12-08
+
+- Master 51 was healthy on Velox server `1.4.61`, commit `8f00a9cb`. The live
+  YouTube catalog returned 59 channels: 56 had `can_publish=true` and
+  `upload_video=true`; three had `reauth_required`, no upload capability, and
+  no destination ID (`Crime Today Ind`, `PopPrime IND`, `PopPrime Tr`).
+- A five-second, 1280x720 H.264 full-black MP4 was sent through
+  `POST /api/v1/social/publish` to all 56 uploadable channels in one batch,
+  with `privacy_status=private`. Master accepted 56/56 (publication
+  `pub_c80c0ab472ebf9a1edda060b161ab865`, 5000 ms). No render job was created.
+- The per-channel Master video API confirmed all 56 videos present and
+  private. All 56 reported `copyright_status=clear`,
+  `copyright_processing_status=succeeded`, and
+  `copyright_source=youtube_live`; three titles were localized, so the audit
+  matched their latest video IDs rather than title text. Every delivery had a
+  saved YouTube media ID and effective private privacy.
+- InstaEdit's per-delivery read returned 42 `published` and 14 `failed` with
+  `PUBLISH_RETRIES_EXHAUSTED`. All 14 failed rows retained their uploaded
+  video ID and private privacy. Their error messages consistently reported an
+  NVIDIA translation response identical to the English source title for an
+  English channel. The videos themselves were not missing or public; the
+  failure is in the later per-channel metadata publication state.
+- Root cause: Velox delivery metadata already accepts `language`, but the
+  publish worker only read `source_language`. With no source language, it
+  attempted to translate English titles to English and treated an identical
+  result as failure. InstaEdit `b1bb8717` now falls back to the validated
+  `language` alias; the regression test proves same-language channels skip the
+  translator. The direct-publish example now includes `language=en` in Velox
+  Master `3f371618`.
+- Local focused tests passed in both repositories. The InstaEdit backend fix is
+  pushed to `main` but has not yet been applied to the live `api.instaedit.org`
+  runtime. Re-run a single-channel private smoke with `language=en` after the
+  normal backend release; do not repeat the 56-channel upload, which would
+  create duplicate private test videos.
+- Temporary M2M keys used for the sweep and read-back were revoked. No OAuth
+  credentials were read or exposed.
