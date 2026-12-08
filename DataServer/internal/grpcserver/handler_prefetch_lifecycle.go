@@ -24,6 +24,16 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 		return
 	}
 	h.recordPrefetchTelemetry(workerID, event)
+	// Prefetch is a cache warm-up, not the execution path for finalized
+	// assembly tasks. Wake placement as soon as the worker reports progress,
+	// a miss, or completion so the task can be claimed and resolve any cold
+	// assets through its foreground, integrity-checked downloader. Executors
+	// that explicitly require preparation remain protected by PreparationGate.
+	if prefetchEventShouldWakePlacement(event) {
+		if sess := h.getSession(workerID); sess != nil {
+			sess.signalPlacement()
+		}
+	}
 	if event.GetEventType() == "prefetch_prepared" && event.GetReservationId() != "" {
 		// Per-asset messages carry the gate evidence. The aggregate marker sent
 		// after all assets deliberately has no asset identity and therefore does
@@ -109,6 +119,23 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 	}
 	if err := h.dbStore.LogJobEvent(jobID, "prefetch."+event.GetEventType(), extra); err != nil {
 		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[GRPC] failed to persist prefetch event %s for job=%s: %v", event.GetEventType(), jobID, err)
+	}
+}
+
+func prefetchEventShouldWakePlacement(event *pb.PrefetchLifecycleEvent) bool {
+	if event == nil {
+		return false
+	}
+	switch event.GetEventType() {
+	case "prefetch_preparation_waiting", "asset_failed", "asset_metadata_failed", "prejob_prepare_failed":
+		return true
+	case "prefetch_prepared":
+		// The aggregate marker follows all per-asset evidence and has no asset
+		// identity. Per-asset PREPARED messages must not trigger extra placement
+		// passes while the worker is still warming the remaining assets.
+		return event.GetReservationId() != "" && event.GetAssetId() == "" && event.GetAssetKey() == "" && event.GetAssetSha256() == ""
+	default:
+		return false
 	}
 }
 
