@@ -34,6 +34,7 @@ const (
 	runtimeFinalizeRetryWait          = "RETRY_WAIT"
 	runtimeFinalizeWaitingPreparation = "WAITING_PREPARATION"
 	runtimeFinalizePoll               = 100 * time.Millisecond
+	runtimeFinalizeReconcileInterval  = 15 * time.Second
 	runtimeFinalizeBatch              = 16
 	runtimeFinalizeConcurrency        = 4
 )
@@ -77,6 +78,10 @@ type RuntimeTaskGraphExpander interface {
 // after the final render plan and its runtime bindings have been committed.
 type RuntimeTaskUpdateNotifier interface {
 	NotifyTaskUpdated(context.Context, string)
+}
+
+type RuntimeFinalizationReconciler interface {
+	ReconcileIncompleteRuntimeFinalizations(context.Context, int) (int, error)
 }
 
 type RuntimeFinalizationProcessor struct {
@@ -150,7 +155,18 @@ func (p *RuntimeFinalizationProcessor) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(runtimeFinalizePoll)
 	defer ticker.Stop()
+	var nextReconcile time.Time
 	for {
+		if reconciler, ok := p.queue.(RuntimeFinalizationReconciler); ok && (nextReconcile.IsZero() || !time.Now().Before(nextReconcile)) {
+			count, reconcileErr := reconciler.ReconcileIncompleteRuntimeFinalizations(ctx, runtimeFinalizeBatch)
+			if reconcileErr != nil {
+				return fmt.Errorf("runtime finalizer: reconcile completed-but-pending requests: %w", reconcileErr)
+			}
+			if count > 0 {
+				log.Printf("[FINALIZE] reconciled %d completed request(s) whose runtime assets remained pending", count)
+			}
+			nextReconcile = time.Now().Add(runtimeFinalizeReconcileInterval)
+		}
 		if _, err := p.failures.ReconcileFailedRuntimePreparations(ctx, runtimeFinalizeBatch); err != nil {
 			return fmt.Errorf("runtime finalizer: reconcile failed preparations: %w", err)
 		}
