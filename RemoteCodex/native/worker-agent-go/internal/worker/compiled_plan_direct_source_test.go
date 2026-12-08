@@ -12,6 +12,7 @@ import (
 func TestCompiledRuntimeDirectSourceURIsMapsAssetIdentities(t *testing.T) {
 	runtimeAssets := []map[string]interface{}{
 		{"asset_id": "asset-a", "asset_key": "key-a", "source_uri": "https://77.93.152.122/objects/a.mp4"},
+		{"asset_id": "asset-sha", "sha256": strings.Repeat("a", 64), "source_uri": "https://77.93.152.122/objects/by-sha.mp4"},
 		{"asset_id": "asset-b", "url": "https://77.93.152.122/objects/b.mp4"},
 		{"asset_id": "asset-drive", "source_uri": "https://drive.google.com/file/d/abc/view"},
 		{"asset_id": "asset-http", "source_uri": "http://77.93.152.122/objects/c.mp4"},
@@ -20,7 +21,7 @@ func TestCompiledRuntimeDirectSourceURIsMapsAssetIdentities(t *testing.T) {
 
 	valid, invalid := compiledRuntimeDirectSourceURIs(runtimeAssets)
 
-	for _, identity := range []string{"asset-a", "key-a", "asset-b"} {
+	for _, identity := range []string{"asset-a", "key-a", "asset-b", strings.Repeat("a", 64)} {
 		if valid[identity] == "" {
 			t.Fatalf("valid direct source missing for %q: %#v", identity, valid)
 		}

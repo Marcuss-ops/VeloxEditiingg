@@ -94,6 +94,7 @@ type runtimeSourceBindingIndex struct {
 	typed   []runtimeAssetBinding
 	byAsset map[string][]int
 	byDrive map[string][]int
+	bySHA   map[string][]int
 }
 
 func indexRuntimeSourceBindings(bindings []map[string]interface{}) runtimeSourceBindingIndex {
@@ -101,6 +102,7 @@ func indexRuntimeSourceBindings(bindings []map[string]interface{}) runtimeSource
 		typed:   make([]runtimeAssetBinding, len(bindings)),
 		byAsset: make(map[string][]int, len(bindings)),
 		byDrive: make(map[string][]int),
+		bySHA:   make(map[string][]int),
 	}
 	for pos, binding := range bindings {
 		value := decodeRuntimeAssetBinding(binding)
@@ -108,6 +110,9 @@ func indexRuntimeSourceBindings(bindings []map[string]interface{}) runtimeSource
 		index.byAsset[value.assetID] = append(index.byAsset[value.assetID], pos)
 		if value.driveFileID != "" {
 			index.byDrive[value.driveFileID] = append(index.byDrive[value.driveFileID], pos)
+		}
+		if value.sourceSHA256 != "" {
+			index.bySHA[value.sourceSHA256] = append(index.bySHA[value.sourceSHA256], pos)
 		}
 	}
 	return index
@@ -119,6 +124,9 @@ func (idx runtimeSourceBindingIndex) forSource(bindings []map[string]interface{}
 		first = matches[0]
 	}
 	if matches := idx.byDrive[source.DriveFileID]; len(matches) > 0 {
+		first = min(first, matches[0])
+	}
+	if matches := idx.bySHA[strings.ToLower(strings.TrimSpace(source.SHA256))]; len(matches) > 0 {
 		first = min(first, matches[0])
 	}
 	if first == len(bindings) {

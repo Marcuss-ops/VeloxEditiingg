@@ -215,7 +215,7 @@ func TestRuntimeFinalizationPublishesArtifactFreeSourceCertification(t *testing.
 	}
 	request := contract.VideoSourceCertificationV1{
 		Version:         contract.VideoSourceCertificationVersion,
-		Source:          contract.AssetRefV2{AssetID: "source-a", SourceKind: "drive", DriveFileID: "drive-a", Kind: "video", SHA256: strings.Repeat("a", 64), SizeBytes: 2048},
+		Source:          contract.AssetRefV2{AssetID: "source-a", Kind: "video", SHA256: strings.Repeat("a", 64), SizeBytes: 2048},
 		OutputProfileID: profile.ProfileID, OutputProfileRevision: revision,
 	}
 	identity, err := contract.VideoSourceCertificationIdentity(request)
@@ -226,7 +226,7 @@ func TestRuntimeFinalizationPublishesArtifactFreeSourceCertification(t *testing.
 	notifier := &runtimeFinalizeTestNotifier{}
 	processor := &RuntimeFinalizationProcessor{expander: expander, notifier: notifier}
 	task := contract.VideoSourceCertificationTaskV1{Identity: identity, Request: request, AssetIDs: []string{"source-a"}}
-	if err := processor.publishSourceCertifications(context.Background(), taskgraph.RuntimeFinalizationCandidate{TaskID: "assembly-a", JobID: "job-a"}, []map[string]interface{}{{"asset_id": "source-a", "drive_file_id": "drive-a"}}, []contract.VideoSourceCertificationTaskV1{task}, `{"plan_version":2}`, strings.Repeat("b", 64), nil); err != nil {
+	if err := processor.publishSourceCertifications(context.Background(), taskgraph.RuntimeFinalizationCandidate{TaskID: "assembly-a", JobID: "job-a"}, []map[string]interface{}{{"asset_id": "runtime-binding-id", "sha256": strings.Repeat("a", 64), "source_uri": "https://objects.example/source.mp4"}}, []contract.VideoSourceCertificationTaskV1{task}, `{"plan_version":2}`, strings.Repeat("b", 64), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(expander.additions) != 1 || expander.additions[0].ExecutorID != contract.VideoSourceCertificationExecutorID || len(expander.dependencies) != 1 {
@@ -234,6 +234,9 @@ func TestRuntimeFinalizationPublishesArtifactFreeSourceCertification(t *testing.
 	}
 	if _, exists := expander.additions[0].Payload[contract.VideoSourceCertificationPayloadKey]; !exists {
 		t.Fatal("source certification request missing from task payload")
+	}
+	if got := expander.additions[0].Payload["runtime_assets"].([]map[string]interface{}); len(got) != 1 || got[0]["source_uri"] != "https://objects.example/source.mp4" {
+		t.Fatalf("source certification runtime locator = %#v, want matching signed HTTPS source", expander.additions[0].Payload["runtime_assets"])
 	}
 	if _, exists := expander.additions[0].Payload["outputs"]; exists {
 		t.Fatal("artifact-free source task unexpectedly declares outputs")
