@@ -142,6 +142,7 @@ func (h *Handler) retryDeferredPrefetch(ctx context.Context, reader taskgraph.Re
 		if task.JobID == "" || !task.CreatedAt.Before(cutoff) {
 			continue
 		}
+		h.reconcileTerminalPrefetchFailure(ctx, task.JobID)
 		if state, ok := live[task.ID]; ok {
 			// Only verified evidence resets the backoff: a PLANNING reservation
 			// is created even when the plan's assets never materialise.

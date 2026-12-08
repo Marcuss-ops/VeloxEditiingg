@@ -316,15 +316,16 @@ type ArtifactRef struct {
 // ArtifactMediaMetadata contains ffprobe facts for the exact artifact bytes
 // identified by Hash. Zero values mean ffprobe did not report that field.
 type ArtifactMediaMetadata struct {
-	VideoDurationUS        int64  `json:"video_duration_us"`
-	AudioDurationUS        int64  `json:"audio_duration_us"`
-	FrameCount             int64  `json:"frame_count"`
-	Width                  int    `json:"width"`
-	Height                 int    `json:"height"`
-	FPSNum                 int    `json:"fps_num"`
-	FPSDen                 int    `json:"fps_den"`
-	OverlaySegmentsApplied int64  `json:"overlay_segments_applied"`
-	Probe                  string `json:"probe"`
+	VideoDurationUS        int64   `json:"video_duration_us"`
+	AudioDurationUS        int64   `json:"audio_duration_us"`
+	FrameCount             int64   `json:"frame_count"`
+	Width                  int     `json:"width"`
+	Height                 int     `json:"height"`
+	FPS                    float64 `json:"fps"`
+	FPSNum                 int     `json:"fps_num"`
+	FPSDen                 int     `json:"fps_den"`
+	OverlaySegmentsApplied int64   `json:"overlay_segments_applied"`
+	Probe                  string  `json:"probe"`
 }
 
 // ── Executor ──────────────────────────────────────────────────────────────────

@@ -111,6 +111,7 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 			planFailures = append(planFailures, prefetchPlanFailure{
 				AssetID:      id,
 				State:        download.state,
+				Error:        firstNonEmpty(download.errorDetail, download.errorCode),
 				ErrorCode:    download.errorCode,
 				ErrorDetail:  download.errorDetail,
 				WorkerID:     download.workerID,
@@ -248,6 +249,7 @@ type prefetchDownload struct {
 // prefetchPlanFailure is a resolved download for an artifact the plan asked for
 // but the payload never declared (typically an output of a previous stage).
 type prefetchPlanFailure struct {
+	Error        string `json:"error,omitempty"`
 	AssetID      string `json:"asset_id"`
 	State        string `json:"prefetch_state"`
 	ErrorCode    string `json:"error_code,omitempty"`
@@ -272,6 +274,7 @@ type prefetchAssetView struct {
 	BytesTotal      int64  `json:"bytes_total,omitempty"`
 	ErrorCode       string `json:"error_code,omitempty"`
 	ErrorDetail     string `json:"error_detail,omitempty"`
+	Error           string `json:"error,omitempty"`
 	WorkerID        string `json:"worker_id,omitempty"`
 	UpdatedAt       string `json:"updated_at,omitempty"`
 	HTTPStatus      int    `json:"http_status,omitempty"`
@@ -360,6 +363,7 @@ func buildPrefetchAssets(assets []prefetchPayloadAsset, downloads map[string]pre
 			item.BytesTotal = download.bytesTotal
 			item.ErrorCode = download.errorCode
 			item.ErrorDetail = download.errorDetail
+			item.Error = firstNonEmpty(download.errorDetail, download.errorCode)
 			item.WorkerID = download.workerID
 			item.UpdatedAt = download.updatedAt
 			item.HTTPStatus = download.httpStatus

@@ -147,6 +147,7 @@ func buildTaskResult(r *taskResultReporter, pte *PendingTaskExecution, taskID, a
 				"audio_duration_us": float64(ref.MediaMetadata.AudioDurationUS),
 				"frame_count":       float64(ref.MediaMetadata.FrameCount),
 				"width":             float64(ref.MediaMetadata.Width), "height": float64(ref.MediaMetadata.Height),
+				"fps":     float64(ref.MediaMetadata.FPS),
 				"fps_num": float64(ref.MediaMetadata.FPSNum), "fps_den": float64(ref.MediaMetadata.FPSDen),
 				"overlay_segments_applied": float64(ref.MediaMetadata.OverlaySegmentsApplied),
 				"probe":                    ref.MediaMetadata.Probe,

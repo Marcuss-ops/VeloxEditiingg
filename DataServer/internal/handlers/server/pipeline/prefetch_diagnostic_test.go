@@ -42,6 +42,12 @@ func TestBuildPrefetchAssetsExposesUpstreamRangeEvidence(t *testing.T) {
 	if items[0].SHA256 != "digest-1" || items[0].SourceURI == "" {
 		t.Fatalf("asset identity/locator evidence not projected: %+v", items[0])
 	}
+	failed := buildPrefetchAssets(assets, map[string]prefetchDownload{
+		"asset-1": {state: "FAILED", errorCode: "HTTP_503", errorDetail: "upstream unavailable", httpStatus: 503},
+	}, nil)
+	if failed[0].Error != "upstream unavailable" || failed[0].HTTPStatus != 503 || failed[0].SHA256 != "digest-1" || failed[0].SourceURI == "" {
+		t.Fatalf("failed asset diagnostic = %+v, want stable error and full source identity", failed[0])
+	}
 }
 
 func TestTerminalJobStatusUsesCanonicalJobLifecycle(t *testing.T) {

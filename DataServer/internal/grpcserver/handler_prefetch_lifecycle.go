@@ -120,6 +120,28 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 	if err := h.dbStore.LogJobEvent(jobID, "prefetch."+event.GetEventType(), extra); err != nil {
 		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[GRPC] failed to persist prefetch event %s for job=%s: %v", event.GetEventType(), jobID, err)
 	}
+	h.reconcileTerminalPrefetchFailure(context.Background(), jobID)
+}
+
+func (h *Handler) reconcileTerminalPrefetchFailure(ctx context.Context, jobID string) {
+	if h == nil || h.taskRepo == nil || strings.TrimSpace(jobID) == "" {
+		return
+	}
+	reconciler, ok := h.taskRepo.(interface {
+		ReconcileTerminalPrefetchFailure(context.Context, string) (bool, string, error)
+	})
+	if !ok {
+		return
+	}
+	failed, message, err := reconciler.ReconcileTerminalPrefetchFailure(ctx, jobID)
+	if err != nil {
+		logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] terminal reconcile job=%s: %v", jobID, err)
+		return
+	}
+	if !failed {
+		return
+	}
+	logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] job failed after all asset transfers settled job=%s detail=%s", jobID, message)
 }
 
 func prefetchEventShouldWakePlacement(event *pb.PrefetchLifecycleEvent) bool {
