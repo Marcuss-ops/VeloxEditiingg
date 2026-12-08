@@ -17,12 +17,25 @@ import (
 	"velox-shared/contract"
 	"velox-worker-agent/internal/chunkfactory"
 	"velox-worker-agent/internal/executor"
+	"velox-worker-agent/internal/publisher"
 	"velox-worker-agent/internal/runtimeassets"
 	"velox-worker-agent/pkg/logger"
 	"velox-worker-agent/pkg/storage"
 	"velox-worker-agent/pkg/video/pipeline"
 	"velox-worker-agent/pkg/video/plan"
 )
+
+func useSuccessfulFinalMediaProbe(t *testing.T) {
+	t.Helper()
+	previousProbe := probeMediaDetails
+	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
+		return publisher.MediaProbe{
+			HasVideo: true, HasAudio: true, VideoDurationSec: 1, AudioDurationSec: 1,
+			VideoFrameCount: 24, Width: 1920, Height: 1080, VideoFPSNum: 24, VideoFPSDen: 1,
+		}, nil
+	}
+	t.Cleanup(func() { probeMediaDetails = previousProbe })
+}
 
 func TestDecodeCompiledPlanV2_RejectsLegacyNonV2Envelope(t *testing.T) {
 	_, err := decodeCompiledPlanV2(executor.TaskSpec{
@@ -146,6 +159,7 @@ func BenchmarkValidateCopyOnlyPlan_ReusedPreparedAsset194Segments(b *testing.B) 
 }
 
 func TestVideoAssembleCopy_UsesNativeV2WithoutFFmpegFallback(t *testing.T) {
+	useSuccessfulFinalMediaProbe(t)
 	video := []byte("prepared-video")
 	audio := []byte("final-audio")
 	videoSHA, audioSHA := copyOnlySHA(video), copyOnlySHA(audio)
@@ -181,6 +195,7 @@ func TestVideoAssembleCopy_UsesNativeV2WithoutFFmpegFallback(t *testing.T) {
 }
 
 func TestVideoAssembleCopy_MuxesCertifiedSourceWindowWithoutPreparedFragment(t *testing.T) {
+	useSuccessfulFinalMediaProbe(t)
 	source := []byte("canonical-source-bytes")
 	audio := []byte("final-audio")
 	sourceSHA, audioSHA := copyOnlySHA(source), copyOnlySHA(audio)
@@ -266,6 +281,7 @@ func TestValidateCopyOnlyPlan_AllowsCertifiedSourceWindow(t *testing.T) {
 }
 
 func TestVideoAssembleCopy_EmitsReusableChunkManifestWhenEnabled(t *testing.T) {
+	useSuccessfulFinalMediaProbe(t)
 	video := []byte("prepared-video")
 	audio := []byte("final-audio")
 	videoSHA, audioSHA := copyOnlySHA(video), copyOnlySHA(audio)
@@ -317,6 +333,7 @@ func TestVideoAssembleCopy_EmitsReusableChunkManifestWhenEnabled(t *testing.T) {
 }
 
 func TestVideoAssembleCopy_UsesArtifactStagingResolver(t *testing.T) {
+	useSuccessfulFinalMediaProbe(t)
 	video := []byte("prepared-video")
 	audio := []byte("final-audio")
 	videoSHA, audioSHA := copyOnlySHA(video), copyOnlySHA(audio)
