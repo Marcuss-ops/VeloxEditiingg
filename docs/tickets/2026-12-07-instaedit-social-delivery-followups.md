@@ -381,6 +381,9 @@ the existing API/CLI surfaces.
   `.env.dev` Compose command at 10:09 UTC. `api.instaedit.org` health and
   readiness returned OK; database and migrations were healthy, API logged no
   errors in the first ten minutes, and the worker was up.
+- After deploy, the Master publication-deliveries read-back also converged to
+  `published=42`, `failed=14`, with 56/56 saved remote IDs and effective
+  privacy `private`; this matches the direct InstaEdit status audit.
 - The 14 historical deliveries remain terminal `failed` because their saved
   post metadata has no source language; the new worker behavior does not alter
   already persisted requests. Their existing videos remain private and clear.
