@@ -2,8 +2,13 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"velox-shared/contract"
 )
 
 func TestPrefetchDiagnosticQueriesReturnJobAndAssetAliases(t *testing.T) {
@@ -31,6 +36,22 @@ func TestPrefetchDiagnosticQueriesReturnJobAndAssetAliases(t *testing.T) {
 		jobID, "worker-1", "cache-key-1", "drive-file-1", "2026-12-01T10:00:00Z"); err != nil {
 		t.Fatalf("insert job asset ref: %v", err)
 	}
+	if _, err := s.DB().Exec(`INSERT INTO tasks(task_id,job_id,executor_id,status,created_at,updated_at,depends_on) VALUES('task-prefetch-diagnostic',?,'video.assemble.copy.v1','READY',?,?,'[]')`, jobID, "2026-12-01T10:00:00Z", "2026-12-01T10:00:00Z"); err != nil {
+		t.Fatalf("insert task: %v", err)
+	}
+	planJSON := retryTestPlan(t)
+	planHash := sha256.Sum256([]byte(planJSON))
+	taskPayload, err := json.Marshal(map[string]interface{}{
+		"runtime_assets": []interface{}{map[string]interface{}{"asset_id": "drive-file-1"}},
+		contract.PayloadKeyCompiledRenderPlanJSON: planJSON,
+		contract.PayloadKeyCompiledRenderPlanSHA:  hex.EncodeToString(planHash[:]),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO task_specs(task_id,executor_id,payload_json,created_at) VALUES('task-prefetch-diagnostic','video.assemble.copy.v1',?,?)`, string(taskPayload), "2026-12-01T10:00:00Z"); err != nil {
+		t.Fatalf("insert task spec: %v", err)
+	}
 
 	job, err := s.GetPrefetchDiagnosticJob(context.Background(), jobID)
 	if err != nil {
@@ -38,6 +59,9 @@ func TestPrefetchDiagnosticQueriesReturnJobAndAssetAliases(t *testing.T) {
 	}
 	if job == nil || job.Status != "RUNNING" || !job.RuntimeAssetsPending || len(job.Assets) != 1 || job.Assets[0].AssetID != "drive-file-1" {
 		t.Fatalf("job projection = %+v", job)
+	}
+	if job.Task == nil || job.Task.TaskID != "task-prefetch-diagnostic" || job.Task.RuntimeAssetsCount != 1 || job.Task.CompiledPlanAssetsCount != 2 || job.Task.CompiledPlanSHA256 == "" {
+		t.Fatalf("task manifest projection = %+v", job.Task)
 	}
 	rows, err := s.ListPrefetchDownloadRecords(context.Background(), jobID)
 	if err != nil {

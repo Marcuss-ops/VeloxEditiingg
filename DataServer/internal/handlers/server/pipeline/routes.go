@@ -98,6 +98,7 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	// the handler runs.
 	if adminAuth != nil {
 		r.GET("/api/v1/admin/jobs/:job_id/prefetch", adminAuth, h.PrefetchDiagnostic())
+		r.POST("/api/v1/admin/jobs/:job_id/reconcile", adminAuth, h.AdminJobRecovery())
 	}
 
 	// Read-only media catalogue (M2M scope media.read): the Master is the

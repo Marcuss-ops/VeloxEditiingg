@@ -64,6 +64,23 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 		}
 		items := buildPrefetchAssets(job.assets, downloads, events)
 		ready, queued, downloading, failed, notScheduled := prefetchCounts(items)
+		progressRows, err := h.store.ListAssetDownloadProgressForJob(c.Request.Context(), jobID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "prefetch_diagnostic_store_failure"})
+			return
+		}
+		progressReady, progressFailed, progressHashVerified := 0, 0, 0
+		for _, row := range progressRows {
+			switch strings.ToUpper(strings.TrimSpace(row.State)) {
+			case "READY", "CACHE_HIT":
+				progressReady++
+			case "FAILED":
+				progressFailed++
+			}
+			if row.HashVerified {
+				progressHashVerified++
+			}
+		}
 
 		// The FutureAssetPlan can address artifacts that are produced by the job
 		// itself (final_audio/final_video by content hash). Those are not part
@@ -177,8 +194,27 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 			"plan_assets":   planAssets,
 			"plan_failed":   planFailed,
 			"plan_failures": planFailures,
-			"blocking":      blocking,
-			"items":         items,
+			"manifests": gin.H{
+				"job_input": gin.H{
+					"source":      "jobs.request_json.runtime_assets",
+					"asset_count": len(job.assets),
+				},
+				"task_spec": job.task,
+				"plan_download_records": gin.H{
+					"source":      "job_asset_refs + worker_asset_downloads outside the job input aliases",
+					"asset_count": planAssets,
+					"failed":      planFailed,
+				},
+				"worker_download_progress": gin.H{
+					"source":             "job_asset_refs joined to worker_asset_downloads",
+					"record_count":       len(progressRows),
+					"ready_or_cache_hit": progressReady,
+					"failed":             progressFailed,
+					"hash_verified":      progressHashVerified,
+				},
+			},
+			"blocking": blocking,
+			"items":    items,
 		})
 	}
 }
@@ -191,6 +227,7 @@ type prefetchJob struct {
 	workerName           string
 	runtimeAssetsPending bool
 	assets               []prefetchPayloadAsset
+	task                 *store.PrefetchDiagnosticTask
 }
 
 type prefetchPayloadAsset = store.PrefetchDiagnosticAsset
@@ -251,7 +288,7 @@ func (h *Handlers) loadPrefetchJob(ctx context.Context, jobID string) (*prefetch
 		status: projection.Status, createdAt: projection.CreatedAt,
 		startedAt: projection.StartedAt, assignedAt: projection.AssignedAt,
 		workerName: projection.WorkerName, runtimeAssetsPending: projection.RuntimeAssetsPending,
-		assets: projection.Assets,
+		assets: projection.Assets, task: projection.Task,
 	}, nil
 }
 
