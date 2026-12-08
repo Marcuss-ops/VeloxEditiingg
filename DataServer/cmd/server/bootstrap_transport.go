@@ -120,7 +120,7 @@ func startTransports(cfg *config.Config, c *appComponents) (*transportBundle, er
 			if c.tasks != nil && c.tasks.TaskLifecycle != nil {
 				c.tasks.TaskLifecycle.WithTaskReadyHook(grpcHandler.PrefetchSubmittedJob)
 				logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] wired PENDING→READY FutureAssetPlan prefetch hook")
-				go grpcHandler.RunPrefetchRetrySweeper(context.Background(), time.Minute)
+				go grpcHandler.RunPrefetchRetrySweeper(context.Background(), 15*time.Second)
 				logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] wired deferred prefetch retry sweeper")
 			}
 			if c.modules != nil && c.modules.Enqueuer != nil {

@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	prefetchRetrySweepInterval = time.Minute
-	prefetchRetryMinAge        = 45 * time.Second
+	prefetchRetrySweepInterval = 15 * time.Second
+	prefetchRetryMinAge        = 15 * time.Second
+	prefetchStallWatchdog      = 5 * time.Minute
 	prefetchRetryPerSweep      = 25
 	prefetchRetryScanLimit     = 500
 )
@@ -29,7 +30,7 @@ const (
 // can never materialise stops hammering the worker every minute while the job
 // stays visible.
 var prefetchRetryBackoff = []time.Duration{
-	2 * time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute,
+	15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute,
 }
 
 type prefetchRetryState struct {
@@ -160,7 +161,14 @@ func (h *Handler) retryDeferredPrefetch(ctx context.Context, reader taskgraph.Re
 		if !pending {
 			continue
 		}
-		logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPrefetch, "[PREFETCH] retry sweep re-driving deferred job=%s task=%s", task.JobID, task.ID)
+		if age := now.Sub(task.CreatedAt); age >= prefetchStallWatchdog {
+			logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPrefetchFailed,
+				"[PREFETCH] watchdog re-driving stalled job=%s task=%s age=%s reason=no prepared reservation; job remains recoverable",
+				task.JobID, task.ID, age.Round(time.Second))
+		} else {
+			logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPrefetch,
+				"[PREFETCH] retry sweep re-driving deferred job=%s task=%s", task.JobID, task.ID)
+		}
 		h.PrefetchSubmittedJob(ctx, task.JobID)
 		redriven++
 		redrivenTasks = append(redrivenTasks, task.ID)
