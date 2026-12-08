@@ -19,6 +19,7 @@ import (
 
 	"velox-server/internal/config"
 	"velox-server/internal/grpcserver"
+	"velox-server/internal/handlers/server/pipeline"
 	"velox-server/internal/logging"
 	velmetrics "velox-server/internal/metrics"
 )
@@ -117,6 +118,8 @@ func startTransports(cfg *config.Config, c *appComponents) (*transportBundle, er
 				c.assets.ArtifactSvc, c.persistence.SQLite,
 				buildGRPCHandlerConfig(cfg, insecureDev),
 			)
+			pipeline.RegisterAssetPrewarmRoute(bundle.router, grpcHandler,
+				pipeline.NewM2MJwAuthMiddleware(cfg, c.persistence.SQLite, nil))
 			if c.tasks != nil && c.tasks.TaskLifecycle != nil {
 				c.tasks.TaskLifecycle.WithTaskReadyHook(grpcHandler.PrefetchSubmittedJob)
 				logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] wired PENDING→READY FutureAssetPlan prefetch hook")

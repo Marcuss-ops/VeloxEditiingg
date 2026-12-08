@@ -123,6 +123,9 @@ const (
 	// cache resolver and AssetDownloadManager in a later rollout phase.
 	CapabilityFutureAssetPrefetchV1 = "prefetch.plan.v1"
 
+	// CapabilityAssetPrewarmV1 enables independent cache-only warming requests.
+	CapabilityAssetPrewarmV1 = "asset.prewarm.v1"
+
 	// CapabilityArtifactProgressiveUploadV1 indicates that the worker and
 	// selected upload transport can publish immutable file ranges before the
 	// renderer has finalized the artifact.
@@ -150,6 +153,7 @@ var allCapabilities = [...]string{
 	CapabilityTaskCommitAckV1,
 	CapabilityCanonicalPayloadV2,
 	CapabilityFutureAssetPrefetchV1,
+	CapabilityAssetPrewarmV1,
 	CapabilityArtifactProgressiveUploadV1,
 	CapabilityStockWindowPreparationV1,
 	CapabilityVideoSourceCertificationV1,

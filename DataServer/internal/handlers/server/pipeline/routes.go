@@ -119,3 +119,12 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	// The former /api/v1/pipeline-runs surface is retired. Job submission and
 	// polling use the canonical /api/v1/jobs endpoints above.
 }
+
+// RegisterAssetPrewarmRoute mounts the independently wired cache-only route.
+// It is registered after the worker control handler exists, before HTTP starts.
+func RegisterAssetPrewarmRoute(r *gin.Engine, dispatcher AssetPrewarmDispatcher, auth gin.HandlerFunc) {
+	if r == nil || dispatcher == nil || auth == nil {
+		panic("pipeline.RegisterAssetPrewarmRoute: router, dispatcher and auth are required")
+	}
+	r.POST("/api/v1/assets/prewarm", auth, (&Handlers{assetPrewarmer: dispatcher}).AssetPrewarm())
+}

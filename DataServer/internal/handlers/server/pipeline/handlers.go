@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"sync"
 
 	voiceoverassets "velox-server/internal/assets"
@@ -16,6 +17,7 @@ import (
 	"velox-server/internal/store"
 	"velox-server/internal/taskgraph"
 	"velox-server/internal/workers"
+	"velox-shared/controltransport"
 )
 
 // Handlers carries every dependency the pipeline HTTP layer needs.
@@ -36,6 +38,7 @@ type Handlers struct {
 	assetService      *voiceoverassets.AssetService
 	workerRegistry    *workers.Registry
 	stockFolderLister StockFolderLister
+	assetPrewarmer    AssetPrewarmDispatcher
 	credentialVault   *credentials.Vault
 	finalizeMu        sync.Mutex
 }
@@ -149,6 +152,17 @@ func (h *Handlers) WithWorkerRegistry(registry *workers.Registry) *Handlers {
 func (h *Handlers) WithStockFolderLister(lister StockFolderLister) *Handlers {
 	h.stockFolderLister = lister
 	return h
+}
+
+// WithAssetPrewarmDispatcher wires the cache-only worker control path. The
+// endpoint stays unavailable when the dispatcher is not configured.
+func (h *Handlers) WithAssetPrewarmDispatcher(dispatcher AssetPrewarmDispatcher) *Handlers {
+	h.assetPrewarmer = dispatcher
+	return h
+}
+
+type AssetPrewarmDispatcher interface {
+	SendAssetPrewarm(context.Context, string, string, []controltransport.AssetPrewarmAsset) error
 }
 
 // NewRemoteClientFromConfig constructs the canonical remote-engine client.
