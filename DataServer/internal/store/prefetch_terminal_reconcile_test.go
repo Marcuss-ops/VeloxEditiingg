@@ -5,7 +5,100 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestFailStalledPrefetchJobFailsIdleJobAndRecordsPerAssetEvidence(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir() + "/prefetch-watchdog.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := context.Background()
+	const jobID, taskID = "job-prefetch-watchdog", "task-prefetch-watchdog"
+	old := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339Nano)
+	asset := terminalPrefetchAsset{AssetID: "asset-stuck", AssetKey: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", SourceURI: "https://objects.example/asset.mp4"}
+	payload, err := json.Marshal(map[string]interface{}{
+		"runtime_finalize_status": "SUCCEEDED", "runtime_finalize_completed_at": old,
+		"runtime_assets_pending": true, "runtime_assets": []terminalPrefetchAsset{asset},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO jobs(job_id,status,revision,created_at,updated_at,migrated_at,request_json) VALUES(?,?,?,?,?,?,?)`, jobID, "PENDING", 0, old, old, old, `{}`); err != nil {
+		t.Fatalf("insert job: %v", err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO tasks(task_id,job_id,executor_id,status,created_at,updated_at,depends_on) VALUES(?,?,?,?,?,?,?)`, taskID, jobID, "video.assemble.copy.v1", "READY", old, old, "[]"); err != nil {
+		t.Fatalf("insert task: %v", err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO task_specs(task_id,executor_id,payload_json,created_at) VALUES(?,?,?,?)`, taskID, "video.assemble.copy.v1", string(payload), old); err != nil {
+		t.Fatalf("insert task spec: %v", err)
+	}
+
+	changed, message, err := NewSQLiteTaskRepository(s).FailStalledPrefetchJob(ctx, jobID, 5*time.Minute)
+	if err != nil || !changed {
+		t.Fatalf("FailStalledPrefetchJob() = %v,%q,%v; want terminal transition", changed, message, err)
+	}
+	if !strings.Contains(message, "zero active tasks") {
+		t.Fatalf("watchdog message = %q", message)
+	}
+	var jobStatus, taskStatus, eventJSON string
+	if err := s.DB().QueryRow(`SELECT status FROM jobs WHERE job_id=?`, jobID).Scan(&jobStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().QueryRow(`SELECT status FROM tasks WHERE task_id=?`, taskID).Scan(&taskStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().QueryRow(`SELECT raw_json FROM job_events WHERE job_id=? AND event='prefetch.asset_failed'`, jobID).Scan(&eventJSON); err != nil {
+		t.Fatal(err)
+	}
+	if jobStatus != "FAILED" || taskStatus != "FAILED" {
+		t.Fatalf("terminal statuses job/task = %s/%s, want FAILED/FAILED", jobStatus, taskStatus)
+	}
+	var event map[string]interface{}
+	if err := json.Unmarshal([]byte(eventJSON), &event); err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(event)
+	for _, want := range []string{asset.AssetID, asset.SHA256, asset.SourceURI, "PREFETCH_STALLED", "zero active tasks"} {
+		if !strings.Contains(string(encoded), want) {
+			t.Errorf("prefetch failure event %s missing %q", encoded, want)
+		}
+	}
+}
+
+func TestFailStalledPrefetchJobWaitsWhileTaskIsActive(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir() + "/prefetch-watchdog-active.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := context.Background()
+	const jobID, taskID = "job-prefetch-watchdog-active", "task-prefetch-watchdog-active"
+	old := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339Nano)
+	asset := terminalPrefetchAsset{AssetID: "asset-stuck", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	payload, _ := json.Marshal(map[string]interface{}{
+		"runtime_finalize_status": "SUCCEEDED", "runtime_finalize_completed_at": old,
+		"runtime_assets_pending": true, "runtime_assets": []terminalPrefetchAsset{asset},
+	})
+	if _, err := s.DB().Exec(`INSERT INTO jobs(job_id,status,revision,created_at,updated_at,migrated_at,request_json) VALUES(?,?,?,?,?,?,?)`, jobID, "PENDING", 0, old, old, old, `{}`); err != nil {
+		t.Fatalf("insert job: %v", err)
+	}
+	for _, task := range []struct{ id, executor, status string }{{taskID, "video.assemble.copy.v1", "READY"}, {"task-active", "prefetch.worker", "RUNNING"}} {
+		if _, err := s.DB().Exec(`INSERT INTO tasks(task_id,job_id,executor_id,status,created_at,updated_at,depends_on) VALUES(?,?,?,?,?,?,?)`, task.id, jobID, task.executor, task.status, old, old, "[]"); err != nil {
+			t.Fatalf("insert %s: %v", task.id, err)
+		}
+		if task.id == taskID {
+			if _, err := s.DB().Exec(`INSERT INTO task_specs(task_id,executor_id,payload_json,created_at) VALUES(?,?,?,?)`, taskID, task.executor, string(payload), old); err != nil {
+				t.Fatalf("insert task spec: %v", err)
+			}
+		}
+	}
+	changed, _, err := NewSQLiteTaskRepository(s).FailStalledPrefetchJob(ctx, jobID, 5*time.Minute)
+	if err != nil || changed {
+		t.Fatalf("FailStalledPrefetchJob() = %v,%v, want no-op with active task", changed, err)
+	}
+}
 
 func TestReconcileTerminalPrefetchFailureFailsFinalizedIdleJobAtomically(t *testing.T) {
 	s, err := NewSQLiteStore(t.TempDir() + "/prefetch-terminal.db")

@@ -50,6 +50,22 @@ func TestBuildPrefetchAssetsExposesUpstreamRangeEvidence(t *testing.T) {
 	}
 }
 
+func TestBuildPrefetchAssetsExposesWatchdogFailureFromJournal(t *testing.T) {
+	assets := []prefetchPayloadAsset{{AssetID: "asset-stuck", AssetKey: "sha256:asset-stuck", SHA256: "digest-stuck", SourceURI: "https://objects.example/stuck.mp4"}}
+	events := []store.JobEvent{{
+		Event:   "prefetch.asset_failed",
+		RawJSON: `{"event":"prefetch.asset_failed","payload":{"asset_id":"asset-stuck","sha256":"digest-stuck","source_uri":"https://objects.example/stuck.mp4","state":"FAILED","error_code":"PREFETCH_STALLED","error_detail":"watchdog timeout","error":"watchdog timeout","http_status":504}}`,
+	}}
+	items := buildPrefetchAssets(assets, nil, events)
+	if len(items) != 1 {
+		t.Fatalf("items=%d, want 1", len(items))
+	}
+	got := items[0]
+	if got.State != "FAILED" || got.ErrorCode != "PREFETCH_STALLED" || got.ErrorDetail != "watchdog timeout" || got.Error != "watchdog timeout" || got.HTTPStatus != 504 || got.AssetID != "asset-stuck" || got.SHA256 != "digest-stuck" || got.SourceURI != "https://objects.example/stuck.mp4" {
+		t.Fatalf("watchdog failure diagnostic = %+v", got)
+	}
+}
+
 func TestTerminalJobStatusUsesCanonicalJobLifecycle(t *testing.T) {
 	for _, status := range []string{"SUCCEEDED", "FAILED", "CANCELLED", " canceled ", "REJECTED"} {
 		if !terminalJobStatus(status) {
