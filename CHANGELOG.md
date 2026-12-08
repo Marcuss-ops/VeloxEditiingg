@@ -1,15 +1,17 @@
 ## [Unreleased] - 2026-11-26
 
-### Fixed — reject copy-only clips without a certified H.264 decoder configuration
+### Fixed — certify every copy-only source before final assembly
 
-- The Master rejects a V2 segment before dispatch when its canonical
-  `extradata_sha256` is missing or differs from the required avcC identity.
-  The diagnostic identifies the segment, asset, content SHA, and expected and
-  declared values. The Master does not normalize or re-encode media.
-- The worker repeats the check before rendering and includes the segment ID,
-  timeline frame, asset ID, SHA, and field values in its fail-closed result.
-- Corrected the copy-only operations contract: incompatible media is rejected;
-  no normalization or re-encoding fallback is permitted.
+- FINALIZE now asks a worker to inspect the complete bytes for every video
+  source missing current certificate evidence, including ordinary compiled
+  clips as well as Drive stock. This is a read-only probe; neither Master nor
+  worker normalizes, encodes, or re-encodes media.
+- Source-certification failures report affected segment IDs, source asset ID
+  and SHA-256, required profile, and the observed versus required H.264
+  signature. The worker's copy assembler retains its own fail-closed guard.
+- Removed the early plan-shape rejection of missing `extradata_sha256`;
+  missing evidence is resolved by probing actual bytes before FINALIZE, and an
+  incompatible source is rejected before assembly.
 
 ### Fixed — explain packet-copy source incompatibility
 

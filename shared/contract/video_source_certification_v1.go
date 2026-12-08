@@ -30,6 +30,9 @@ type VideoSourceCertificationV1 struct {
 	Source                AssetRefV2 `json:"source"`
 	OutputProfileID       string     `json:"output_profile_id"`
 	OutputProfileRevision string     `json:"output_profile_revision"`
+	// SegmentIDs are diagnostic context only; source identity remains
+	// content-addressed and deliberately excludes timeline placement.
+	SegmentIDs []string `json:"segment_ids,omitempty"`
 }
 
 type VideoSourceCertificationTaskV1 struct {

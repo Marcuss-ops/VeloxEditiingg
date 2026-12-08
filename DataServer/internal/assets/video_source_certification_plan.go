@@ -23,15 +23,21 @@ func (s *AssetService) PlanVideoSourceCertificationTasks(planJSON string, runtim
 	profile := s.videoWindowVerifier.profile
 	revision := s.videoWindowVerifier.preparationRevision()
 	bindings := stockRuntimeBindings(runtimeAssets)
+	segmentIDsByAsset := make(map[string][]string)
+	for _, track := range plan.VideoTracks {
+		for _, segment := range track.Segments {
+			if segment.StockPoolSlot || strings.TrimSpace(segment.AssetID) == "" {
+				continue
+			}
+			segmentIDsByAsset[segment.AssetID] = append(segmentIDsByAsset[segment.AssetID], segment.SegmentID)
+		}
+	}
 	byIdentity := make(map[string]*contract.VideoSourceCertificationTaskV1)
 	for _, asset := range plan.Assets {
 		if !strings.EqualFold(strings.TrimSpace(asset.Kind), "video") {
 			continue
 		}
 		binding := stockRuntimeBindingForAsset(asset, bindings)
-		if !isDriveStock(asset) && !isDriveRuntimeBinding(binding) {
-			continue
-		}
 		sha := strings.ToLower(strings.TrimSpace(asset.SHA256))
 		runtimeSHA := strings.ToLower(bindingString(binding, "source_sha256", "sha256", "asset_sha256"))
 		if sha != "" && runtimeSHA != "" && sha != runtimeSHA {
@@ -69,7 +75,9 @@ func (s *AssetService) PlanVideoSourceCertificationTasks(planJSON string, runtim
 		request := contract.VideoSourceCertificationV1{
 			Version: contract.VideoSourceCertificationVersion, Source: source,
 			OutputProfileID: profile.ProfileID, OutputProfileRevision: revision,
+			SegmentIDs: append([]string(nil), segmentIDsByAsset[asset.AssetID]...),
 		}
+		sort.Strings(request.SegmentIDs)
 		identity, err := contract.VideoSourceCertificationIdentity(request)
 		if err != nil {
 			return nil, fmt.Errorf("video source %s certification identity: %w", asset.AssetID, err)
@@ -86,6 +94,9 @@ func (s *AssetService) PlanVideoSourceCertificationTasks(planJSON string, runtim
 		if !found {
 			task.AssetIDs = append(task.AssetIDs, asset.AssetID)
 		}
+		task.Request.SegmentIDs = append(task.Request.SegmentIDs, request.SegmentIDs...)
+		sort.Strings(task.Request.SegmentIDs)
+		task.Request.SegmentIDs = compactStrings(task.Request.SegmentIDs)
 	}
 	identities := make([]string, 0, len(byIdentity))
 	for identity := range byIdentity {
@@ -99,4 +110,19 @@ func (s *AssetService) PlanVideoSourceCertificationTasks(planJSON string, runtim
 		out = append(out, task)
 	}
 	return out, nil
+}
+
+func compactStrings(values []string) []string {
+	if len(values) < 2 {
+		return values
+	}
+	write := 1
+	for read := 1; read < len(values); read++ {
+		if values[read] == values[write-1] {
+			continue
+		}
+		values[write] = values[read]
+		write++
+	}
+	return values[:write]
 }
