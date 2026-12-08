@@ -40,6 +40,8 @@ type PrefetchDiagnosticTask struct {
 type PrefetchDiagnosticAsset struct {
 	AssetID    string `json:"asset_id"`
 	AssetKey   string `json:"asset_key"`
+	SHA256     string `json:"sha256,omitempty"`
+	SourceURI  string `json:"source_uri,omitempty"`
 	Kind       string `json:"kind"`
 	Role       string `json:"role"`
 	SizeBytes  int64  `json:"size_bytes"`

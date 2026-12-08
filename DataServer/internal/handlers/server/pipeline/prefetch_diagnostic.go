@@ -260,6 +260,8 @@ type prefetchPlanFailure struct {
 
 type prefetchAssetView struct {
 	AssetID         string `json:"asset_id"`
+	SHA256          string `json:"sha256,omitempty"`
+	SourceURI       string `json:"source_uri,omitempty"`
 	Kind            string `json:"kind,omitempty"`
 	Role            string `json:"role,omitempty"`
 	SizeBytes       int64  `json:"size_bytes,omitempty"`
@@ -343,6 +345,8 @@ func buildPrefetchAssets(assets []prefetchPayloadAsset, downloads map[string]pre
 		id := firstNonEmpty(asset.AssetID, asset.AssetKey)
 		item := prefetchAssetView{
 			AssetID:    id,
+			SHA256:     asset.SHA256,
+			SourceURI:  asset.SourceURI,
 			Kind:       asset.Kind,
 			Role:       asset.Role,
 			SizeBytes:  asset.SizeBytes,

@@ -26,7 +26,7 @@ func TestPrefetchAssetStatesDoesNotCallFailedAssetReady(t *testing.T) {
 }
 
 func TestBuildPrefetchAssetsExposesUpstreamRangeEvidence(t *testing.T) {
-	assets := []prefetchPayloadAsset{{AssetID: "asset-1", AssetKey: "sha256:asset-1", Role: "stock"}}
+	assets := []prefetchPayloadAsset{{AssetID: "asset-1", AssetKey: "sha256:asset-1", SHA256: "digest-1", SourceURI: "https://objects.example/asset.mp4?sig=redacted", Role: "stock"}}
 	downloads := map[string]prefetchDownload{
 		"asset-1": {
 			state: "READY", httpStatus: 206, contentRange: "bytes 0-1023/1024",
@@ -38,6 +38,9 @@ func TestBuildPrefetchAssetsExposesUpstreamRangeEvidence(t *testing.T) {
 	}
 	if items[0].HTTPStatus != 206 || items[0].ContentRange != "bytes 0-1023/1024" {
 		t.Fatalf("range evidence not projected: %+v", items[0])
+	}
+	if items[0].SHA256 != "digest-1" || items[0].SourceURI == "" {
+		t.Fatalf("asset identity/locator evidence not projected: %+v", items[0])
 	}
 }
 
