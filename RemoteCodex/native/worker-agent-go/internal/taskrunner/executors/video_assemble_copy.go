@@ -155,6 +155,9 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 	if err != nil {
 		return fail("FINAL_OUTPUT_INVALID", err)
 	}
+	if artifact.MediaMetadata != nil {
+		artifact.MediaMetadata.OverlaySegmentsApplied = countPreparedOverlaySegments(plan)
+	}
 	if e.chunkStore != nil {
 		if err := e.emitChunkManifest(plan, profile, bindings, spec.JobID); err != nil {
 			return fail("CHUNK_MANIFEST_FAILED", err)
@@ -174,6 +177,27 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 		DetailedPhases: detailedPhases,
 		StartedAt:      started, CompletedAt: time.Now().UTC(),
 	}, nil
+}
+
+func countPreparedOverlaySegments(plan *contract.CompiledRenderPlanV2) int64 {
+	if plan == nil {
+		return 0
+	}
+	prepared := make(map[string]struct{}, len(plan.Assets))
+	for _, asset := range plan.Assets {
+		if asset.Kind == "prepared_video_fragment" {
+			prepared[asset.AssetID] = struct{}{}
+		}
+	}
+	var count int64
+	for _, track := range plan.VideoTracks {
+		for _, segment := range track.Segments {
+			if _, ok := prepared[segment.AssetID]; ok {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 func (e *videoAssembleCopyExecutor) emitChunkManifest(plan *contract.CompiledRenderPlanV2, profile contract.CanonicalVideoProfileV1, bindings runtimeassets.Bindings, jobID string) error {

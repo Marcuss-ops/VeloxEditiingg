@@ -34,7 +34,9 @@ type MediaProbe struct {
 	VideoBFrames       int
 	VideoExtradataHash string
 	VideoFrameCount    int64
+	VideoDurationSec   float64
 	AudioCodec         string
+	AudioDurationSec   float64
 	DurationSec        float64
 	Width              int
 	Height             int
@@ -68,6 +70,7 @@ type ffprobeStream struct {
 	HasBFrames    int    `json:"has_b_frames"`
 	ExtradataHash string `json:"extradata_hash"`
 	NBFrames      string `json:"nb_frames"`
+	NBReadFrames  string `json:"nb_read_frames"`
 }
 
 type ffprobeFormat struct {
@@ -88,6 +91,7 @@ func ProbeMediaDetails(ctx context.Context, path string) (MediaProbe, error) {
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
+		"-count_frames",
 		path,
 	}
 	cmd := exec.CommandContext(ctx, "ffprobe", args...)
@@ -137,7 +141,13 @@ func parseFfprobeDetails(b []byte) (MediaProbe, error) {
 				probe.VideoTimeBaseNum, probe.VideoTimeBaseDen = parseRatio(stream.TimeBase)
 				probe.VideoBFrames = stream.HasBFrames
 				probe.VideoExtradataHash = stream.ExtradataHash
-				probe.VideoFrameCount, _ = strconv.ParseInt(stream.NBFrames, 10, 64)
+				probe.VideoFrameCount, _ = strconv.ParseInt(stream.NBReadFrames, 10, 64)
+				if probe.VideoFrameCount <= 0 {
+					probe.VideoFrameCount, _ = strconv.ParseInt(stream.NBFrames, 10, 64)
+				}
+			}
+			if probe.VideoDurationSec == 0 && stream.Duration != "" {
+				probe.VideoDurationSec, _ = strconv.ParseFloat(stream.Duration, 64)
 			}
 		case "audio":
 			probe.HasAudio = true
@@ -146,6 +156,9 @@ func parseFfprobeDetails(b []byte) (MediaProbe, error) {
 				probe.AudioCodec = stream.CodecName
 				probe.AudioSampleRateHz, _ = strconv.Atoi(stream.SampleRate)
 				probe.AudioChannels = stream.Channels
+			}
+			if probe.AudioDurationSec == 0 && stream.Duration != "" {
+				probe.AudioDurationSec, _ = strconv.ParseFloat(stream.Duration, 64)
 			}
 		}
 		if probe.DurationSec == 0 && stream.Duration != "" {

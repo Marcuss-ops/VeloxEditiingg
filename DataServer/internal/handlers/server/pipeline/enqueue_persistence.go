@@ -250,6 +250,19 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 			"started_at":   nullableJobTimestamp(leaseAt),
 			"completed_at": nullableJobTimestamp(completedAt),
 		}
+		if h.store != nil && status == "SUCCEEDED" && artifactSHA256 != "" {
+			media, mediaErr := h.store.GetVerifiedOutputMediaMetadataForJob(ctx, jobID, artifactSHA256)
+			receipt := gin.H{"available": media != nil, "artifact_sha256": artifactSHA256}
+			if mediaErr != nil {
+				logM2MPollEnrichmentFailure("output_media_receipt", jobID, mediaErr)
+				receipt["reason"] = "receipt_lookup_failed"
+			} else if media == nil {
+				receipt["reason"] = "ffprobe_metadata_not_reported_for_verified_artifact"
+			} else {
+				receipt["metadata"] = media
+			}
+			resp["output_media_receipt"] = receipt
+		}
 		if workerTiming != nil {
 			resp["worker_timing"] = workerTiming
 		}

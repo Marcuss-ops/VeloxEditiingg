@@ -1,14 +1,18 @@
 package executors
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 	"os"
+	"time"
 
 	"velox-shared/iopool"
 	"velox-worker-agent/internal/executor"
+	"velox-worker-agent/internal/publisher"
 	"velox-worker-agent/pkg/storage"
 )
 
@@ -50,5 +54,23 @@ func artifactFromFile(kind, path string) (executor.ArtifactRef, error) {
 	if _, err := io.CopyBuffer(hash, f, pooled[:]); err != nil {
 		return executor.ArtifactRef{}, err
 	}
-	return executor.ArtifactRef{Type: kind, Hash: hex.EncodeToString(hash.Sum(nil)), URI: path, SizeBytes: info.Size()}, nil
+	ref := executor.ArtifactRef{Type: kind, Hash: hex.EncodeToString(hash.Sum(nil)), URI: path, SizeBytes: info.Size()}
+	if kind == "video/mp4" || kind == "final_video" {
+		probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		probe, err := publisher.ProbeMediaDetails(probeCtx, path)
+		if err != nil {
+			return ref, nil
+		}
+		if !probe.HasVideo || !probe.HasAudio || probe.VideoFrameCount <= 0 || probe.VideoDurationSec <= 0 || probe.AudioDurationSec <= 0 || probe.Width <= 0 || probe.Height <= 0 || probe.VideoFPSNum <= 0 || probe.VideoFPSDen <= 0 {
+			return ref, nil
+		}
+		ref.MediaMetadata = &executor.ArtifactMediaMetadata{
+			VideoDurationUS: int64(math.Round(probe.VideoDurationSec * 1_000_000)),
+			AudioDurationUS: int64(math.Round(probe.AudioDurationSec * 1_000_000)),
+			FrameCount:      probe.VideoFrameCount, Width: probe.Width, Height: probe.Height,
+			FPSNum: probe.VideoFPSNum, FPSDen: probe.VideoFPSDen, Probe: "ffprobe",
+		}
+	}
+	return ref, nil
 }
