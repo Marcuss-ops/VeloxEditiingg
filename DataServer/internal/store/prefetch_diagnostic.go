@@ -30,6 +30,7 @@ type PrefetchDiagnosticTask struct {
 	Status                  string `json:"status"`
 	Revision                int    `json:"revision"`
 	ExecutorID              string `json:"executor_id"`
+	RuntimeAssetsPending    bool   `json:"runtime_assets_pending"`
 	RuntimeAssetsCount      int    `json:"runtime_assets_count"`
 	CompiledPlanAssetsCount int    `json:"compiled_plan_assets_count"`
 	CompiledPlanSHA256      string `json:"compiled_plan_sha256,omitempty"`
@@ -100,6 +101,12 @@ func (s *SQLiteStore) GetPrefetchDiagnosticJob(ctx context.Context, jobID string
 	if err != nil {
 		return nil, err
 	}
+	if job.Task != nil {
+		// request_json is the original producer submission and can predate
+		// FINALIZE. The assembly task spec is the dispatcher's current source
+		// of truth for whether runtime assets are still pending.
+		job.RuntimeAssetsPending = job.Task.RuntimeAssetsPending
+	}
 	return &job, nil
 }
 
@@ -112,7 +119,10 @@ func (s *SQLiteStore) GetPrefetchDiagnosticTask(ctx context.Context, jobID strin
 	err := s.DB().QueryRowContext(ctx, `
 		SELECT t.task_id,t.status,t.revision,t.executor_id,COALESCE(s.payload_json,'{}')
 		  FROM tasks t LEFT JOIN task_specs s ON s.task_id=t.task_id
-		 WHERE t.job_id=? ORDER BY t.created_at DESC,t.task_id LIMIT 1`, jobID).
+		 WHERE t.job_id=?
+		 ORDER BY CASE WHEN t.executor_id=? THEN 0 ELSE 1 END,
+		          t.created_at DESC,t.task_id
+		 LIMIT 1`, jobID, contract.VideoAssemblyCopyExecutorID).
 		Scan(&task.TaskID, &task.Status, &task.Revision, &task.ExecutorID, &payloadJSON)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -128,6 +138,7 @@ func (s *SQLiteStore) GetPrefetchDiagnosticTask(ctx context.Context, jobID strin
 	if runtimeAssets, ok := payload["runtime_assets"].([]interface{}); ok {
 		task.RuntimeAssetsCount = len(runtimeAssets)
 	}
+	task.RuntimeAssetsPending, _ = payload["runtime_assets_pending"].(bool)
 	plan, err := contract.DecodeCompiledRenderPlanV2Payload(payload)
 	if err != nil || plan == nil {
 		task.SpecError = "compiled_render_plan_unavailable_or_invalid"
