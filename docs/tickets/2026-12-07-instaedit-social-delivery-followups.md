@@ -376,10 +376,16 @@ the existing API/CLI surfaces.
   `language` alias; the regression test proves same-language channels skip the
   translator. The direct-publish example now includes `language=en` in Velox
   Master `3f371618`.
-- Local focused tests passed in both repositories. The InstaEdit backend fix is
-  pushed to `main` but has not yet been applied to the live `api.instaedit.org`
-  runtime. Re-run a single-channel private smoke with `language=en` after the
-  normal backend release; do not repeat the 56-channel upload, which would
-  create duplicate private test videos.
+- InstaEdit `integration-fast` run `48035890955` passed on `b1bb8717`.
+  The backend fix was deployed locally on the production VPS with the canonical
+  `.env.dev` Compose command at 10:09 UTC. `api.instaedit.org` health and
+  readiness returned OK; database and migrations were healthy, API logged no
+  errors in the first ten minutes, and the worker was up.
+- The 14 historical deliveries remain terminal `failed` because their saved
+  post metadata has no source language; the new worker behavior does not alter
+  already persisted requests. Their existing videos remain private and clear.
+  Do not repeat the 56-channel upload. If clearing those historical ledger
+  errors is required, add an audited metadata-correction/retry operation that
+  resumes the saved video IDs without uploading duplicates.
 - Temporary M2M keys used for the sweep and read-back were revoked. No OAuth
   credentials were read or exposed.
