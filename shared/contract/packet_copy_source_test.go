@@ -35,3 +35,39 @@ func TestPacketCopySourceWindowCertified(t *testing.T) {
 		})
 	}
 }
+
+func TestPacketCopySourceWindowCertifiedAllowsCertifiedFrameRounding(t *testing.T) {
+	profile := CanonicalVideoProfileV1Default
+	certificate := sourceCertificateFixture(t)
+	certificate.Evidence.FrameCount = 379
+	certificate.DurationUS = 15_791_666
+	certificate.Evidence.FPSNum = 24
+	certificate.Evidence.FPSDen = 1
+	certificate.AverageFPSNum = 24
+	certificate.AverageFPSDen = 1
+	certificate.KeyframesUS = []int64{0}
+	certificate.Evidence.Width = profile.Width
+	certificate.Evidence.Height = profile.Height
+	certificate.Evidence.ExtradataSHA256 = CanonicalVideoExtradataSHA256
+	if err := certificate.Validate(); err != nil {
+		t.Fatalf("test certificate invalid: %v", err)
+	}
+	asset := AssetRefV2{
+		AssetID: "source", SHA256: certificate.SHA256, SizeBytes: certificate.SizeBytes, Kind: "video",
+		DurationUS: certificate.DurationUS, Width: profile.Width, Height: profile.Height,
+		ProfileID: profile.StreamProfile(), FrameCount: 379, FirstFrameKeyframe: true,
+		ClosedGOP: true, ExtradataSHA256: CanonicalVideoExtradataSHA256, SourceCertificate: &certificate,
+	}
+	plan := &CompiledRenderPlanV2{Output: OutputContractV2{ProfileID: profile.ProfileID}}
+	segment := VideoSegmentV2{
+		AssetID: "source", SHA256: asset.SHA256, SourceInUS: 0,
+		SourceDurationUS: 15_791_667, FrameCount: 379,
+	}
+	if !PacketCopySourceWindowCertified(plan, segment, asset) {
+		t.Fatal("certified frame duration rounded up by one microsecond should be accepted")
+	}
+	segment.SourceDurationUS++
+	if PacketCopySourceWindowCertified(plan, segment, asset) {
+		t.Fatal("duration beyond the certified frame boundary should be rejected")
+	}
+}
