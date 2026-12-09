@@ -1,0 +1,100 @@
+# Ticket — PREPARE anticipato del final job, riferimenti SQLite e cache worker
+
+**Data:** 2026-12-09  
+**Priorità:** P0 per il contratto PREPARE; P1 per integrità DB e retention worker  
+**Stato:** APERTO — evidenza live raccolta; implementazione in corso  
+**Ambito:** Velox Master 51, PipelineGen Producer 77, worker remoto 57
+
+## Obiettivo
+
+Chiudere i residui emersi durante la riparazione del worker 57 e del canale
+social: avviare la preparazione del final job mentre viene composto l'audio,
+riconciliare i riferimenti SQLite orfani senza perdere la traccia storica e
+definire una retention verificabile per i prepared windows del worker.
+
+## Evidenza verificata il 2026-12-09
+
+### PREPARE del final job
+
+- Il Producer avvia oggi lo split PREPARE solo dopo `audio_compile` e il
+  builder dereferenzia `FinalAudio`; anticipare il launch senza cambiare
+  contratto produce un envelope incompleto o un panic.
+- Il ticket Producer correlato è
+  [`PipelineGen/docs/tickets/2026-12-04-speed-wave/01-FINALJOB-SPLIT-PREPARE-NO-OVERLAP.md`](../../../PipelineGen/docs/tickets/2026-12-04-speed-wave/01-FINALJOB-SPLIT-PREPARE-NO-OVERLAP.md).
+- Il Master deve distinguere un PREPARE di video/sorgenti con audio differito
+  dal FINALIZE, che continua a richiedere il master audio certificato. La
+  modifica deve essere versionata e mantenere compatibilità con i client
+  attuali.
+
+### SQLite del Master 51
+
+- DB live: 8,387,608,576 byte. È stato creato uno snapshot SQLite coerente,
+  aperto in modalità `immutable=1` e rimosso dopo l'audit; il DB live non è
+  stato modificato.
+- `PRAGMA integrity_check` restituisce `ok`.
+- `PRAGMA foreign_key_check` restituisce 1,406 violazioni:
+  - `deployment_records → workers`: 444;
+  - `artifact_uploads → jobs`: 334;
+  - `artifact_uploads → artifacts`: 334;
+  - `m2m_audit_log → m2m_api_keys`: 227;
+  - `job_delivery_plans → delivery_destinations`: 58;
+  - `job_delivery_plans → jobs`: 4;
+  - `artifact_gc_candidates → artifacts`: 4;
+  - `asset_sources → assets`: 1.
+- Stato asset: 676 `QUARANTINED`, 8,362 `DELETED`. `VACUUM INTO` stima
+  157,814,784 byte recuperabili; nessun vantaggio giustifica una riscrittura
+  o sostituzione del DB.
+- Non cancellare record orfani finché ogni categoria non ha una decisione
+  documentata: ricostruzione del parent, archiviazione con audit o rimozione
+  esplicita con backup e conteggi pre/post.
+
+### Cache del worker 57
+
+- Host: filesystem da 193 GB, circa 23 GB liberi dopo la rimozione dello
+  snapshot temporaneo.
+- `/var/lib/velox-worker/cache/prepared-windows`: circa 15 GB.
+- `/var/lib/velox-worker/asset-cache`: circa 1.6 GB.
+- Nessun override `VELOX_CACHE_*` è impostato; il binario usa i default di
+  pressure eviction. La retention dei `prepared-windows` va verificata a parte
+  dalla cache CAS prima di cancellare file protetti o riutilizzabili.
+
+## Piano di lavoro
+
+1. Aggiungere al contratto Master un PREPARE versionato senza audio finale,
+   con timeline e sorgenti certificate; mantenere il gate audio sul FINALIZE.
+2. Aggiornare Producer 77 per lanciare il PREPARE quando la timeline è
+   immutabile e sovrapporlo all'audio; il retry deve riusare l'intento
+   idempotente esistente.
+3. Pin di test end-to-end: PREPARE audio-differito accettato, FINALIZE senza
+   audio rifiutato, retry senza doppio job, e sovrapposizione misurata nel
+   receipt.
+4. Ispezionare per categoria le chiavi orfane nello snapshot; preparare una
+   riconciliazione transazionale idempotente con backup e verifica FK prima e
+   dopo. Non abilitare `foreign_keys` sul Master prima che il conteggio sia 0.
+5. Individuare ownership, TTL e protezioni dei prepared windows; aggiungere
+   una pulizia bounded che rispetti lease, reservation e snapshot protetti.
+6. Certificare su canary: PREPARE sovrapposto all'audio, `split_overlap_ms`,
+   cache hit/miss/eviction e spazio libero prima/dopo.
+
+## Criteri di accettazione
+
+- Su un longform senza overlay, `split_overlap_ms >= 0.8 × split_prepare_ms` e
+  `unattributed_percent < 10%`.
+- Il piano video/sorgenti è deterministico a parità di timeline; il FINALIZE
+  resta fail-closed senza `FinalAudio`.
+- Retry dopo crash non crea un secondo PREPARE e una versione client precedente
+  continua a funzionare.
+- La riconciliazione SQLite lascia `integrity_check=ok`, `foreign_key_check`
+  vuoto e un audit con i conteggi pre/post; nessun record storico viene perso
+  senza regola approvata.
+- La retention worker riduce il footprint non protetto senza rimuovere asset
+  con lease, reservation o snapshot attivi.
+
+## Relazione con i fix già rilasciati
+
+Il worker 57 ora preserva gli output certificati dal muxer quando `ffprobe`
+fallisce, limita tmpfs agli artifact sotto 256 MiB e pulisce i temporanei sui
+fallimenti. Digest certificato e attivo:
+`ghcr.io/marcuss-ops/velox-worker@sha256:ab1ca4ee6374bb4bfd6fcaaf7e85586cdc4409acbf4654bc78e4ab6b0bdca13e`.
+Lo smoke canary è riuscito e il worker è `CONNECTED/HEALTHY`.
+
