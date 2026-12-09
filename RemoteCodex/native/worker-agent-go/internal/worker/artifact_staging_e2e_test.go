@@ -301,7 +301,9 @@ func TestArtifactStagingE2E_InsufficientRAMFallsBackNvmeAndUploads(t *testing.T)
 	artifactDir := t.TempDir()
 	resolver := nvmeFallbackTestResolver(t, stagingDir, artifactDir)
 
-	placement, err := resolver.Place(storage.ArtifactStaging, "job-nvme.mp4", 1<<30)
+	// Keep the estimate below the tmpfs size cap so this exercises the
+	// insufficient-space fallback, rather than the large-artifact guard.
+	placement, err := resolver.Place(storage.ArtifactStaging, "job-nvme.mp4", 200<<20)
 	if err != nil {
 		t.Fatalf("Place: %v", err)
 	}
