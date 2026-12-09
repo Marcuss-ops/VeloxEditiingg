@@ -44,6 +44,24 @@ definire una retention verificabile per i prepared windows del worker.
 - Stato asset: 676 `QUARANTINED`, 8,362 `DELETED`. `VACUUM INTO` stima
   157,814,784 byte recuperabili; nessun vantaggio giustifica una riscrittura
   o sostituzione del DB.
+- Classificazione live in sola lettura dei riferimenti orfani:
+  - `deployment_records`: 444 righe per tre worker storici rimossi; ultimo
+    deployment tra il 28 e il 31 ottobre 2026. Non sono worker correnti e non
+    vanno ricreati come nodi schedulabili.
+  - `artifact_uploads`: 318 `COMPLETED` e 16 `EXPIRED`; in tutti i casi sono
+    assenti sia il job sia l'artifact. Sono record terminali, ma vanno mantenuti
+    nell'archivio operativo/audit prima di rimuoverli dalla tabella con FK.
+  - `m2m_audit_log`: 227 richieste `jobs.submit` respinte associate al client
+    sintetico `anonymous_rejected`; la cronologia va conservata senza creare
+    una credenziale utilizzabile.
+  - `job_delivery_plans`: 58 righe verso tre destinazioni di test eliminate;
+    quattro righe hanno anche il job assente.
+  - `artifact_gc_candidates`: 4 righe terminali `DELETED` senza artifact.
+  - `asset_sources`: 1 origine `file` del test E2E del 19 giugno senza asset.
+- Questi risultati restringono la riconciliazione: mantenere la cronologia di
+  deployment e le richieste rifiutate; archiviare prima i record terminali
+  dipendenti da job/artifact/destinazioni eliminate. Non ripristinare worker,
+  destinazioni o credenziali operative solo per far passare il controllo FK.
 - Non cancellare record orfani finché ogni categoria non ha una decisione
   documentata: ricostruzione del parent, archiviazione con audit o rimozione
   esplicita con backup e conteggi pre/post.
