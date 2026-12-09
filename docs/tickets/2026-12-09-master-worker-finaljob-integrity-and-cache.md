@@ -2,7 +2,7 @@
 
 **Data:** 2026-12-09  
 **Priorità:** P0 per il contratto PREPARE; P1 per integrità DB e retention worker  
-**Stato:** APERTO — evidenza live raccolta; implementazione in corso  
+**Stato:** IN CORSO — cache worker risolta; protocollo PREPARE e riconciliazione DB aperti
 **Ambito:** Velox Master 51, PipelineGen Producer 77, worker remoto 57
 
 ## Obiettivo
@@ -50,13 +50,17 @@ definire una retention verificabile per i prepared windows del worker.
 
 ### Cache del worker 57
 
-- Host: filesystem da 193 GB, circa 23 GB liberi dopo la rimozione dello
-  snapshot temporaneo.
-- `/var/lib/velox-worker/cache/prepared-windows`: circa 15 GB.
-- `/var/lib/velox-worker/asset-cache`: circa 1.6 GB.
-- Nessun override `VELOX_CACHE_*` è impostato; il binario usa i default di
-  pressure eviction. La retention dei `prepared-windows` va verificata a parte
-  dalla cache CAS prima di cancellare file protetti o riutilizzabili.
+- Prima della pulizia, `/var/lib/velox-worker/cache/prepared-windows` conteneva
+  7.821 MP4 per 15.376.372.746 byte, tutti con più di 13 giorni. Il worker era
+  drenato e senza job attivi; rimossi soltanto gli MP4 oltre 7 giorni.
+- Il controllo dopo la pulizia ha trovato zero MP4 oltre 7 giorni. Il worker è
+  stato riattivato e verificato `CONNECTED/HEALTHY`; immagine e digest sono
+  rimasti invariati. Lo spazio libero è salito a circa 118 GB.
+- Il codice worker attualmente distribuito non registra `video.prepare.window`
+  e non contiene un consumer dei prepared windows. Quindi non aggiungere una
+  retention timer a un percorso che oggi non scrive questi file: la pulizia del
+  residuo storico è conclusa. L'asset cache distinta (circa 1.6 GB) è rimasta
+  intatta.
 
 ## Piano di lavoro
 
@@ -71,8 +75,9 @@ definire una retention verificabile per i prepared windows del worker.
 4. Ispezionare per categoria le chiavi orfane nello snapshot; preparare una
    riconciliazione transazionale idempotente con backup e verifica FK prima e
    dopo. Non abilitare `foreign_keys` sul Master prima che il conteggio sia 0.
-5. Individuare ownership, TTL e protezioni dei prepared windows; aggiungere
-   una pulizia bounded che rispetti lease, reservation e snapshot protetti.
+5. Cache legacy pulita. Se un futuro worker reintroduce prepared windows,
+   dovrà definire insieme al writer una retention bounded e rispettosa di lease,
+   reservation e snapshot protetti.
 6. Certificare su canary: PREPARE sovrapposto all'audio, `split_overlap_ms`,
    cache hit/miss/eviction e spazio libero prima/dopo.
 
@@ -97,4 +102,17 @@ fallisce, limita tmpfs agli artifact sotto 256 MiB e pulisce i temporanei sui
 fallimenti. Digest certificato e attivo:
 `ghcr.io/marcuss-ops/velox-worker@sha256:ab1ca4ee6374bb4bfd6fcaaf7e85586cdc4409acbf4654bc78e4ab6b0bdca13e`.
 Lo smoke canary è riuscito e il worker è `CONNECTED/HEALTHY`.
+
+## Stato operativo
+
+- **Completato:** rimozione dei prepared windows MP4 legacy scaduti sul worker,
+  con drain, conteggi prima/dopo e verifica di salute al riavvio.
+- **Aperto:** PREPARE audio-differito. Non inviare un piano senza audio col
+  contratto attuale: il Producer lo valida durante la costruzione del piano e
+  il Master richiede l'audio certificato prima di creare il job. Serve una
+  modifica coordinata e versionata a entrambi i lati, lasciando fail-closed il
+  FINALIZE.
+- **Aperto:** foreign key SQLite. L'integrità fisica è `ok`, ma i 1.406
+  riferimenti richiedono classificazione per tabella e una policy esplicita di
+  ricostruzione/archiviazione/rimozione prima di mutare il DB live.
 
