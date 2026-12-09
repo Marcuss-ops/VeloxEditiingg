@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -69,6 +70,60 @@ func TestValidateCompiledRenderPlanV2_AcceptsValidPlan(t *testing.T) {
 	}
 	if decoded.PlanVersion != CompiledPlanVersionV2 || decoded.FinalAudio.Mode != AudioModeFinalAudioCopy {
 		t.Fatalf("decoded plan identity = %+v", decoded)
+	}
+}
+
+func TestPreparedFragmentCanBeMaterializedAtMultipleTimelinePlacements(t *testing.T) {
+	manifest := PreparedVideoFragmentManifestV1{
+		SchemaVersion: PreparedVideoFragmentSchemaVersionV1,
+		ArtifactID:    "prepared-fragment-01", AssetKey: "prepared-fragment-key-01",
+		SHA256: strings.Repeat("d", 64), SizeBytes: 4096,
+		ProfileID:  "VELOCITY_H264_MAIN_1080P30_V1",
+		DurationUS: 1_000_000, FrameCount: 30,
+		TimelineRevision: 7, TimelineSHA256: strings.Repeat("c", 64),
+		// The prepared artifact was originally rendered at one of the ten
+		// timeline positions. Its content identity must remain reusable at the
+		// other placements in the materialized plan.
+		TimelineStartFrame: 360,
+		FirstFrameKeyframe: true, ClosedGOP: true,
+	}
+	preparedAsset, err := manifest.AssetRefV2("video/mp4")
+	if err != nil {
+		t.Fatalf("manifest AssetRefV2: %v", err)
+	}
+
+	plan := validPlanForValidation()
+	plan.Assets[0] = preparedAsset
+	segments := make([]VideoSegmentV2, 0, 10)
+	for i := int64(0); i < 10; i++ {
+		segments = append(segments, VideoSegmentV2{
+			SegmentID: fmt.Sprintf("placement-%02d", i),
+			AssetID:   preparedAsset.AssetID, SHA256: preparedAsset.SHA256,
+			TimelineStartFrame: i * 120, FrameCount: 30,
+			SourceInUS: 0, SourceDurationUS: 1_000_000,
+		})
+	}
+	plan.VideoTracks[0].Segments = segments
+
+	if err := ValidateCompiledRenderPlanV2(plan); err != nil {
+		t.Fatalf("plan with repeated prepared-fragment placements rejected: %v", err)
+	}
+	canonical, err := plan.CanonicalJSON()
+	if err != nil {
+		t.Fatalf("materialize canonical plan: %v", err)
+	}
+	materialized, err := DecodeCompiledRenderPlanV2(canonical)
+	if err != nil {
+		t.Fatalf("decode materialized plan: %v", err)
+	}
+	if len(materialized.VideoTracks) != 1 || len(materialized.VideoTracks[0].Segments) != 10 {
+		t.Fatalf("materialized segments = %+v, want 10 placements", materialized.VideoTracks)
+	}
+	if materialized.Assets[1].Kind != "prepared_video_fragment" || materialized.Assets[1].TimelineStartFrame != manifest.TimelineStartFrame {
+		t.Fatalf("materialized prepared asset = %+v, want manifest timeline start %d", materialized.Assets[1], manifest.TimelineStartFrame)
+	}
+	if got := materialized.VideoTracks[0].Segments[3].TimelineStartFrame; got != manifest.TimelineStartFrame {
+		t.Fatalf("placement 3 starts at frame %d, want the manifest's original frame %d", got, manifest.TimelineStartFrame)
 	}
 }
 
