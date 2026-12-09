@@ -375,6 +375,19 @@ func validateCopyOnlyPlan(plan *contract.CompiledRenderPlanV2) error {
 	// fragment was first certified; each segment carries its own placement.
 	// Require the manifest placement to be one of the placements that actually
 	// references this asset, while allowing the other uses to share it.
+	//
+	// Collect the placements ONCE. Rescanning every segment for each segment
+	// made this check O(n^2): a 194-segment long form compared ~19k pairs and a
+	// 5,000-segment plan would compare ~12.5M for a predicate that is a set
+	// membership question.
+	type placement struct {
+		assetID    string
+		startFrame int64
+	}
+	used := make(map[placement]struct{}, len(plan.VideoTracks[0].Segments))
+	for _, segment := range plan.VideoTracks[0].Segments {
+		used[placement{assetID: segment.AssetID, startFrame: segment.TimelineStartFrame}] = struct{}{}
+	}
 	for _, segment := range plan.VideoTracks[0].Segments {
 		asset := assets[segment.AssetID]
 		if asset.Kind != "prepared_video_fragment" {
@@ -383,14 +396,7 @@ func validateCopyOnlyPlan(plan *contract.CompiledRenderPlanV2) error {
 		if asset.TimelineStartFrame == segment.TimelineStartFrame {
 			continue
 		}
-		matched := false
-		for _, use := range plan.VideoTracks[0].Segments {
-			if use.AssetID == segment.AssetID && use.TimelineStartFrame == asset.TimelineStartFrame {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if _, ok := used[placement{assetID: segment.AssetID, startFrame: asset.TimelineStartFrame}]; !ok {
 			return fmt.Errorf("%w: asset %q manifest placement is not used by the plan", ErrCopyOnlyCertification, segment.AssetID)
 		}
 	}

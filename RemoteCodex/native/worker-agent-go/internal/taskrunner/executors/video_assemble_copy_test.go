@@ -235,14 +235,27 @@ func TestVideoAssembleCopy_MuxesCertifiedSourceWindowWithoutPreparedFragment(t *
 func TestValidateCopyOnlyPlan_AllowsSamePreparedAssetAtMultiplePlacements(t *testing.T) {
 	videoSHA, audioSHA := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	plan := copyOnlyPlan(videoSHA, audioSHA, 100, 100)
-	plan.DurationUS = 2_000_000
-	plan.VideoTracks[0].Segments = append(plan.VideoTracks[0].Segments,
-		contract.VideoSegmentV2{SegmentID: "fragment-2", AssetID: "video", SHA256: videoSHA, TimelineStartFrame: 24, FrameCount: 24, SourceInUS: 0, SourceDurationUS: 1_000_000})
+	// Ten placements of ONE prepared fragment: the copy-only contract must
+	// accept the reuse, which is what makes the Producer-side remux of identical
+	// frames unnecessary on this contract version.
+	const placements = 10
+	segments := make([]contract.VideoSegmentV2, 0, placements)
+	for index := 0; index < placements; index++ {
+		segments = append(segments, contract.VideoSegmentV2{
+			SegmentID: fmt.Sprintf("fragment-%d", index+1), AssetID: "video", SHA256: videoSHA,
+			TimelineStartFrame: int64(index * 24), FrameCount: 24, SourceInUS: 0, SourceDurationUS: 1_000_000,
+		})
+	}
+	plan.VideoTracks[0].Segments = segments
+	plan.DurationUS = placements * 1_000_000
+	// The manifest records the placement used at certification time; it must be
+	// one of the ten uses, not necessarily the first one.
+	plan.Assets[0].TimelineStartFrame = int64((placements - 1) * 24)
 	if err := validateCopyOnlyPlan(plan); err != nil {
-		t.Fatalf("validateCopyOnlyPlan rejected a shared prepared asset at a second placement: %v", err)
+		t.Fatalf("validateCopyOnlyPlan rejected a shared prepared asset at %d placements: %v", placements, err)
 	}
 
-	plan.Assets[0].TimelineStartFrame = 48 // not a placement that references this asset
+	plan.Assets[0].TimelineStartFrame = int64(placements * 24) // not a placement that references this asset
 	if err := validateCopyOnlyPlan(plan); !errors.Is(err, ErrCopyOnlyCertification) {
 		t.Fatalf("validateCopyOnlyPlan error = %v, want certification failure for unreferenced manifest placement", err)
 	}
