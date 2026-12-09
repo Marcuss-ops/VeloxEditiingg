@@ -10,6 +10,7 @@ import (
 
 	"velox-server/internal/alertengine"
 	runtimealerts "velox-server/internal/alerts"
+	"velox-server/internal/assetreconcile"
 	"velox-server/internal/config"
 	"velox-server/internal/fleet"
 	"velox-server/internal/fleet/opsalerts"
@@ -230,6 +231,20 @@ func buildSupervisor(cfg *config.Config, a *assetDeps, m *moduleDeps, j *jobsDep
 			},
 		}); err != nil {
 			return nil, fmt.Errorf("supervisor register artifact-reconciler: %w", err)
+		}
+	}
+	if a.AssetReconciler != nil {
+		if err := sup.Register(supervisor.Runner{
+			Name:   "asset-storage-reconciler",
+			Class:  supervisor.ClassRestartable,
+			Policy: restartablePolicy,
+			Run: func(ctx context.Context) error {
+				logServerf(ctx, logging.LevelInfo, logging.CodeServerSupervisor, "[BOOTSTRAP] asset storage probe started (tick=%s)", cfg.Runtime.Scheduler.ArtifactReconcileInterval)
+				a.AssetReconciler.Run(ctx, cfg.Runtime.Scheduler.ArtifactReconcileInterval, assetreconcile.DefaultProbeSample)
+				return nil
+			},
+		}); err != nil {
+			return nil, fmt.Errorf("supervisor register asset-storage-reconciler: %w", err)
 		}
 	}
 	if p != nil && p.SQLite != nil {

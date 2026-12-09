@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"velox-server/internal/assetreconcile"
 	"velox-server/internal/audittrail"
 	"velox-server/internal/config"
 	drivecleanup "velox-server/internal/drivecleanup"
@@ -39,6 +40,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "usage: velox-admin duplicate-delivery-manifest --db PATH [--output PATH] [--dry-run]")
 		fmt.Fprintln(stderr, "       velox-admin cleanup-drive-duplicates --db PATH --manifest PATH (--dry-run|--apply) [--actor ID]")
 		fmt.Fprintln(stderr, "       velox-admin reconcile-stale-executions --db PATH (--dry-run|--apply) [--output PATH] [--limit N] [--actor ID]")
+		fmt.Fprintln(stderr, "       velox-admin reconcile-local-storage --db PATH (--dry-run|--apply) [--assets-dir DIR] [--output PATH] [--limit N] [--actor ID]")
 		fmt.Fprintln(stderr, "       velox-admin audit-invariants --db PATH [--output PATH]")
 		fmt.Fprintln(stderr, "       velox-admin doctor --db PATH --job JOB_ID [--json] [--output PATH] [--stall-after DURATION]")
 		fmt.Fprintln(stderr, "       velox-admin reconcile-legacy-video-dead-letters --db PATH [--apply]")
@@ -49,6 +51,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if args[0] == "reconcile-stale-executions" {
 		return runStaleExecutionReconcile(args[1:], stdout, stderr)
+	}
+	if args[0] == "reconcile-local-storage" {
+		return runLocalStorageReconcile(args[1:], stdout, stderr)
 	}
 	if args[0] == "audit-invariants" {
 		return runInvariantAudit(args[1:], stdout, stderr)
@@ -208,6 +213,71 @@ func runDriveDuplicateCleanup(args []string, stdout, stderr io.Writer) error {
 	encoded = append(encoded, '\n')
 	if _, err := stdout.Write(encoded); err != nil {
 		return fmt.Errorf("write cleanup result: %w", err)
+	}
+	return nil
+}
+
+func runLocalStorageReconcile(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("reconcile-local-storage", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dbPath := fs.String("db", "", "SQLite database path")
+	assetsDir := fs.String("assets-dir", "", "asset storage directory (default: <VELOX_STORAGE_DIR>/assets)")
+	outputPath := fs.String("output", "", "write the JSON report to this path (default: stdout)")
+	dryRun := fs.Bool("dry-run", true, "scan and report without mutations (default true)")
+	apply := fs.Bool("apply", false, "retire diverged READY/local rows (explicit)")
+	limit := fs.Int("limit", 50000, "maximum findings to report")
+	actor := fs.String("actor", "velox-admin", "audit actor identifier")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*dbPath) == "" {
+		return fmt.Errorf("--db is required")
+	}
+	if *limit <= 0 {
+		return fmt.Errorf("--limit must be greater than zero")
+	}
+	if !*apply && !*dryRun {
+		return fmt.Errorf("--dry-run=false requires --apply")
+	}
+	if *apply {
+		*dryRun = false
+	}
+	dir := strings.TrimSpace(*assetsDir)
+	if dir == "" {
+		dir = assetreconcile.CanonicalAssetsDir(config.FromEnv().Runtime.StorageDir)
+	}
+	if dir == "" {
+		return fmt.Errorf("--assets-dir is required when VELOX_STORAGE_DIR is unset")
+	}
+
+	// Forward-only tool mode: the running master owns migrations, so this
+	// command must never apply pending schema changes to the live DB.
+	db, err := store.NewSQLiteStoreFromPath(*dbPath, false)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer db.Close()
+
+	reconciler, err := assetreconcile.New(db.DB(), dir, nil)
+	if err != nil {
+		return err
+	}
+	report, err := reconciler.Reconcile(context.Background(), *limit, *apply, *actor)
+	if err != nil {
+		return fmt.Errorf("reconcile local asset storage: %w", err)
+	}
+	encoded, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode reconciliation report: %w", err)
+	}
+	encoded = append(encoded, '\n')
+	if strings.TrimSpace(*outputPath) == "" {
+		_, err = stdout.Write(encoded)
+	} else {
+		err = os.WriteFile(*outputPath, encoded, 0o600)
+	}
+	if err != nil {
+		return fmt.Errorf("write reconciliation report: %w", err)
 	}
 	return nil
 }
