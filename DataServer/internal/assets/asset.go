@@ -72,6 +72,10 @@ type ResolveAssetCommand struct {
 	Reference    string // original source reference (URL, path, velox-asset://)
 	SourceType   string // override source type classification
 	MetadataJSON string // optional extra metadata
+	// UnboundedSize is reserved for the authenticated direct-publish MP4
+	// upload path. It disables only the byte ceiling for this registered
+	// asset; path, MIME, MP4, and media-probe checks still apply.
+	UnboundedSize bool
 
 	// PreRegistrationValidation runs against the staged, security-validated
 	// file before it can be deduplicated or inserted. It is intentionally an

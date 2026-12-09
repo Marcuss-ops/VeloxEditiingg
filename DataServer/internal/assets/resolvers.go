@@ -75,6 +75,14 @@ func (r *localFileResolver) Scheme() string   { return "file" }
 func (r *localFileResolver) ServerOnly() bool { return true }
 
 func (r *localFileResolver) Open(ctx context.Context, reference string) (*Source, error) {
+	return r.open(ctx, reference, false)
+}
+
+func (r *localFileResolver) OpenWithoutSizeLimit(ctx context.Context, reference string) (*Source, error) {
+	return r.open(ctx, reference, true)
+}
+
+func (r *localFileResolver) open(ctx context.Context, reference string, unboundedSize bool) (*Source, error) {
 	if r == nil || r.store == nil {
 		return nil, fmt.Errorf("asset store unavailable")
 	}
@@ -97,7 +105,14 @@ func (r *localFileResolver) Open(ctx context.Context, reference string) (*Source
 	} else if info.IsDir() {
 		return nil, fmt.Errorf("source is a directory")
 	}
-	if _, validationErr := inputsecurity.NewFetcher(r.store.SecurityPolicy()).ValidateFile(ctx, source, inputsecurity.KindUnknown, detectMediaType(source, filepath.Ext(source))); validationErr != nil {
+	fetcher := inputsecurity.NewFetcher(r.store.SecurityPolicy())
+	var validationErr error
+	if unboundedSize {
+		_, validationErr = fetcher.ValidateFileWithoutSizeLimit(ctx, source, inputsecurity.KindUnknown, detectMediaType(source, filepath.Ext(source)))
+	} else {
+		_, validationErr = fetcher.ValidateFile(ctx, source, inputsecurity.KindUnknown, detectMediaType(source, filepath.Ext(source)))
+	}
+	if validationErr != nil {
 		fetcher := inputsecurity.NewFetcher(r.store.SecurityPolicy())
 		_ = fetcher.Quarantine(source, inputsecurity.KindUnknown, inputsecurity.CodeOf(validationErr), validationErr.Error())
 		return nil, newAcquisitionError("reference", "file", validationErr.Error(), validationErr)

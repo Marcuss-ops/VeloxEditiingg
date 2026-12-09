@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	neturl "net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -59,6 +61,37 @@ func testResolverStore(t *testing.T) *Store {
 	policy.AllowPrivateNetworks = true
 	store.SetSecurityPolicy(policy)
 	return store
+}
+
+func TestResolverRegistry_UnboundedResolutionIsLocalAndRetainsPathChecks(t *testing.T) {
+	store := testResolverStore(t)
+	resolver := &localFileResolver{store: store}
+	registry := NewResolverRegistry(resolver)
+	path := filepath.Join(store.tmpDir, "large-direct-upload.txt")
+	if err := os.MkdirAll(store.tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), int(store.maxBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source, err := registry.ResolveLocalFileWithoutSizeLimit(context.Background(), path)
+	if err != nil {
+		t.Fatalf("ResolveLocalFileWithoutSizeLimit: %v", err)
+	}
+	defer source.Reader.Close()
+	data, err := io.ReadAll(source.Reader)
+	if err != nil || int64(len(data)) != store.maxBytes+1 {
+		t.Fatalf("unbounded source size = %d, err=%v", len(data), err)
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), int(store.maxBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.ResolveByInference(context.Background(), path); err == nil {
+		t.Fatal("bounded local resolution accepted a file above policy size")
+	}
+	if _, err := registry.ResolveLocalFileWithoutSizeLimit(context.Background(), "https://example.test/large.mp4"); err == nil {
+		t.Fatal("unbounded resolution accepted a remote URL")
+	}
 }
 
 func TestPublicDriveDownloadURL_FileLink(t *testing.T) {

@@ -40,7 +40,13 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 	}
 
 	// 1. Resolve via resolver registry → Source
-	source, err := s.registry.ResolveByInference(ctx, reference)
+	var source *Source
+	var err error
+	if cmd.UnboundedSize {
+		source, err = s.registry.ResolveLocalFileWithoutSizeLimit(ctx, reference)
+	} else {
+		source, err = s.registry.ResolveByInference(ctx, reference)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", reference, err)
 	}
@@ -67,7 +73,7 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 	if s.security != nil {
 		maxBytes = s.security.Policy().MaxBytes
 	}
-	if maxBytes <= 0 {
+	if !cmd.UnboundedSize && maxBytes <= 0 {
 		maxBytes = 256 * 1024 * 1024
 	}
 	// A4-3: pooled 1 MiB copy buffer (velox-shared/iopool) — asset staging
@@ -75,7 +81,11 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 	// churns GC under concurrent intake.
 	pooled := iopool.Get()
 	defer iopool.Put(pooled)
-	sizeBytes, err := io.CopyBuffer(stagingFile, io.LimitReader(tee, maxBytes+1), pooled[:])
+	reader := io.Reader(tee)
+	if !cmd.UnboundedSize {
+		reader = io.LimitReader(tee, maxBytes+1)
+	}
+	sizeBytes, err := io.CopyBuffer(stagingFile, reader, pooled[:])
 	if err != nil {
 		_ = stagingFile.Close()
 		_ = s.blobStore.RemoveStaging(stagingPath)
@@ -92,7 +102,7 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 		_ = s.blobStore.RemoveStaging(stagingPath)
 		return nil, fmt.Errorf("empty asset from %s", reference)
 	}
-	if sizeBytes > maxBytes {
+	if !cmd.UnboundedSize && sizeBytes > maxBytes {
 		securityErr := inputsecurity.NewError(inputsecurity.NormalizeKind(cmd.Kind), inputsecurity.ErrDownloadTooLarge, "asset exceeds the input byte limit", nil)
 		if s.security != nil {
 			_ = s.security.Quarantine(stagingPath, inputsecurity.NormalizeKind(cmd.Kind), inputsecurity.ErrDownloadTooLarge, securityErr.Error())
@@ -105,7 +115,13 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 		_ = s.blobStore.RemoveStaging(stagingPath)
 		return nil, fmt.Errorf("input security validator unavailable")
 	}
-	validation, validationErr := s.security.ValidateFile(ctx, stagingPath, inputsecurity.NormalizeKind(cmd.Kind), source.MIMEType)
+	var validation inputsecurity.Validation
+	var validationErr error
+	if cmd.UnboundedSize {
+		validation, validationErr = s.security.ValidateFileWithoutSizeLimit(ctx, stagingPath, inputsecurity.NormalizeKind(cmd.Kind), source.MIMEType)
+	} else {
+		validation, validationErr = s.security.ValidateFile(ctx, stagingPath, inputsecurity.NormalizeKind(cmd.Kind), source.MIMEType)
+	}
 	if validationErr != nil {
 		if quarantineErr := s.security.Quarantine(stagingPath, inputsecurity.NormalizeKind(cmd.Kind), inputsecurity.CodeOf(validationErr), validationErr.Error()); quarantineErr != nil {
 			return nil, fmt.Errorf("validate asset: %w; quarantine: %w", validationErr, quarantineErr)

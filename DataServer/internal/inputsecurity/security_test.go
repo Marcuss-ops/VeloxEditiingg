@@ -193,6 +193,26 @@ func TestValidateFileRejectsSymlinkEscapeAndRecordsMetric(t *testing.T) {
 	}
 }
 
+func TestValidateFileWithoutSizeLimitStillEnforcesInputSafety(t *testing.T) {
+	policy := testPolicy(t)
+	policy.MaxBytes = 5
+	path := filepath.Join(policy.TempDir, "large-direct-upload.txt")
+	if err := os.WriteFile(path, []byte("safe input larger than policy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fetcher := NewFetcher(policy)
+	if _, err := fetcher.ValidateFile(context.Background(), path, KindUnknown, "text/plain"); CodeOf(err) != ErrDownloadTooLarge {
+		t.Fatalf("bounded validation error = %v, want %s", err, ErrDownloadTooLarge)
+	}
+	validation, err := fetcher.ValidateFileWithoutSizeLimit(context.Background(), path, KindUnknown, "text/plain")
+	if err != nil {
+		t.Fatalf("unbounded validation rejected safe staged file: %v", err)
+	}
+	if validation.SizeBytes <= policy.MaxBytes {
+		t.Fatalf("test fixture size = %d, want greater than %d", validation.SizeBytes, policy.MaxBytes)
+	}
+}
+
 func TestQuarantineRejectsUncontrolledPath(t *testing.T) {
 	policy := testPolicy(t)
 	suspicious := filepath.Join(t.TempDir(), "outside.bin")
