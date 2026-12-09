@@ -77,6 +77,13 @@ type OutputManifest struct {
 	FfprobeOK       bool
 	FfprobeValid    bool
 	FfprobeErr      string
+	// FfprobeKind is the stable PROBE_* classification of a failed probe;
+	// FfprobeInfrastructure is true when the failure describes the host
+	// (timeout, cancel, SIGKILL) rather than the bytes. A manifest with
+	// FfprobeInfrastructure=true must never be read as proof the artifact is
+	// invalid.
+	FfprobeKind           string
+	FfprobeInfrastructure bool
 	// Timings describes the work performed while constructing this
 	// manifest. It is transport-local observability data; callers must not
 	// interpret TotalMS as only SHA time because it also includes metadata
@@ -217,6 +224,11 @@ func computeLocalManifest(ctx context.Context, path string, opts manifestOptions
 	}
 	if perr != nil {
 		m.FfprobeErr = perr.Error()
+		var probeErr *ProbeError
+		if errors.As(perr, &probeErr) {
+			m.FfprobeKind = string(probeErr.Kind)
+			m.FfprobeInfrastructure = probeErr.Environment()
+		}
 	} else {
 		m.Codec = probe.VideoCodec
 		m.AudioCodec = probe.AudioCodec

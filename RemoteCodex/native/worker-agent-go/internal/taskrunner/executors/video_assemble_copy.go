@@ -15,7 +15,6 @@ import (
 	"velox-worker-agent/internal/executor"
 	"velox-worker-agent/internal/runtimeassets"
 	"velox-worker-agent/internal/telemetry"
-	"velox-worker-agent/pkg/storage"
 	"velox-worker-agent/pkg/video/pipeline"
 )
 
@@ -121,16 +120,22 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 	}
 	// The packet-copy output is the final upload artifact too. Route it through
 	// the same canonical staging resolver as encode/scene.composite
-	// so this executor cannot silently bypass tmpfs reservations.
-	outputPath := filepath.Join(e.outputRoot, jobID+".mp4")
-	if resolver := storageResolverFromExecutionContext(execCtx); resolver != nil {
-		if placement, placeErr := resolver.Place(storage.ArtifactStaging, jobID+".mp4", estimateOutputBytesFromDuration(plan.DurationUS)); placeErr == nil {
-			outputPath = placement.Path
-		}
-	}
+	// so this executor cannot silently bypass tmpfs reservations. Outputs above
+	// the tmpfs ceiling go to durable NVMe: a publish failure must not leave a
+	// gigabyte in /dev/shm.
+	outputPath, _ := finalOutputPath(storageResolverFromExecutionContext(execCtx), e.outputRoot, jobID, plan.DurationUS)
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o750); err != nil {
 		return fail("OUTPUT_DIRECTORY", err)
 	}
+	// A failed packet mux leaves a partial file; a failed publish leaves a
+	// complete one. Keep the latter (artifact-first adoption owns it) and
+	// remove the former.
+	keepOutput := false
+	defer func() {
+		if !keepOutput {
+			_ = os.Remove(outputPath)
+		}
+	}()
 	wire, err := marshalCopyOnlyWire(plan, spec.JobID, outputPath, bindings)
 	if err != nil {
 		return fail("COPY_ONLY_PLAN_INVALID", err)
@@ -155,6 +160,9 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 	if err != nil {
 		return fail("FINAL_OUTPUT_INVALID", err)
 	}
+	// From here on the bytes are certified by hash and size: a later
+	// publication failure must not delete what the Producer can adopt.
+	keepOutput = true
 	if e.chunkStore != nil {
 		if err := e.emitChunkManifest(plan, profile, bindings, spec.JobID); err != nil {
 			return fail("CHUNK_MANIFEST_FAILED", err)

@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -82,18 +83,32 @@ func ProbeMediaDetails(ctx context.Context, path string) (MediaProbe, error) {
 		return MediaProbe{}, fmt.Errorf("ffprobe missing on PATH")
 	}
 
+	// The probe has its own budget: the operation context can outlive the
+	// publish queue by minutes, and a probe that inherits it is the reason a
+	// killed artifact used to be reported as invalid instead of retryable.
+	probeCtx, cancel := context.WithTimeout(ctx, probeBudget())
+	defer cancel()
+
 	args := []string{
 		"-v", "error",
+		// Bound the input scan. ffprobe has no -max_alloc (that is ffmpeg);
+		// probesize/analyzeduration are the two knobs that stop it from
+		// buffering an entire multi-GB source, and the frame count is never
+		// counted here (no -count_frames).
+		"-probesize", probeMaxAllocBytes(),
+		"-analyzeduration", "5M",
 		"-show_data_hash", "sha256",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
 		path,
 	}
-	cmd := exec.CommandContext(ctx, "ffprobe", args...)
+	cmd := exec.CommandContext(probeCtx, "ffprobe", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, runErr := cmd.Output()
 	if runErr != nil {
-		return MediaProbe{}, fmt.Errorf("ffprobe exec: %w", runErr)
+		return MediaProbe{}, classifyProbeError(probeCtx, path, runErr, stderr.String())
 	}
 	probe, err := parseFfprobeDetails(out)
 	if err != nil {
