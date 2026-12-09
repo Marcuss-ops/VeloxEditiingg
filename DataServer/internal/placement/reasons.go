@@ -53,6 +53,12 @@ const (
 	// connects. Benchmark harnesses (sequential_bench.sh) use this
 	// to target specific workers without drain/resume.
 	RejectPlacementPinMismatch RejectionCode = "placement_pin_mismatch"
+
+	// RejectWarmAffinityDeferred — the task's input assets are already in
+	// another eligible worker's CAS, so this worker defers the claim instead
+	// of turning the warm run into a full download. This is a soft placement
+	// signal: the task remains READY and the warmest worker claims it.
+	RejectWarmAffinityDeferred RejectionCode = "warm_affinity_deferred"
 )
 
 // Rejection describes why a single candidate was skipped.

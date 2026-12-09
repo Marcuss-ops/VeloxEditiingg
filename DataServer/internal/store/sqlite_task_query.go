@@ -139,7 +139,10 @@ GROUP BY t.task_id ORDER BY t.created_at ASC,t.task_id ASC LIMIT 1`
 	job.Payload = []byte(payload)
 	var payloadMap map[string]interface{}
 	if json.Unmarshal(job.Payload, &payloadMap) == nil {
-		job.PlacementPinWorkerID, _ = payloadMap["_placement_pin_worker_id"].(string)
+		job.PlacementPinWorkerID, _ = payloadMap[contract.PlacementPinWorkerIDPayloadKey].(string)
+		job.PlacementPinWorkerID = strings.TrimSpace(job.PlacementPinWorkerID)
+		job.PlacementPinOrigin, _ = payloadMap[contract.PlacementPinOriginPayloadKey].(string)
+		job.PlacementPinOrigin = strings.TrimSpace(job.PlacementPinOrigin)
 	}
 	return taskCandidatesFromDispatchableJobs([]dispatchable.Job{job})[0], true, nil
 }
@@ -174,6 +177,7 @@ func (r *SQLiteTaskRepository) listReadyCandidates(ctx context.Context, limit, o
 func taskCandidatesFromDispatchableJobs(jobs []dispatchable.Job) []placement.TaskCandidate {
 	var candidates []placement.TaskCandidate
 	for _, j := range jobs {
+		assetKeys, assetHashes := taskAssetAffinity(j.ExecutorID, j.ExecutorVersion, j.Payload)
 		candidates = append(candidates, placement.TaskCandidate{
 			TaskID:               j.TaskID,
 			JobID:                j.JobID,
@@ -183,41 +187,59 @@ func taskCandidatesFromDispatchableJobs(jobs []dispatchable.Job) []placement.Tas
 			CreatedAt:            j.CreatedAt,
 			Executor:             placement.NormalizeExecutorKey(j.ExecutorID, j.ExecutorVersion),
 			RequiredCapabilities: j.RequiredCapabilities,
+			RequiredAssetKeys:    assetKeys,
+			RequiredAssetHashes:  assetHashes,
 			PlacementPinWorkerID: j.PlacementPinWorkerID,
-			RequiredAssetKeys:    taskAssetKeys(j.ExecutorID, j.ExecutorVersion, j.Payload),
+			PlacementPinAuto:     contract.IsAutomaticPlacementPinOrigin(j.PlacementPinOrigin),
 		})
 	}
 	return candidates
 }
 
-// taskAssetKeys resolves the candidate's asset affinity from the executor
+// taskAssetAffinity resolves the candidate's asset affinity from the executor
 // contract. A registered executor declares its own inputs, so a window
 // preparation task carries exactly its source instead of every asset
-// referenced elsewhere in the job. Unregistered executors keep the legacy
-// payload scan so the migration can proceed one executor at a time.
-func taskAssetKeys(executorID string, executorVersion int, payload []byte) []string {
+// referenced elsewhere in the job. Both the logical key and the verified
+// SHA-256 are returned: the worker advertises its CAS by canonical key and by
+// content hash, and a plan asset addressed by Drive id only matches on its
+// digest. Unregistered executors keep the legacy payload scan so the
+// migration can proceed one executor at a time.
+func taskAssetAffinity(executorID string, executorVersion int, payload []byte) ([]string, []string) {
 	spec, err := taskcontract.TaskInputFromJSON(executorID, executorVersion, payload)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	assets, authoritative, err := taskcontract.Default().RequiredAssets(spec)
 	if !authoritative {
-		return sortedAssetKeys(payload)
+		return sortedAssetKeys(payload), nil
 	}
 	if err != nil {
 		// A registered executor with an invalid declaration has no
 		// trustworthy asset set. Returning nil is safer than falling back to
 		// a job-wide scan that could reintroduce unrelated dependencies.
-		return nil
+		return nil, nil
 	}
 	keys := make([]string, 0, len(assets))
+	hashes := make([]string, 0, len(assets))
 	for _, asset := range assets {
-		if asset.Key != "" {
-			keys = append(keys, asset.Key)
+		// One canonical identity per declared input, never two: the verified
+		// digest wins over the logical key because the worker cache stores
+		// content-addressed entries as sha256:<digest>. The logical key is
+		// the fallback while the digest is still unknown.
+		identity := strings.TrimSpace(asset.SHA256)
+		if identity == "" {
+			identity = strings.TrimSpace(asset.Key)
+		}
+		if identity != "" {
+			keys = append(keys, identity)
+		}
+		if asset.SHA256 != "" {
+			hashes = append(hashes, asset.SHA256)
 		}
 	}
 	sort.Strings(keys)
-	return keys
+	sort.Strings(hashes)
+	return keys, hashes
 }
 
 func sortedAssetKeys(payload []byte) []string {

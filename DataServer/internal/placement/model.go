@@ -77,6 +77,11 @@ type TaskCandidate struct {
 	// RequiredAssetKeys are canonical input assets referenced by the task.
 	// They are advisory for placement; leases remain the correctness gate.
 	RequiredAssetKeys []string
+	// RequiredAssetHashes are the verified SHA-256 content identities of the
+	// same inputs. Workers advertise their CAS both by canonical asset key and
+	// by sha256:<hex>; matching both identities keeps warm scoring effective
+	// when a stock asset is addressed by Drive id rather than by its digest.
+	RequiredAssetHashes []string
 
 	// PlacementPinWorkerID is the per-job worker pin extracted from
 	// the task spec payload (_placement_pin_worker_id). When
@@ -84,6 +89,12 @@ type TaskCandidate struct {
 	// worker on the initial attempt; after a lease expires, retries may move
 	// to another compatible worker for recovery.
 	PlacementPinWorkerID string
+
+	// PlacementPinAuto is true when the pin was derived by the Master from
+	// the PREPARE worker rather than supplied by an operator. Automatic pins
+	// are relaxed by the placement handler when that worker can no longer
+	// execute the task, so a lost worker cannot strand FINALIZE forever.
+	PlacementPinAuto bool
 }
 
 // WorkerSnapshot captures the placement-relevant state of a connected

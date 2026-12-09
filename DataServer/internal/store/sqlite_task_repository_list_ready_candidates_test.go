@@ -222,6 +222,39 @@ func TestSQLiteTaskRepository_ListReadyCandidatesExcludesRuntimeAssetsPending(t 
 	}
 }
 
+func TestSQLiteTaskRepository_ListReadyCandidatesParsesAutomaticPlacementPin(t *testing.T) {
+	r, db := openCandidatesTestDB(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 3, 20, 0, 0, 0, time.UTC)
+	seedCandidateTask(t, db, "T-auto", "J-auto", 10, "READY", false, "", "video.assemble.copy.v1", 1, t0)
+	seedCandidateTask(t, db, "T-operator", "J-operator", 10, "READY", false, "", "video.assemble.copy.v1", 1, t0.Add(time.Second))
+	if _, err := db.ExecContext(ctx, `INSERT INTO task_specs(task_id,payload_json) VALUES(?,?)`, "T-auto",
+		`{"_placement_pin_worker_id":"w-prep","_placement_pin_origin":"prepare_finalize"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO task_specs(task_id,payload_json) VALUES(?,?)`, "T-operator",
+		`{"_placement_pin_worker_id":"w-operator"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	candidates, err := r.ListReadyCandidates(ctx, 100)
+	if err != nil {
+		t.Fatalf("ListReadyCandidates: %v", err)
+	}
+	if len(candidates) != 2 {
+		t.Fatalf("candidates=%d, want 2", len(candidates))
+	}
+	byID := map[string]placement.TaskCandidate{candidates[0].TaskID: candidates[0], candidates[1].TaskID: candidates[1]}
+	auto := byID["T-auto"]
+	if auto.PlacementPinWorkerID != "w-prep" || !auto.PlacementPinAuto {
+		t.Fatalf("automatic pin=%+v, want w-prep with auto origin", auto)
+	}
+	operator := byID["T-operator"]
+	if operator.PlacementPinWorkerID != "w-operator" || operator.PlacementPinAuto {
+		t.Fatalf("operator pin=%+v, want w-operator without auto origin", operator)
+	}
+}
+
 func TestSQLiteTaskRepository_FutureTaskCandidateByJobIDIncludesPendingRuntimeAssets(t *testing.T) {
 	r, db := openCandidatesTestDB(t)
 	ctx := context.Background()

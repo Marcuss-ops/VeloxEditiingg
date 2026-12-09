@@ -62,6 +62,14 @@ func (m *Matcher) SetPin(workerID string) {
 	m.pinWorkerID.Store(strings.TrimSpace(workerID))
 }
 
+// PinnedWorker returns the current master-wide pin, or "" when no pin is
+// installed. Warm-affinity deferral must never hand a task to a peer that
+// Select would reject at its first terminal gate.
+func (m *Matcher) PinnedWorker() string {
+	pin, _ := m.pinWorkerID.Load().(string)
+	return pin
+}
+
 // Select evaluates candidates against the worker snapshot and returns
 // the first compatible match following priority+FIFO ordering.
 //
@@ -122,20 +130,29 @@ func (m *Matcher) Select(
 		return result
 	}
 
-	// Stable-sort candidates: priority DESC, then created_at ASC (FIFO).
+	// Stable-sort candidates: priority DESC, then warm-cache fraction DESC,
+	// then cached asset count DESC, then created_at ASC (FIFO).
 	ordered := append([]TaskCandidate(nil), candidates...)
+	cachedIdentities := normalizedAssetKeySet(worker.CachedAssetKeys)
+	warmScores := make([]int, len(ordered))
+	warmHits := make([]int, len(ordered))
+	for i := range ordered {
+		warmScores[i], warmHits[i] = warmCacheScore(ordered[i], cachedIdentities)
+	}
 
 	sort.SliceStable(ordered, func(i, j int) bool {
 		if ordered[i].Priority != ordered[j].Priority {
 			return ordered[i].Priority > ordered[j].Priority
 		}
 		// Within the same priority, prefer the task whose inputs are
-		// already present on this worker. This is an advisory warm-cache
-		// bonus; a cold worker remains fully eligible.
-		warmI := cachedAssetCount(worker, ordered[i])
-		warmJ := cachedAssetCount(worker, ordered[j])
-		if warmI != warmJ {
-			return warmI > warmJ
+		// already present on this worker. The fraction of the plan that is
+		// local (not the raw count) is the placement signal; a cold worker
+		// remains fully eligible.
+		if warmScores[i] != warmScores[j] {
+			return warmScores[i] > warmScores[j]
+		}
+		if warmHits[i] != warmHits[j] {
+			return warmHits[i] > warmHits[j]
 		}
 		return ordered[i].CreatedAt.Before(ordered[j].CreatedAt)
 	})
@@ -261,15 +278,94 @@ func phaseCapacityCheck(worker WorkerSnapshot, candidate TaskCandidate) string {
 	return ""
 }
 
-func cachedAssetCount(worker WorkerSnapshot, candidate TaskCandidate) int {
-	if len(candidate.RequiredAssetKeys) == 0 || len(worker.CachedAssetKeys) == 0 {
-		return 0
+const warmScoreScale = 1_000_000
+
+// NormalizeAssetIdentity maps the identity forms used by the Master plan and
+// the worker CAS to one comparison key: lowercase, transport scheme removed,
+// surrounding whitespace trimmed. Plan assets are usually bare SHA-256
+// digests, while the worker cache stores content-addressed entries as
+// sha256:<digest>; comparing the raw strings silently defeated warm scoring.
+func NormalizeAssetIdentity(raw string) string {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	key = strings.TrimPrefix(key, "sha256:")
+	key = strings.TrimPrefix(key, "content:")
+	key = strings.TrimPrefix(key, "velox-asset://")
+	key = strings.TrimPrefix(key, "velox-drive://")
+	return strings.TrimSpace(key)
+}
+
+func normalizedAssetKeySet(keys map[string]struct{}) map[string]struct{} {
+	if len(keys) == 0 {
+		return nil
 	}
-	count := 0
-	for _, key := range candidate.RequiredAssetKeys {
-		if _, ok := worker.CachedAssetKeys[key]; ok {
-			count++
+	out := make(map[string]struct{}, len(keys))
+	for key := range keys {
+		if normalized := NormalizeAssetIdentity(key); normalized != "" {
+			out[normalized] = struct{}{}
 		}
 	}
-	return count
+	return out
+}
+
+func normalizedRequiredIdentities(candidate TaskCandidate) map[string]struct{} {
+	required := make(map[string]struct{}, len(candidate.RequiredAssetKeys)+len(candidate.RequiredAssetHashes))
+	add := func(raw string) {
+		if normalized := NormalizeAssetIdentity(raw); normalized != "" {
+			required[normalized] = struct{}{}
+		}
+	}
+	for _, key := range candidate.RequiredAssetKeys {
+		add(key)
+	}
+	for _, hash := range candidate.RequiredAssetHashes {
+		add(hash)
+	}
+	return required
+}
+
+// warmCacheScore returns the fraction of the candidate's declared inputs that
+// are already materialized on the worker (scaled to parts-per-million) and the
+// absolute number of matched identities.
+func warmCacheScore(candidate TaskCandidate, cached map[string]struct{}) (int, int) {
+	if len(cached) == 0 {
+		return 0, 0
+	}
+	required := normalizedRequiredIdentities(candidate)
+	if len(required) == 0 {
+		return 0, 0
+	}
+	hits := 0
+	for identity := range required {
+		if _, ok := cached[identity]; ok {
+			hits++
+		}
+	}
+	return (hits * warmScoreScale) / len(required), hits
+}
+
+// WarmAffinityScore is the per-worker affinity of one candidate: the fraction
+// of its declared inputs already present in the worker's advertised CAS.
+func WarmAffinityScore(worker WorkerSnapshot, candidate TaskCandidate) int {
+	score, _ := warmCacheScore(candidate, normalizedAssetKeySet(worker.CachedAssetKeys))
+	return score
+}
+
+// SelectWarmestWorker returns the worker with the strongest cache affinity for
+// the task. A zero score is never a placement decision; callers must only
+// defer when the returned score is strictly positive and higher than the
+// caller's own score. Ties are broken deterministically by worker_id.
+func SelectWarmestWorker(workers []WorkerSnapshot, candidate TaskCandidate) (WorkerSnapshot, int) {
+	best := WorkerSnapshot{}
+	bestScore := 0
+	for _, worker := range workers {
+		if worker.WorkerID == "" {
+			continue
+		}
+		score := WarmAffinityScore(worker, candidate)
+		if score > bestScore || (score == bestScore && score > 0 && (best.WorkerID == "" || worker.WorkerID < best.WorkerID)) {
+			best = worker
+			bestScore = score
+		}
+	}
+	return best, bestScore
 }
