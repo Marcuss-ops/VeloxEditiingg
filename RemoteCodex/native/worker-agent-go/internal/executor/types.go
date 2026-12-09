@@ -313,8 +313,9 @@ type ArtifactRef struct {
 	MediaMetadata *ArtifactMediaMetadata `json:"media_metadata,omitempty"`
 }
 
-// ArtifactMediaMetadata contains ffprobe facts for the exact artifact bytes
-// identified by Hash. Zero values mean ffprobe did not report that field.
+// ArtifactMediaMetadata contains media facts for the exact artifact bytes
+// identified by Hash. Probe records whether they came from the native muxer
+// contract or optional ffprobe enrichment.
 type ArtifactMediaMetadata struct {
 	VideoDurationUS        int64   `json:"video_duration_us"`
 	AudioDurationUS        int64   `json:"audio_duration_us"`
@@ -326,6 +327,7 @@ type ArtifactMediaMetadata struct {
 	FPSDen                 int     `json:"fps_den"`
 	OverlaySegmentsApplied int64   `json:"overlay_segments_applied"`
 	Probe                  string  `json:"probe"`
+	ProbeStatus            string  `json:"probe_status,omitempty"`
 }
 
 // ── Executor ──────────────────────────────────────────────────────────────────

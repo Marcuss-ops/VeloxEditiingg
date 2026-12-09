@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"velox-worker-agent/internal/executor"
 	"velox-worker-agent/internal/publisher"
 )
 
@@ -40,7 +41,7 @@ func TestArtifactFromFile_HashMatchesBufferedSHA(t *testing.T) {
 		t.Fatalf("write fixture: %v", err)
 	}
 
-	got, err := artifactFromFile("video/mp4", path)
+	got, err := artifactFromFile(context.Background(), "video/mp4", path, nil)
 	if err != nil {
 		t.Fatalf("artifactFromFile: %v", err)
 	}
@@ -79,7 +80,7 @@ func TestArtifactFromFile_RejectsMissingFFprobeMetadata(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not a verified media artifact"), 0o644); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
-	if _, err := artifactFromFile("video/mp4", path); err == nil {
+	if _, err := artifactFromFile(context.Background(), "video/mp4", path, nil); err == nil {
 		t.Fatal("final video artifact without ffprobe metadata must fail")
 	}
 }
@@ -90,14 +91,43 @@ func TestArtifactFromFile_RejectsEmptyFile(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
-	if _, err := artifactFromFile("video/mp4", path); err == nil {
+	if _, err := artifactFromFile(context.Background(), "video/mp4", path, nil); err == nil {
 		t.Fatal("artifactFromFile on an empty file must fail")
 	}
 }
 
 func TestArtifactFromFile_MissingFileFails(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := artifactFromFile("video/mp4", filepath.Join(dir, "nope.mp4")); err == nil {
+	if _, err := artifactFromFile(context.Background(), "video/mp4", filepath.Join(dir, "nope.mp4"), nil); err == nil {
 		t.Fatal("artifactFromFile on a missing file must fail")
+	}
+}
+
+func TestArtifactFromFile_NativeMuxerFactsSkipOptionalProbe(t *testing.T) {
+	previousProbe := probeMediaDetails
+	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
+		t.Fatal("native muxer facts should avoid the external ffprobe pass")
+		return publisher.MediaProbe{}, nil
+	}
+	t.Cleanup(func() { probeMediaDetails = previousProbe })
+
+	path := filepath.Join(t.TempDir(), "out.mp4")
+	content := []byte("muxer-certified-output")
+	if err := os.WriteFile(path, content, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	fallback := &executor.ArtifactMediaMetadata{
+		VideoDurationUS: 5_000_000, AudioDurationUS: 5_000_000,
+		FrameCount: 120, Width: 1920, Height: 1080, FPS: 24, FPSNum: 24, FPSDen: 1,
+	}
+	got, err := artifactFromFile(context.Background(), "video/mp4", path, fallback)
+	if err != nil {
+		t.Fatalf("native muxer metadata failed artifact: %v", err)
+	}
+	if got.Hash != func() string { sum := sha256.Sum256(content); return hex.EncodeToString(sum[:]) }() {
+		t.Fatalf("artifact hash = %q, want hash of muxer output", got.Hash)
+	}
+	if got.MediaMetadata == nil || got.MediaMetadata.Probe != "native_muxer" || got.MediaMetadata.ProbeStatus != "PROBE_SKIPPED_MUXER_CERTIFIED" || got.MediaMetadata.FrameCount != 120 {
+		t.Fatalf("metadata = %+v, want native muxer facts with probe skipped", got.MediaMetadata)
 	}
 }

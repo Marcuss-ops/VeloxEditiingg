@@ -206,9 +206,9 @@ func (r *Resolver) Place(class Class, rel string, sizeBytes int64) (Placement, e
 	}
 }
 
-// placeArtifactStaging implements the ARTIFACT_STAGING decision: try to
-// reserve tmpfs capacity for sizeBytes; fall back to durable NVMe when the
-// reservation fails, tmpfs is disabled, or the size is unknown.
+// placeArtifactStaging implements ARTIFACT_STAGING: only artifacts smaller
+// than MaxArtifactTmpfsBytes can use tmpfs. Larger/unknown artifacts and
+// placements that cannot be reserved go to durable NVMe.
 func (r *Resolver) placeArtifactStaging(rel string, sizeBytes int64) (Placement, error) {
 	if r.staging != nil {
 		if path, reserved, reason, ok := r.staging.reserve(rel, sizeBytes); ok {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,11 +124,23 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 	// the same canonical staging resolver as encode/scene.composite
 	// so this executor cannot silently bypass tmpfs reservations.
 	outputPath := filepath.Join(e.outputRoot, jobID+".mp4")
+	var outputResolver *storage.Resolver
 	if resolver := storageResolverFromExecutionContext(execCtx); resolver != nil {
+		outputResolver = resolver
 		if placement, placeErr := resolver.Place(storage.ArtifactStaging, jobID+".mp4", estimateOutputBytesFromDuration(plan.DurationUS)); placeErr == nil {
 			outputPath = placement.Path
 		}
 	}
+	keepOutput := false
+	defer func() {
+		if keepOutput {
+			return
+		}
+		_ = os.Remove(outputPath)
+		if outputResolver != nil {
+			outputResolver.ReleaseStagingPath(outputPath)
+		}
+	}()
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o750); err != nil {
 		return fail("OUTPUT_DIRECTORY", err)
 	}
@@ -151,7 +164,17 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 			return fail("FMP4_OUTPUT_INVALID", err)
 		}
 	}
-	artifact, err := artifactFromFile("video/mp4", outputPath)
+	durationUS := plan.DurationUS
+	if metrics.DurationSec > 0 {
+		durationUS = int64(math.Round(metrics.DurationSec * 1_000_000))
+	}
+	nativeMetadata := &executor.ArtifactMediaMetadata{
+		VideoDurationUS: durationUS, AudioDurationUS: durationUS,
+		FrameCount: metrics.Frames, Width: profile.Width, Height: profile.Height,
+		FPS:    float64(profile.FPSNum) / float64(profile.FPSDen),
+		FPSNum: profile.FPSNum, FPSDen: profile.FPSDen, Probe: "native_muxer",
+	}
+	artifact, err := artifactFromFile(ctx, "video/mp4", outputPath, nativeMetadata)
 	if err != nil {
 		return fail("FINAL_OUTPUT_INVALID", err)
 	}
@@ -163,6 +186,7 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 			return fail("CHUNK_MANIFEST_FAILED", err)
 		}
 	}
+	keepOutput = true
 	// The packet-copy path is the only executor that previously dropped the
 	// engine ledgers: its cost IS engine work (packet mux, input opens, seeks),
 	// so without these rows the Master read model had no engine phase to

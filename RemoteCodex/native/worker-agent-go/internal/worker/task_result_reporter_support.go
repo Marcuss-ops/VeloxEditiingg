@@ -151,6 +151,7 @@ func buildTaskResult(r *taskResultReporter, pte *PendingTaskExecution, taskID, a
 				"fps_num": float64(ref.MediaMetadata.FPSNum), "fps_den": float64(ref.MediaMetadata.FPSDen),
 				"overlay_segments_applied": float64(ref.MediaMetadata.OverlaySegmentsApplied),
 				"probe":                    ref.MediaMetadata.Probe,
+				"probe_status":             ref.MediaMetadata.ProbeStatus,
 			}
 		}
 		if value, err := structpb.NewStruct(output); err == nil {

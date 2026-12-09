@@ -3,11 +3,20 @@ package publisher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
+
+var (
+	ErrProbeTimeout = errors.New("ffprobe timeout")
+	ErrProbeKilled  = errors.New("ffprobe killed")
+)
+
+const mediaProbeTimeout = 30 * time.Second
 
 // manifest_ffprobe.go owns the best-effort ffprobe enrichment of
 // OutputManifest (ProbeMediaDetails + parseFfprobeJSON) and the legacy
@@ -81,12 +90,19 @@ type ffprobeFormat struct {
 // Returns an error when ffprobe is missing, non-zero-exits, or emits invalid
 // JSON. Callers decide whether missing media streams are a quality failure.
 func ProbeMediaDetails(ctx context.Context, path string) (MediaProbe, error) {
+	return probeMediaDetailsWithTimeout(ctx, path, mediaProbeTimeout)
+}
+
+func probeMediaDetailsWithTimeout(ctx context.Context, path string, timeout time.Duration) (MediaProbe, error) {
 	if _, lookErr := exec.LookPath("ffprobe"); lookErr != nil {
 		return MediaProbe{}, fmt.Errorf("ffprobe missing on PATH")
 	}
 
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	args := []string{
 		"-v", "error",
+		"-max_alloc", "67108864",
 		"-show_data_hash", "sha256",
 		"-print_format", "json",
 		"-show_format",
@@ -94,9 +110,21 @@ func ProbeMediaDetails(ctx context.Context, path string) (MediaProbe, error) {
 		"-count_frames",
 		path,
 	}
-	cmd := exec.CommandContext(ctx, "ffprobe", args...)
+	cmd := exec.CommandContext(probeCtx, "ffprobe", args...)
 	out, runErr := cmd.Output()
 	if runErr != nil {
+		// A job-level cancellation is authoritative. A probe-local timeout or
+		// external kill is separately classified so callers can retain an
+		// already-certified artifact and skip optional enrichment.
+		if err := ctx.Err(); err != nil {
+			return MediaProbe{}, err
+		}
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			return MediaProbe{}, fmt.Errorf("%w: %v", ErrProbeTimeout, runErr)
+		}
+		if exitErr, ok := runErr.(*exec.ExitError); ok && exitErr.ExitCode() == -1 {
+			return MediaProbe{}, fmt.Errorf("%w: %v", ErrProbeKilled, runErr)
+		}
 		return MediaProbe{}, fmt.Errorf("ffprobe exec: %w", runErr)
 	}
 	probe, err := parseFfprobeDetails(out)
