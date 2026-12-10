@@ -141,8 +141,12 @@ implemented here as new atomic commits.
 
 - Production startup logged the existing asset-reconciliation probe result
   `ready_local=8 sampled=8 missing=7 size_mismatch=0`. No automatic repair was
-  run. This data discrepancy is outside the enforce canary and should be
-  investigated read-only before relying on affected local assets.
+  run. A read-only catalog/filesystem check found four missing historical
+  `direct_social_upload` files and three missing `drive_deferred` clips; the
+  eighth sampled asset is present. None of these seven asset IDs is present in
+  `job_asset_refs` for canary job `job_babae28e131bc136`, so they did not affect
+  its result. The data discrepancy remains unmodified; check any affected
+  asset's source before relying on it.
 
 ## External boundary
 
