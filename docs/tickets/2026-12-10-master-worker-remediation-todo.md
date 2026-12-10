@@ -3,10 +3,10 @@
 **Scope:** this `VeloxEditiingg` checkout only: Master 51 and Worker 57.
 Producer 77 and its repository are not reachable from this checkout.
 
-**Baseline:** `main` and freshly fetched `origin/main` both point to
-`167ce88e8b5be801564a082274896222e3067555`; ahead/behind is `0/0`. The
-working tree has no tracked changes. Two untracked Codex transcripts were
-present before this work and are being preserved. The six commit IDs named in
+**Initial baseline:** before this work, `main` and freshly fetched `origin/main`
+both pointed to `167ce88e8b5be801564a082274896222e3067555`; ahead/behind was
+`0/0`. Two pre-existing untracked Codex transcripts are preserved. The six
+commit IDs named in
 the incident note (`d24448bd`, `cf565186`, `3e441cfd`, `4509c8be`, `59bbdd19`,
 `f52a42b5`) are not present in the current Git object database or refs, so
 their diffs cannot be cherry-picked from this checkout. Matching behavior
@@ -55,7 +55,8 @@ implemented here as new atomic commits.
   pre-existing failures precisely.
 - [x] Publish signed Master/Worker images through repository workflows,
   deploy only to 51/57 via canonical paths, and verify health, worker identity,
-  digest, and zero active jobs after rollout.
+  digest, and zero active jobs after rollout. Latest Master image evidence is
+  recorded below; Worker 57 remains on its verified digest.
 - [x] Update this checklist with commit IDs, test results, deployed digests,
   and the final status of every reachable item.
 
@@ -96,15 +97,17 @@ implemented here as new atomic commits.
   `job_1bfdc74d54602151` (722,998,929 bytes). The effective mode remains
   `shadow` for these observed runs (the production env file then omitted
   `VELOX_PROMOTE_MODE`; the code default was `shadow`).
-- [ ] **Enforce canary.** `VELOX_PROMOTE_MODE=enforce` was enabled on Master 51
+- [ ] **Enforce canary.** `VELOX_PROMOTE_MODE=enforce` is enabled on Master 51
   at 2026-12-10 21:20 UTC after the shadow preflight above. The service
-  restarted with that exact process environment and returned healthy/ready;
-  Worker 57 is CONNECTED/ready with zero active tasks. At the 21:20 UTC audit
-  there were zero queued/running jobs, so no post-promotion video has run yet.
-  The enforce path now emits a success record with `copy_bytes`; the local
-  deploy resolver preserves the current setting instead of resetting it to
-  `shadow`. The instrumentation has passed the store tests/build and its
-  signed image rollout is pending.
+  is running signed image
+  `ghcr.io/marcuss-ops/velox-server@sha256:dfd4016b0e7f62be6237bf2d8b3c2f4ae2015d303fa560a227c3581c0c3c6157`
+  from commit `8130cb5779f7f05cfe11e807ee4b6528f1b43af6`. `/health` is
+  `healthy`, `/ready` is `ready`, the installed env retains `enforce`, and
+  Worker 57 reconnected as immutable ID `host_57_129_132_133` on the previously
+  verified digest `f782576679462b7fd5e1ea1c889628a5a8ee0baf65ce129872748441cfa4fcfd`.
+  The new image logs successful enforce renames with `copy_bytes`. No real
+  video job has run since the mode was activated and this image was deployed;
+  the malformed-plan job below is not an enforce canary.
   Complete this checkbox only after three real video jobs succeed and Master /
   Worker remain healthy; record their job IDs and confirm there is no rename
   fallback. Roll back to `shadow` if any artifact finalization fails.
@@ -116,6 +119,19 @@ implemented here as new atomic commits.
   and `assetreconcile.go` (10 violations). The same failure is recorded on
   baseline commit `167ce88e`; neither file differs in this task. All focused
   Go tests/builds and the Master image release passed.
+
+- [x] **Invalid-contract fail-fast observed in production.** Job
+  `job_19b9c7a3b3c800b7` was created at `21:44:26Z` and terminalized as
+  `FAILED` at `21:44:44Z`, with `error_code=TASK_CONTRACT_INVALID`, a populated
+  `completed_at`, and precise `source_range_out_of_bounds` diagnostics for
+  segments 29 and 93. This proves it did not remain in the placement retry
+  loop. It is a malformed input and is not one of the three valid-video enforce
+  canary jobs.
+
+- Production startup logged the existing asset-reconciliation probe result
+  `ready_local=8 sampled=8 missing=7 size_mismatch=0`. No automatic repair was
+  run. This data discrepancy is outside the enforce canary and should be
+  investigated read-only before relying on affected local assets.
 
 ## External boundary
 
@@ -156,4 +172,22 @@ implemented here as new atomic commits.
   active mode. The OpenBao mock test passes for default, enforce, and invalid
   values; local `deploy-production.sh --check --local` resolved `enforce` and
   passed without mutation. Store tests and full DataServer build pass; signed
-  image rollout of this instrumentation is pending.
+  image `dfd4016b…` is deployed on Master 51. The first canonical invocation
+  selected the old digest because its systemd environment file overrode the
+  command-line image setting; no unverified image was left running. A corrected
+  canonical invocation used a temporary restricted environment file and the
+  required explicit version, then installed the signed digest above. Final
+  verification confirmed the image, runtime commit, health, readiness,
+  `enforce` mode, and Worker 57 reconnect.
+- 2026-12-10 21:44 UTC: production invalid-plan job
+  `job_19b9c7a3b3c800b7` ended `FAILED/TASK_CONTRACT_INVALID` in 18 seconds;
+  DB evidence includes both segment paths, exact error detail, and completion
+  time.
+- 2026-12-10 21:48 UTC: signed Master digest
+  `dfd4016b0e7f62be6237bf2d8b3c2f4ae2015d303fa560a227c3581c0c3c6157`
+  deployed through `scripts/operator/deploy-production.sh --apply --local`;
+  `/health` and `/ready` return healthy/ready at commit
+  `8130cb5779f7f05cfe11e807ee4b6528f1b43af6`. Worker 57 authenticated and
+  reconnected; its running and desired digest still match
+  `f782576679462b7fd5e1ea1c889628a5a8ee0baf65ce129872748441cfa4fcfd`.
+  The installed env and container retain `VELOX_PROMOTE_MODE=enforce`.
