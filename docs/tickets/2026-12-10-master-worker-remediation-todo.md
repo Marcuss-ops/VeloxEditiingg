@@ -101,6 +101,10 @@ implemented here as new atomic commits.
   restarted with that exact process environment and returned healthy/ready;
   Worker 57 is CONNECTED/ready with zero active tasks. At the 21:20 UTC audit
   there were zero queued/running jobs, so no post-promotion video has run yet.
+  The enforce path now emits a success record with `copy_bytes`; the local
+  deploy resolver preserves the current setting instead of resetting it to
+  `shadow`. The instrumentation has passed the store tests/build and its
+  signed image rollout is pending.
   Complete this checkbox only after three real video jobs succeed and Master /
   Worker remain healthy; record their job IDs and confirm there is no rename
   fallback. Roll back to `shadow` if any artifact finalization fails.
@@ -146,3 +150,10 @@ implemented here as new atomic commits.
   rechecked. The three-job enforce canary remains in progress pending real
   video submissions. Producer 77 handoff and source-media repair remain
   outside this checkout.
+- 2026-12-10: `blobstore.PromoteDurable` now logs successful enforce renames
+  with copied-byte equivalent; `resolve-master-env.sh` validates and renders
+  `VELOX_PROMOTE_MODE`, and local canonical deployment preserves the currently
+  active mode. The OpenBao mock test passes for default, enforce, and invalid
+  values; local `deploy-production.sh --check --local` resolved `enforce` and
+  passed without mutation. Store tests and full DataServer build pass; signed
+  image rollout of this instrumentation is pending.

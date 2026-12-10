@@ -90,6 +90,22 @@ fi
 : "${VELOX_SMOKE_ASSET_ID:?impostare VELOX_SMOKE_ASSET_ID}"
 [[ "$VELOX_SERVER_IMAGE" == *'@sha256:'* ]] || fail "VELOX_SERVER_IMAGE deve essere un riferimento pinned @sha256"
 
+# The Master runtime env is a complete materialization. Preserve the active
+# blob-promotion mode on local deployments unless the operator explicitly
+# overrides it; otherwise a routine release would silently reset enforce to
+# the resolver's safe shadow default. Remote deployments must pass the mode
+# explicitly in their deployment environment.
+if [[ "$LOCAL_MODE" == 1 && -z "${VELOX_PROMOTE_MODE:-}" ]]; then
+    VELOX_PROMOTE_MODE="$(sudo sed -n 's/^VELOX_PROMOTE_MODE=//p' /etc/velox-server.env | tail -n 1)" \
+        || fail "impossibile leggere VELOX_PROMOTE_MODE dal Master"
+fi
+VELOX_PROMOTE_MODE="${VELOX_PROMOTE_MODE:-shadow}"
+case "$VELOX_PROMOTE_MODE" in
+    off|shadow|enforce) ;;
+    *) fail "VELOX_PROMOTE_MODE deve essere off, shadow o enforce" ;;
+esac
+log "blob promotion mode=$VELOX_PROMOTE_MODE"
+
 # Input opzionali del resolver (TLS gate) — pass-through, mai obbligatori qui:
 # il resolver applica lo stesso contratto di validate-master-env.sh.
 export VELOX_ALLOWED_WORKER_IPS="${VELOX_ALLOWED_WORKER_IPS:-}"
@@ -118,6 +134,7 @@ VELOX_ALLOWED_WORKER_IPS="$VELOX_ALLOWED_WORKER_IPS" \
 VELOX_SMOKE_ASSET_ID="$VELOX_SMOKE_ASSET_ID" \
 VELOX_SOCIAL_API_URL="$VELOX_SOCIAL_API_URL" \
 VELOX_SOCIAL_CALLBACK_BASE_URL="$VELOX_SOCIAL_CALLBACK_BASE_URL" \
+VELOX_PROMOTE_MODE="$VELOX_PROMOTE_MODE" \
     bash "$RESOLVER" --require-all
 
 log "validate env (locale, blocking)"

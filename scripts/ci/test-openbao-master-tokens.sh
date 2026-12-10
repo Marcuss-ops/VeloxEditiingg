@@ -71,6 +71,8 @@ grep -q 'scripts/operator/deploy-production.sh' "$ROOT/.github/workflows/deploy.
     || fail 'deploy.yml non indirizza al deploy locale OpenBao → master'
 grep -q 'resolve-master-env.sh' "$ROOT/scripts/operator/deploy-production.sh" \
     || fail 'deploy-production.sh non usa il resolver canonical resolve-master-env.sh'
+grep -q 'VELOX_PROMOTE_MODE=.*\/etc\/velox-server.env' "$ROOT/scripts/operator/deploy-production.sh" \
+    || fail 'deploy-production.sh non conserva il promote mode attivo sul deploy locale'
 grep -q 'velox/production/master/admin-token' "$ROOT/deploy/velox-server.env.example" \
     || fail 'velox-server.env.example non documenta l origine OpenBao'
 [[ ! -e "$ROOT/deploy/group_vars/vault.yml.example" ]] \
@@ -184,6 +186,7 @@ for line in \
     "VELOX_SERVER_IMAGE=ghcr.io/marcuss-ops/velox-server@sha256:$PINNED_SHA" \
     'SOCIAL_API_URL=https://social.example.com/api' \
     'SOCIAL_CALLBACK_BASE_URL=https://social.example.com/cb' \
+    'VELOX_PROMOTE_MODE=shadow' \
     'VELOX_GRPC_ALLOW_INSECURE_DEV=true'; do
     grep -qxF "$line" "$ENV_FILE" || fail "env file non contiene: $line"
 done
@@ -191,6 +194,33 @@ if grep -q 'vault_velox_' "$ENV_FILE"; then
     fail 'naming legacy vault_velox_* presente nell env materializzato'
 fi
 pass 'risoluzione completa → env file 0600 con chiavi canoniche, zero vault_velox_*'
+
+# The storage promotion mode is a non-secret operator setting. It defaults
+# safely to shadow and accepts enforce only when explicitly selected.
+rm -f "$ENV_FILE"
+env "${REQUIRED_ENV[@]}" \
+    OPENBAO_ROLE_ID=r OPENBAO_SECRET_ID=valid-secret-id \
+    VELOX_PROMOTE_MODE=enforce \
+    bash "$RESOLVE" >/dev/null \
+    || fail 'VELOX_PROMOTE_MODE=enforce deve essere materializzabile'
+grep -qxF 'VELOX_PROMOTE_MODE=enforce' "$ENV_FILE" \
+    || fail 'env file non conserva VELOX_PROMOTE_MODE=enforce'
+pass 'VELOX_PROMOTE_MODE=enforce → preservato nel runtime env'
+
+rm -f "$ENV_FILE"
+if env "${REQUIRED_ENV[@]}" \
+    OPENBAO_ROLE_ID=r OPENBAO_SECRET_ID=valid-secret-id \
+    VELOX_PROMOTE_MODE=invalid \
+    bash "$RESOLVE" >/dev/null 2>&1; then
+    fail 'VELOX_PROMOTE_MODE invalido deve fallire chiuso'
+fi
+[[ ! -f "$ENV_FILE" ]] || fail 'mode invalido non deve materializzare env file'
+pass 'VELOX_PROMOTE_MODE invalido → fail-closed'
+
+env "${REQUIRED_ENV[@]}" \
+    OPENBAO_ROLE_ID=r OPENBAO_SECRET_ID=valid-secret-id \
+    bash "$RESOLVE" >/dev/null \
+    || fail 'risoluzione canonica default necessaria per il validatore'
 
 # L'env materializzato deve superare il validatore canonico (stesso gate di
 # install-server.sh e deploy-production.sh). Il validatore è tracciato
