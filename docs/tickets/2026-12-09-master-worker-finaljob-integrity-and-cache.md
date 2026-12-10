@@ -160,3 +160,31 @@ Lo smoke canary è riuscito e il worker è `CONNECTED/HEALTHY`.
   intenzionale, resta da identificare il processo/operator che l'ha avviata;
   l'evidenza disponibile dimostra la ricreazione ma non l'identità dell'attore.
 
+## Rollout worker 57 — 2026-12-10 13:20 UTC
+
+- Promossa tramite il Master 51 l'immagine immutabile prodotta dalla release
+  CI `48398781690` (commit `9000ee4975dce2581965f4f348a83ec714430ee8`):
+  `ghcr.io/marcuss-ops/velox-worker@sha256:bbcc351a1d9ca39510527ec15d440ae947f5bf692faf8149ef8ee2b809eb5025`.
+- Il workflow `Worker image release` è terminato `success`: race tests,
+  build, firma Cosign, verifica digest/firma, baseline, bootstrap reale e smoke
+  audio/mixed. Il baseline associato registra `bundle_hash`=
+  `ebc637080d30826ea35adeb2d30b2f4c8cd22062ab9ce450832c4869cf1b4d59`,
+  `engine_sha256`=
+  `8a93fd3da630527b905a9ce5c2d3d04e70df475861af49e311ff89069ad2a7b7`,
+  `source_hash`=
+  `ca2d02d609f9526a9c67f4f92afb170875ce9c34f40ba95b19494f170a060068`,
+  protocol `v3` e versione `v1.4.61`. La provenienza Cosign è legata al
+  workflow `worker-image.yml` su `main` e allo stesso commit.
+- Gli executor certificati nel codice sono `video.assemble.copy.v1@1` e
+  `video.source.certify.v1@1`.
+- Sul Master 51 il preflight `fleetctl doctor --production` era verde e il
+  worker `host_57_129_132_133` era `CONNECTED/HEALTHY`, inattivo (`0/4`). È
+  stato drenato (`a0631ebe-047f-40db-be6d-698dab81b637`), aggiornato tramite
+  FleetController (`4721abf8-fe3c-4a45-8e71-caa97ef49fed`) e riattivato
+  (`9212b982-722a-4086-99f5-25f99e5512e9`).
+- Verifica dopo il rollout: il container sul worker 57 riporta immagine e
+  revisione `9000ee4975dce2581965f4f348a83ec714430ee8`; il Master conferma
+  `digest_match=true`, `CONNECTED/HEALTHY`, readiness `PASS`, capacità `0/4` e
+  `fleetctl doctor --production` tutto verde. Il Master 51 è rimasto healthy e
+  non è stato aggiornato.
+
