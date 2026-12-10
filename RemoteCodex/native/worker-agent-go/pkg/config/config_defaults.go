@@ -223,7 +223,7 @@ func (c *WorkerConfig) applyDefaults() {
 		c.PrefetchProtectionLookaheadJobs = 10
 	}
 	if c.PrefetchMaxConcurrent <= 0 {
-		c.PrefetchMaxConcurrent = 2
+		c.PrefetchMaxConcurrent = 6
 	}
 	if c.PrefetchByteBudget <= 0 {
 		c.PrefetchByteBudget = DefaultPrefetchByteBudget

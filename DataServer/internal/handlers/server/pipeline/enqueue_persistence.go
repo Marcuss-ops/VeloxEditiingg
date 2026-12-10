@@ -99,6 +99,7 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		// deliberately no unscoped fallback path.
 		status := string(forwarding.Status)
 		var createdAt, completedAt, jobErrorMessage string
+		var jobErrorCode, cancelReason, cancelSource string
 		if h.store != nil {
 			job, gErr := h.store.GetJobForClient(ctx, jobID, clientID)
 			if gErr == nil && job == nil {
@@ -124,6 +125,15 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 				}
 				if s, ok := job["error_message"].(string); ok {
 					jobErrorMessage = s
+				}
+				if s, ok := job["error_code"].(string); ok {
+					jobErrorCode = s
+				}
+				if s, ok := job["cancel_reason"].(string); ok {
+					cancelReason = s
+				}
+				if s, ok := job["cancel_source"].(string); ok {
+					cancelSource = s
 				}
 			}
 		}
@@ -188,6 +198,9 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 				attemptStatus = snap.Status
 				attemptErrorCode = snap.ErrorCode
 				attemptErrorMessage = snap.ErrorMessage
+				if jobErrorCode == "" {
+					jobErrorCode = snap.ErrorCode
+				}
 				if jobErrorMessage == "" {
 					jobErrorMessage = snap.ErrorMessage
 				}
@@ -235,16 +248,19 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		statusURL := "/api/v1/jobs/" + jobID
 
 		resp := gin.H{
-			"ok":           true,
-			"job_id":       jobID,
-			"status":       status,
-			"created":      created,
-			"status_url":   statusURL,
-			"worker_id":    workerID,
-			"artifact_url": artifactURL,
-			"sha256":       artifactSHA256,
-			"error":        jobErrorMessage,
-			"created_at":   nullableJobTimestamp(createdAt),
+			"ok":            true,
+			"job_id":        jobID,
+			"status":        status,
+			"created":       created,
+			"status_url":    statusURL,
+			"worker_id":     workerID,
+			"artifact_url":  artifactURL,
+			"sha256":        artifactSHA256,
+			"error":         jobErrorMessage,
+			"error_code":    jobErrorCode,
+			"cancel_reason": cancelReason,
+			"cancel_source": cancelSource,
+			"created_at":    nullableJobTimestamp(createdAt),
 			// Public job.started_at is the lease acquisition time. The worker's
 			// own execution start is separately reported in worker_timing.
 			"started_at":   nullableJobTimestamp(leaseAt),

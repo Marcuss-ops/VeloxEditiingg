@@ -96,6 +96,13 @@ func TestGetSubmittedJob_FailureSurfacedToOwner(t *testing.T) {
 
 	// failed-no-attempt: job failed before any attempt row materialized.
 	seed("job-failed-noattempt", "idem-failed-noattempt", "FAILED", "job failed: dispatch timeout waiting for worker lease")
+	seed("job-cancelled", "idem-cancelled", "CANCELLED", "operator stopped run")
+	const cancelledAt = "2026-12-10T12:34:56Z"
+	if _, err := db.DB().ExecContext(ctx,
+		`UPDATE jobs SET completed_at=?, error_code='JOB_CANCELLED', cancel_reason=?, cancel_source='m2m_api' WHERE job_id=?`,
+		cancelledAt, "operator stopped run", "job-cancelled"); err != nil {
+		t.Fatalf("seed cancellation metadata: %v", err)
+	}
 
 	h := &Handlers{store: db, cfg: &config.Config{ControlPlane: config.ControlPlaneEndpoints{
 		RESTPublic: "http://51.91.11.36:8000",
@@ -151,6 +158,12 @@ func TestGetSubmittedJob_FailureSurfacedToOwner(t *testing.T) {
 	}
 	if _, has := body["attempt_status"]; has {
 		t.Fatalf("attempt_status must be absent when no attempt row exists, got %v", body["attempt_status"])
+	}
+
+	code, body = request("job-cancelled")
+	if code != http.StatusOK || body["status"] != "CANCELLED" || body["completed_at"] != cancelledAt ||
+		body["error_code"] != "JOB_CANCELLED" || body["cancel_reason"] != "operator stopped run" || body["cancel_source"] != "m2m_api" {
+		t.Fatalf("cancellation polling response = status %d, body %v; want terminal cancellation diagnostics", code, body)
 	}
 }
 

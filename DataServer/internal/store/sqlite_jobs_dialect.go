@@ -48,7 +48,9 @@ func (d sqliteDialect) ProjectionColumns() string {
 		COALESCE(job_required_temporal_mode, ''),
 		COALESCE(job_required_deterministic, 0),
 		COALESCE(job_required_cacheable, 0),
-		COALESCE(job_required_min_bandwidth_mbps, 0.0)`
+		COALESCE(job_required_min_bandwidth_mbps, 0.0),
+		COALESCE(error_code, ''), COALESCE(error_message, ''),
+		COALESCE(cancel_reason, ''), COALESCE(cancel_source, '')`
 }
 
 func (d sqliteDialect) ScanJob(row interface{ Scan(...interface{}) error }) (*jobs.Job, error) {
@@ -60,6 +62,7 @@ func (d sqliteDialect) ScanJob(row interface{ Scan(...interface{}) error }) (*jo
 		&j.RunID, &j.PayloadJSON,
 		&j.RequiredResourceClass, &j.RequiredTemporalMode,
 		&j.RequiredDeterministic, &j.RequiredCacheable, &j.RequiredMinBandwidthMbps,
+		&j.ErrorCode, &j.ErrorMessage, &j.CancelReason, &j.CancelSource,
 	)
 	if err != nil {
 		return nil, err
@@ -79,6 +82,8 @@ func (d sqliteDialect) ScanJob(row interface{ Scan(...interface{}) error }) (*jo
 		CreatedAt:   parseTimeOrZero(j.CreatedAt),
 		UpdatedAt:   parseTimeOrZero(j.UpdatedAt),
 		Payload:     j.PayloadJSON,
+		ErrorCode:   j.ErrorCode, ErrorMessage: j.ErrorMessage,
+		CancelReason: j.CancelReason, CancelSource: j.CancelSource,
 		Requirements: costmodel.JobRequirements{
 			ResourceClass:    costmodel.ResourceClass(strings.TrimSpace(j.RequiredResourceClass)),
 			TemporalMode:     costmodel.TemporalMode(strings.TrimSpace(j.RequiredTemporalMode)),

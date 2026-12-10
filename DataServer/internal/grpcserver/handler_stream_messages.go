@@ -53,6 +53,9 @@ func (h *Handler) dispatchMessage(workerID, sessionID string, env *pb.WorkerToMa
 		h.handleTaskResult(workerID, m.TaskResult, sess, env.GetSentAt().AsTime())
 		// A terminal result releases the authoritative lease. Do not wait for
 		// the next heartbeat/ticker before offering the next READY task.
+		// It also proves worker capacity has changed, so a prior capacity_full
+		// suppression must not hide this immediate placement opportunity.
+		sess.clearCapacityCooldown()
 		sess.signalPlacement()
 
 	case *pb.WorkerToMasterEnvelope_TaskOutputDeclared:

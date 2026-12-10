@@ -194,24 +194,13 @@ func (r *driveResolver) Open(ctx context.Context, reference string) (*Source, er
 		return nil, fmt.Errorf("asset store unavailable")
 	}
 
-	var publicErr error
-
-	if _, _, ok := publicDriveDownloadURL(reference); ok {
-		src, err := r.openPublicDriveFile(ctx, reference)
-		if err == nil && src != nil {
-			return src, nil
-		}
-		publicErr = err
-	}
-
 	if r.drive == nil {
-		if publicErr != nil {
-			return nil, newAcquisitionError(
-				"reference",
-				"drive_public",
-				"public Drive download failed and authenticated Drive is unavailable",
-				publicErr,
-			)
+		if _, _, ok := publicDriveDownloadURL(reference); ok {
+			src, err := r.openPublicDriveFile(ctx, reference)
+			if err == nil && src != nil {
+				return src, nil
+			}
+			return nil, newAcquisitionError("reference", "drive_public", "public Drive download failed and authenticated Drive is unavailable", err)
 		}
 		return nil, newAcquisitionError("reference", "drive", "Drive authentication is unavailable", nil)
 	}

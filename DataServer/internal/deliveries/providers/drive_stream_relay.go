@@ -152,7 +152,7 @@ func (r *DriveStreamRelay) RelayAvailableChunks(ctx context.Context, uploadID st
 				if !ok || next == nil { // last chunk may still be growing, so hold it until CompleteRelay.
 					break
 				}
-				if err := r.sendChunk(ctx, session, chunk, chunkStart, 0, false); err != nil {
+				if err := r.sendChunk(ctx, &session, chunk, chunkStart, 0, false); err != nil {
 					_ = r.failSession(ctx, session, err)
 					break
 				}
@@ -198,7 +198,7 @@ func (r *DriveStreamRelay) CompleteRelay(ctx context.Context, uploadID string) e
 					break
 				}
 				last := chunkStart+chunk.SizeBytes == total
-				if err := r.sendChunk(ctx, session, chunk, chunkStart, total, last); err != nil {
+				if err := r.sendChunk(ctx, &session, chunk, chunkStart, total, last); err != nil {
 					_ = r.failSession(ctx, session, err)
 					break
 				}
@@ -246,7 +246,10 @@ func (r *DriveStreamRelay) GetVerifiedDriveRelay(ctx context.Context, artifactID
 	}, nil
 }
 
-func (r *DriveStreamRelay) sendChunk(ctx context.Context, session deliveryrelay.Session, chunk repository.ChunkRecord, chunkStart, total int64, final bool) error {
+func (r *DriveStreamRelay) sendChunk(ctx context.Context, session *deliveryrelay.Session, chunk repository.ChunkRecord, chunkStart, total int64, final bool) error {
+	if session == nil {
+		return fmt.Errorf("Drive relay session is required")
+	}
 	if chunk.StorageKey == "" || chunk.SizeBytes <= 0 {
 		return fmt.Errorf("Drive relay chunk %d has no durable bytes", chunk.ChunkIndex)
 	}
@@ -279,7 +282,7 @@ func (r *DriveStreamRelay) sendChunk(ctx context.Context, session deliveryrelay.
 		return fmt.Errorf("Drive relay offset %d is outside chunk %d", start, chunk.ChunkIndex)
 	}
 	partSize := chunk.SizeBytes - inside
-	if err := r.sessions.MarkInFlight(ctx, session); err != nil {
+	if err := r.sessions.MarkInFlight(ctx, *session); err != nil {
 		_ = file.Close()
 		return err
 	}
@@ -300,7 +303,7 @@ func (r *DriveStreamRelay) sendChunk(ctx context.Context, session deliveryrelay.
 	if completed != nil {
 		state, remoteID, remoteURL = "UPLOADED_UNVERIFIED", completed.FileID, completed.WebViewLink
 	}
-	if err := r.sessions.SaveProgress(ctx, session, next, false, state, remoteID, remoteURL, ""); err != nil {
+	if err := r.sessions.SaveProgress(ctx, *session, next, false, state, remoteID, remoteURL, ""); err != nil {
 		return err
 	}
 	session.NextOffset, session.InFlight = next, false

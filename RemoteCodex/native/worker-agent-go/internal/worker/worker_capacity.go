@@ -101,6 +101,9 @@ func classifyExecutor(executorID string) TaskPhase {
 		return PhaseRender
 	case executorID == "asset_prefetch" || len(executorID) > 14 && executorID[:14] == "asset_prefetch@":
 		return PhasePrefetch
+	case executorID == contract.VideoSourceCertificationExecutorID || strings.HasPrefix(executorID, contract.VideoSourceCertificationExecutorID+"@") ||
+		executorID == contract.VideoPrepareWindowExecutorID || strings.HasPrefix(executorID, contract.VideoPrepareWindowExecutorID+"@"):
+		return PhasePrefetch
 	case executorID == "artifact_publish" || len(executorID) > 16 && executorID[:16] == "artifact_publish@":
 		return PhasePublisher
 	default:

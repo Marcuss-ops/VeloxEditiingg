@@ -22,6 +22,7 @@ const jobColumns = `job_id, status, video_name, project_id,
 	job_fingerprint, submitted_via, last_activity, run_id, job_run_id,
 	logs_updated_at, slot_data,
 	request_json, result_json,
+	error_code, cancel_reason, cancel_source,
 	workspace_id`
 
 // scanJobRow scans a job row into a map, handling NULL SQL values gracefully.
@@ -41,6 +42,7 @@ func scanJobRow(scanner interface {
 		jobFingerprint, submittedVia, lastActivity, runID, jobRunID sql.NullString
 		logsUpdatedAt, slotDataRaw                                  sql.NullString
 		requestJSON, resultJSON                                     sql.NullString
+		errorCode, cancelReason, cancelSource                       sql.NullString
 		workspaceID                                                 sql.NullInt64
 	)
 
@@ -57,6 +59,7 @@ func scanJobRow(scanner interface {
 		&jobFingerprint, &submittedVia, &lastActivity, &runID, &jobRunID,
 		&logsUpdatedAt, &slotDataRaw,
 		&requestJSON, &resultJSON,
+		&errorCode, &cancelReason, &cancelSource,
 		&workspaceID,
 	}
 
@@ -85,6 +88,9 @@ func scanJobRow(scanner interface {
 	setStr("claimed_at", claimedAt)
 	setStr("last_error", lastError)
 	setStr("error_message", errorMessage)
+	setStr("error_code", errorCode)
+	setStr("cancel_reason", cancelReason)
+	setStr("cancel_source", cancelSource)
 	setStr("failed_by", failedBy)
 	setStr("last_error_at", lastErrorAt)
 	setStr("failed_at", failedAt)

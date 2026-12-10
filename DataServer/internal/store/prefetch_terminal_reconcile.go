@@ -121,7 +121,7 @@ func (r *SQLiteTaskRepository) FailStalledPrefetchJob(ctx context.Context, jobID
 	}
 
 	message := fmt.Sprintf("prefetch watchdog expired after %s with zero active tasks and no asset progress", maxAge.Round(time.Second))
-	changed, err := tx.ExecContext(ctx, `UPDATE jobs SET status='FAILED',revision=revision+1,failed_at=?,error_message=?,last_error=?,updated_at=? WHERE job_id=? AND COALESCE(status,'')=? AND COALESCE(revision,0)=?`, now.Format(time.RFC3339Nano), message, message, now.Format(time.RFC3339Nano), jobID, status, revision)
+	changed, err := tx.ExecContext(ctx, `UPDATE jobs SET status='FAILED',revision=revision+1,failed_at=?,completed_at=?,error_code='ASSET_PREPARATION_FAILED',error_message=?,last_error=?,updated_at=? WHERE job_id=? AND COALESCE(status,'')=? AND COALESCE(revision,0)=?`, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), message, message, now.Format(time.RFC3339Nano), jobID, status, revision)
 	if err != nil {
 		return false, "", fmt.Errorf("prefetch watchdog: fail job: %w", err)
 	}
@@ -139,7 +139,7 @@ func (r *SQLiteTaskRepository) FailStalledPrefetchJob(ctx context.Context, jobID
 		return false, "", fmt.Errorf("prefetch watchdog: cancel idle tasks: %w", err)
 	}
 	dialect := sqliteDialect{store: r.store}
-	if err := dialect.InsertHistoryTx(ctx, tx, jobID, "FAILED", "", "Job failed [PREFETCH_STALLED]: "+message); err != nil {
+	if err := dialect.InsertHistoryTx(ctx, tx, jobID, "FAILED", "", "Job failed [ASSET_PREPARATION_FAILED]: "+message); err != nil {
 		return false, "", fmt.Errorf("prefetch watchdog: job history: %w", err)
 	}
 	for _, asset := range spec.RuntimeAssets {
@@ -151,7 +151,7 @@ func (r *SQLiteTaskRepository) FailStalledPrefetchJob(ctx context.Context, jobID
 			continue
 		}
 		if !found || (state != "FAILED" && state != "CANCELLED") {
-			errorCode = "PREFETCH_STALLED"
+			errorCode = "ASSET_PREPARATION_FAILED"
 			errorDetail = message
 		}
 		errorMessage := strings.TrimSpace(errorDetail)
@@ -166,7 +166,7 @@ func (r *SQLiteTaskRepository) FailStalledPrefetchJob(ctx context.Context, jobID
 			return false, "", fmt.Errorf("prefetch watchdog: asset event for %q: %w", asset.AssetID, err)
 		}
 	}
-	if err := dialect.InsertEventTx(ctx, tx, jobID, "job_failed", map[string]interface{}{"error_code": "PREFETCH_STALLED", "error": message}); err != nil {
+	if err := dialect.InsertEventTx(ctx, tx, jobID, "job_failed", map[string]interface{}{"error_code": "ASSET_PREPARATION_FAILED", "error": message}); err != nil {
 		return false, "", fmt.Errorf("prefetch watchdog: job event: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -308,7 +308,7 @@ func (r *SQLiteTaskRepository) ReconcileTerminalPrefetchFailure(ctx context.Cont
 				if httpStatus > 0 {
 					detail = fmt.Sprintf("HTTP %d: %s", httpStatus, detail)
 				}
-				failedDetails = append(failedDetails, fmt.Sprintf("%s: %s", firstPrefetchIdentity(asset), detail))
+				failedDetails = append(failedDetails, fmt.Sprintf("asset_id=%s sha256=%s: %s", strings.TrimSpace(asset.AssetID), strings.TrimSpace(asset.SHA256), detail))
 			}
 		case "QUEUED", "CACHE_CHECK", "RETRY_WAIT", "WAITING":
 			queued++
@@ -327,8 +327,8 @@ func (r *SQLiteTaskRepository) ReconcileTerminalPrefetchFailure(ctx context.Cont
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	result, err := tx.ExecContext(ctx, `
-		UPDATE jobs SET status='FAILED',revision=revision+1,failed_at=?,error_message=?,last_error=?,updated_at=?
-		 WHERE job_id=? AND COALESCE(status,'')=? AND COALESCE(revision,0)=?`, now, message, message, now, jobID, status, revision)
+		UPDATE jobs SET status='FAILED',revision=revision+1,failed_at=?,completed_at=?,error_code='ASSET_PREPARATION_FAILED',error_message=?,last_error=?,updated_at=?
+		 WHERE job_id=? AND COALESCE(status,'')=? AND COALESCE(revision,0)=?`, now, now, message, message, now, jobID, status, revision)
 	if err != nil {
 		return false, "", fmt.Errorf("prefetch terminal reconcile: fail job: %w", err)
 	}
@@ -347,11 +347,11 @@ func (r *SQLiteTaskRepository) ReconcileTerminalPrefetchFailure(ctx context.Cont
 		return false, "", fmt.Errorf("prefetch terminal reconcile: cancel idle tasks: %w", err)
 	}
 	dialect := sqliteDialect{store: r.store}
-	if err := dialect.InsertHistoryTx(ctx, tx, jobID, "FAILED", "", "Job failed [PREFETCH_TERMINAL_FAILURE]: "+message); err != nil {
+	if err := dialect.InsertHistoryTx(ctx, tx, jobID, "FAILED", "", "Job failed [ASSET_PREPARATION_FAILED]: "+message); err != nil {
 		return false, "", fmt.Errorf("prefetch terminal reconcile: job history: %w", err)
 	}
 	if err := dialect.InsertEventTx(ctx, tx, jobID, "job_failed", map[string]interface{}{
-		"error_code": "PREFETCH_TERMINAL_FAILURE",
+		"error_code": "ASSET_PREPARATION_FAILED",
 		"error":      message,
 	}); err != nil {
 		return false, "", fmt.Errorf("prefetch terminal reconcile: job event: %w", err)

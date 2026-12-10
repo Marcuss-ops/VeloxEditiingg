@@ -60,7 +60,7 @@ func TestFailStalledPrefetchJobFailsIdleJobAndRecordsPerAssetEvidence(t *testing
 		t.Fatal(err)
 	}
 	encoded, _ := json.Marshal(event)
-	for _, want := range []string{asset.AssetID, asset.SHA256, asset.SourceURI, "PREFETCH_STALLED", "zero active tasks"} {
+	for _, want := range []string{asset.AssetID, asset.SHA256, asset.SourceURI, "ASSET_PREPARATION_FAILED", "zero active tasks"} {
 		if !strings.Contains(string(encoded), want) {
 			t.Errorf("prefetch failure event %s missing %q", encoded, want)
 		}
@@ -152,11 +152,11 @@ func TestReconcileTerminalPrefetchFailureFailsFinalizedIdleJobAtomically(t *test
 	if err != nil || !changed {
 		t.Fatalf("ReconcileTerminalPrefetchFailure() = %v,%q,%v; want terminal transition", changed, message, err)
 	}
-	if !strings.Contains(message, "asset-failed: HTTP 404: object missing") {
+	if !strings.Contains(message, "asset_id=asset-failed") || !strings.Contains(message, "sha256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") || !strings.Contains(message, "HTTP 404: object missing") {
 		t.Fatalf("failure message = %q, want asset and HTTP evidence", message)
 	}
-	var jobStatus, taskStatus string
-	if err := s.DB().QueryRow(`SELECT status FROM jobs WHERE job_id=?`, jobID).Scan(&jobStatus); err != nil {
+	var jobStatus, taskStatus, jobErrorCode, completedAt string
+	if err := s.DB().QueryRow(`SELECT status,error_code,completed_at FROM jobs WHERE job_id=?`, jobID).Scan(&jobStatus, &jobErrorCode, &completedAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DB().QueryRow(`SELECT status FROM tasks WHERE task_id=?`, taskID).Scan(&taskStatus); err != nil {
@@ -164,6 +164,9 @@ func TestReconcileTerminalPrefetchFailureFailsFinalizedIdleJobAtomically(t *test
 	}
 	if jobStatus != "FAILED" || taskStatus != "FAILED" {
 		t.Fatalf("terminal statuses job/task = %s/%s, want FAILED/FAILED", jobStatus, taskStatus)
+	}
+	if jobErrorCode != "ASSET_PREPARATION_FAILED" || completedAt == "" {
+		t.Fatalf("terminal job diagnostics = code:%q completed_at:%q", jobErrorCode, completedAt)
 	}
 	changed, _, err = repo.ReconcileTerminalPrefetchFailure(ctx, jobID)
 	if err != nil || changed {

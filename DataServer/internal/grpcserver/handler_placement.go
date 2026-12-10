@@ -221,7 +221,7 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 			switch decision {
 			case PreparationReady, PreparationNotRequired:
 				// Proceed to claim this candidate.
-			case PreparationWaiting, PreparationExpired:
+			case PreparationWaiting, PreparationExpired, PreparationRejected:
 				blocked = true
 			default:
 				logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPlacementFailed, "[PLACEMENT] preparation gate UNKNOWN decision=%s worker=%s task=%s", decision, workerID, candidate.TaskID)

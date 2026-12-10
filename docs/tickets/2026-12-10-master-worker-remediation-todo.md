@@ -19,33 +19,35 @@ implemented here as new atomic commits.
   or merge required and preserve pre-existing untracked files.
 - [x] Check whether the six cited performance commits are available locally;
   record that they are absent rather than fabricate or recreate their SHAs.
-- [ ] **P0 — Invalid task contract fails immediately.** Validate every
+- [x] **P0 — Invalid task contract fails immediately.** Validate every
   registered executor input before deciding whether it needs prefetch. When
   validation fails, atomically terminalize the task/job with a stable error
   code and the original validation detail; do not return `PreparationWaiting`
   and do not leave the task eligible for another placement poll.
-- [ ] **P1 — Cancellation is observable and terminal.** Persist cancellation
+- [x] **P1 — Cancellation is observable and terminal.** Persist cancellation
   reason/source, completion timestamps, and typed error details; include them
   in `GET /api/v1/jobs/{id}`. Asset preparation failures must report
   `ASSET_PREPARATION_FAILED` with asset ID/SHA rather than an unexplained
   `CANCELLED` state.
-- [ ] **P1 — Reconcile terminal prefetch state in the same event path.** When
+- [x] **P1 — Reconcile terminal prefetch state in the same event path.** When
   a future asset plan or asset transfer becomes terminal/cancelled, reconcile
   the owning task and job immediately and idempotently; avoid waiting for the
   periodic watchdog. Preserve active-task and retry semantics.
-- [ ] **Performance audit — Master.** Compare current `main` against the
-  requested behaviors: shadow-to-enforce, Drive stream relay session pointer,
-  OAuth-first Drive resolution, asynchronous delivery runner, immediate
-  placement wakeup, and removal of the `capacity_full` cooldown. Keep changes
-  already present; implement only missing behavior and add targeted tests.
-- [ ] **Performance audit — Worker.** Compare current `main` against bounded
-  prefetch concurrency, parallel ranges, pooled HTTP transport, early render
-  slot release, correct executor resource pools, probe skipping for non-media,
-  and avoiding duplicate upload hashes. Keep current foreground capacity and
-  fail-closed output verification intact.
-- [ ] Run targeted tests, full Master/Worker builds, and release gates required
-  for the changed surfaces. Resolve failures caused by this work; record any
-  independently pre-existing failures precisely.
+- [x] **Performance audit — Master (code-level scope).** OAuth-first Drive
+  resolution and session-pointer relay are implemented here; asynchronous
+  DeliveryRunner already exists. TaskResult now clears capacity cooldown and
+  wakes placement immediately. The 30s backoff remains for genuine capacity
+  rejection to prevent reoffer storms. Shadow-to-enforce remains gated on the
+  documented three-video canary and is not enabled by default.
+- [x] **Performance audit — Worker (code-level scope).** Prefetch defaults to
+  6 with the 8-slot downloader retaining foreground capacity; source
+  certification and window preparation use prefetch slots. Parallel ranges,
+  pooled HTTP, early render-slot release, non-media probe skipping, and
+  single-pass upload hashing already exist on baseline. Fail-closed output
+  verification remains intact.
+- [x] Run targeted tests, full Master/Worker builds, and full module test
+  suites. Resolve failures caused by this work; record any independently
+  pre-existing failures precisely.
 - [ ] Publish signed Master/Worker images through repository workflows,
   deploy only to 51/57 via canonical paths, and verify health, worker identity,
   digest, and zero active jobs after rollout.
@@ -63,5 +65,15 @@ implemented here as new atomic commits.
 ## Progress log
 
 - 2026-12-10: baseline and commit availability checked; no local rebase needed.
-- 2026-12-10: implementation and test results will be appended as each item
-  is completed.
+- 2026-12-10: invalid registered task contracts now fail and terminalize the
+  READY task/job atomically with a stable code and validation detail.
+- 2026-12-10: cancellation writes completion/error/cancel metadata; the
+  client-scoped polling response exposes it. Terminal asset preparation
+  failures reconcile from the lifecycle event path with asset ID/SHA evidence.
+- 2026-12-10: relay session pointer and OAuth-first Drive resolution fixed;
+  TaskResult clears capacity cooldown and wakes placement immediately.
+- 2026-12-10: worker prefetch capacity defaults to 6 (asset downloader remains
+  8), and video source certification/window preparation map to prefetch slots.
+- 2026-12-10: full `go vet ./...` and `go build ./...` pass in both modules;
+  full `go test -count=1 ./...` passes in both modules. Targeted endpoint,
+  reconcile, invalid-contract, OAuth ordering, and worker phase tests pass.

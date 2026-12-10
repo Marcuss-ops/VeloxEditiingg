@@ -218,8 +218,11 @@ func TestDriveResolver_Open_PublicDriveHTMLWithoutAuth(t *testing.T) {
 func TestDriveResolver_Open_PublicDriveFailsWithAuthAvailable(t *testing.T) {
 	t.Parallel()
 
-	// Public download fails with 403.
+	// An authenticated Drive client must be used directly; public endpoints
+	// should not receive a probe before the OAuth-backed download.
+	publicRequests := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		publicRequests++
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte("Forbidden"))
 	}))
@@ -242,8 +245,6 @@ func TestDriveResolver_Open_PublicDriveFailsWithAuthAvailable(t *testing.T) {
 
 	resolver := &driveResolver{store: store, drive: drive, http: client}
 
-	// When authenticated Drive is available, the resolver should fall back to it
-	// after the public download fails.
 	src, err := resolver.Open(context.Background(), "https://drive.google.com/file/d/public-file-id/view?usp=drive_link")
 	if err != nil {
 		t.Fatalf("Open: expected fallback to authenticated Drive, got error: %v", err)
@@ -252,6 +253,9 @@ func TestDriveResolver_Open_PublicDriveFailsWithAuthAvailable(t *testing.T) {
 
 	if src.SourceType != "drive" {
 		t.Fatalf("SourceType = %q, want drive (authenticated fallback)", src.SourceType)
+	}
+	if publicRequests != 0 {
+		t.Fatalf("public Drive requests = %d, want 0 when OAuth is available", publicRequests)
 	}
 }
 
