@@ -58,23 +58,43 @@ reuse. There is not yet a caller-facing request-status/readback endpoint.
 
 ## Live verification — 2026-12-10
 
-- Master `/health/ready`: HTTP 200, `ready`.
+- Master image published and signed by workflow `48608508392`; digest
+  `ghcr.io/marcuss-ops/velox-server@sha256:77f71f1d505c91487ace41d23d3796289bc32500245503dfb2b5074111d79979`.
+  Master-only Cosign verification passed in workflow `48610533380`; canonical
+  `deploy-production.sh --check/--apply` completed. Live `/health` reports
+  `healthy`, version `1.4.61`, commit `a8a3e1dce1219c6d4a485047363bbd86f378c95d`,
+  with gRPC started on port 9000; `/health/ready` reports `ready`.
 - Worker `host_57_129_132_133`: `CONNECTED`, `HEALTHY`, active session, 0/4
-  jobs, deployed digest
-  `15150cdb9658331384cc82571cf9fdbb404596964faff96d33dd3f8104521fee`.
+  jobs, deployed by FleetController operation
+  `76a34c22-4122-49f9-9a36-a06f3c3563a4` to digest
+  `3e2c0553e8c26247fbfa8bc8a17fb1988ba505c98ce590252bb2c339542b139d`.
+  Worker image workflow `48608508570` passed.
 - M2M `GET /api/v1/jobs/capabilities`: includes
   `video_source_certification.v1` and `overlay_projection_finalize`.
-- Live cache-only POST for Drive asset
+- Live POST with `certify_video: true` for Drive asset
   `17EBS5K-Un-w2p_6QgiyUzxG7xyT2vNXg` (SHA-256
   `929b3bd1df2b9112a1fbafeddac900a5cf5ae03ebe4fff1323dd14184dd2f3c5`,
-  1,887,364 bytes) returned HTTP 202 with one asset queued for Worker 57.
-- The temporary M2M key used for the smoke was disabled immediately after the
-  request (HTTP 200). No render job was created.
+  1,887,364 bytes) returned HTTP 202 with one asset queued and
+  `certifications_queued: 0`. The Worker reported verified bytes in cache;
+  the Master registry already contained the valid certificate at preparation
+  revision `video-window-preparer.v2:a5c2dc0848738afbe39d982d785e1f3172a1a393f322dc083ee3fe707c3916a0`.
+  This confirms both cache delivery and duplicate-certification suppression.
+- Two further requests for video sources without a registered certificate
+  returned HTTP 202 with `certifications_queued: 1`. Worker 57 rejected both
+  before certification with HTTP 409 from the Master Drive bridge:
+  `Drive source content does not match the submitted plan; refresh its asset
+  metadata`. No certificate row was written for either SHA. This is the
+  intended fail-closed behavior when a Drive object has changed since its
+  catalog metadata was recorded; refresh the source identity before expecting
+  successful pre-certification.
+- Each one-shot M2M `jobs.submit` key was disabled immediately after its
+  request. No render job was created.
 
-The live smoke proves dispatch to a worker session for the cache-only request,
-not cache completion. The live smoke predates `certify_video` and does not
-prove the new certification receipt path in production; that still needs a
-canary request and registry verification.
+The canary confirms request dispatch, a verified cache result, existing
+certificate reuse, and fail-closed handling of stale Drive metadata. A
+successful new certificate receipt still needs a source whose Drive ID, SHA,
+and size agree with the current Drive bytes; the Producer must send that
+refreshed immutable identity.
 
 ## Boundary and remaining integration
 
@@ -98,5 +118,5 @@ not ready or the warmup fails.
 - [ ] Add a caller-facing prewarm status read model keyed by `request_id` only
   if Producer integration needs to distinguish queued, downloaded, failed,
   and certified assets before the regular handoff.
-- [ ] Canary the `certify_video` path on Worker 57 and verify the resulting
-  SHA/revision entry in the Master certificate registry before broad use.
+- [ ] Re-run the canary with a refreshed Drive source whose current bytes match
+  the submitted SHA and size; confirm a new certificate row is persisted.
