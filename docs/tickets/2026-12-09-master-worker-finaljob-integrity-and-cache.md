@@ -134,3 +134,29 @@ Lo smoke canary è riuscito e il worker è `CONNECTED/HEALTHY`.
   riferimenti richiedono classificazione per tabella e una policy esplicita di
   ricostruzione/archiviazione/rimozione prima di mutare il DB live.
 
+## Verifica lease e disconnessione worker — 2026-12-10
+
+- Il job `job_234921ee2c890ebb` (`The Sauce Factory: Cases And Fallout`)
+  risulta `SUCCEEDED` sul Master 51. Tutti i 69 task sono terminati con
+  successo; quattro primi tentativi `video.source.certify.v1` sono stati
+  ripresi dopo `LEASE_EXPIRED`.
+- I log Master mostrano la sessione gRPC del worker
+  `host_57_129_132_133` disconnessa alle 11:26:32 UTC e quattro lease accorciati
+  con grace di 45 secondi. Il container worker è stato rimosso nello stesso
+  secondo e ricreato alle 11:26:43 UTC. Il journal kernel non registra OOM o
+  processi uccisi per memoria nell'intervallo.
+- La scadenza anticipata è quindi il recupero intenzionale dopo la perdita della
+  sessione, non un task che ha consumato il TTL standard di 30 minuti. Il
+  rinnovo gRPC ogni 15 secondi e l'expiry richiesto di 30 minuti sono già
+  presenti. Aumentare il TTL o aggiungere un endpoint HTTP `touch` non previene
+  un riavvio del container e ritarderebbe la riassegnazione dei task orfani.
+- Al controllo successivo il job era terminato, non c'erano lease attivi scaduti
+  e il Master risultava healthy. Il worker 57 è attivo sull'immagine firmata
+  `ghcr.io/marcuss-ops/velox-worker@sha256:ab1ca4ee6374bb4bfd6fcaaf7e85586cdc4409acbf4654bc78e4ab6b0bdca13e`,
+  revisione `9fe523188c24b3613f98c9148700afd4db2d7370`, che include già i fix
+  ffprobe/tmpfs registrati sopra.
+- **Esito:** nessuna patch TTL/touch e nessun nuovo deploy worker richiesto da
+  questo incidente. Se la rimozione del container non era un'operazione
+  intenzionale, resta da identificare il processo/operator che l'ha avviata;
+  l'evidenza disponibile dimostra la ricreazione ma non l'identità dell'attore.
+
