@@ -1471,9 +1471,13 @@ type AssetPrewarmItem struct {
 	Kind        string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
 	MimeType    string                 `protobuf:"bytes,5,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
 	// Optional signed locator for ObjectStore or another worker-direct source.
-	SourceUri     string `protobuf:"bytes,6,opt,name=source_uri,json=sourceUri,proto3" json:"source_uri,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SourceUri string `protobuf:"bytes,6,opt,name=source_uri,json=sourceUri,proto3" json:"source_uri,omitempty"`
+	// Optional canonical source-certification request. When present, the
+	// worker resolves the same verified cache entry and runs the existing
+	// video.source.certify.v1 executor before returning its certificate.
+	CertificationRequestJson string `protobuf:"bytes,7,opt,name=certification_request_json,json=certificationRequestJson,proto3" json:"certification_request_json,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *AssetPrewarmItem) Reset() {
@@ -1544,6 +1548,13 @@ func (x *AssetPrewarmItem) GetMimeType() string {
 func (x *AssetPrewarmItem) GetSourceUri() string {
 	if x != nil {
 		return x.SourceUri
+	}
+	return ""
+}
+
+func (x *AssetPrewarmItem) GetCertificationRequestJson() string {
+	if x != nil {
+		return x.CertificationRequestJson
 	}
 	return ""
 }
@@ -1669,7 +1680,7 @@ const file_velox_control_master_to_worker_proto_rawDesc = "" +
 	"\fAssetPrewarm\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x127\n" +
-	"\x06assets\x18\x02 \x03(\v2\x1f.velox.control.AssetPrewarmItemR\x06assets\"\xbd\x01\n" +
+	"\x06assets\x18\x02 \x03(\v2\x1f.velox.control.AssetPrewarmItemR\x06assets\"\xfb\x01\n" +
 	"\x10AssetPrewarmItem\x12\x16\n" +
 	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12\"\n" +
 	"\rdrive_file_id\x18\x02 \x01(\tR\vdriveFileId\x12\x1d\n" +
@@ -1678,7 +1689,8 @@ const file_velox_control_master_to_worker_proto_rawDesc = "" +
 	"\x04kind\x18\x04 \x01(\tR\x04kind\x12\x1b\n" +
 	"\tmime_type\x18\x05 \x01(\tR\bmimeType\x12\x1d\n" +
 	"\n" +
-	"source_uri\x18\x06 \x01(\tR\tsourceUriB\"Z velox-shared/controltransport/pbb\x06proto3"
+	"source_uri\x18\x06 \x01(\tR\tsourceUri\x12<\n" +
+	"\x1acertification_request_json\x18\a \x01(\tR\x18certificationRequestJsonB\"Z velox-shared/controltransport/pbb\x06proto3"
 
 var (
 	file_velox_control_master_to_worker_proto_rawDescOnce sync.Once

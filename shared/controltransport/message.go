@@ -13,12 +13,13 @@ type ControlMessageType string
 // AssetPrewarmAsset identifies one immutable asset for cache-only warming.
 // It is carried on the control stream and never changes a job's render plan.
 type AssetPrewarmAsset struct {
-	SHA256      string
-	DriveFileID string
-	SourceURI   string
-	SizeBytes   int64
-	Kind        string
-	MIMEType    string
+	SHA256                   string
+	DriveFileID              string
+	SourceURI                string
+	SizeBytes                int64
+	Kind                     string
+	MIMEType                 string
+	CertificationRequestJSON string
 }
 
 // --- Worker → Master ---

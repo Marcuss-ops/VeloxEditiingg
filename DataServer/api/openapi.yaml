@@ -118,6 +118,85 @@ components:
                 - artifacts
                 - deliveries
             type: object
+        AssetPrewarmItem:
+            properties:
+                certify_video:
+                    type: boolean
+                drive_file_id:
+                    minLength: 1
+                    type: string
+                kind:
+                    enum:
+                        - video
+                        - image
+                        - audio
+                    type: string
+                mime_type:
+                    minLength: 1
+                    type: string
+                sha256:
+                    maxLength: 64
+                    minLength: 64
+                    type: string
+                size_bytes:
+                    minimum: 1
+                    type: integer
+                source_uri:
+                    format: uri
+                    type: string
+            required:
+                - kind
+                - sha256
+                - size_bytes
+            type: object
+        AssetPrewarmRequest:
+            properties:
+                assets:
+                    items:
+                        $ref: '#/components/schemas/AssetPrewarmItem'
+                    maxItems: 500
+                    minItems: 0
+                    minimum: 1
+                    type: array
+                request_id:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                worker_id:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+            required:
+                - assets
+                - request_id
+                - worker_id
+            type: object
+        AssetPrewarmResponse:
+            properties:
+                certifications_queued:
+                    minimum: 0
+                    type: integer
+                mode:
+                    enum:
+                        - cache_only
+                    type: string
+                ok:
+                    type: boolean
+                queued_assets:
+                    minimum: 0
+                    type: integer
+                request_id:
+                    minLength: 1
+                    type: string
+                worker_id:
+                    minLength: 1
+                    type: string
+            required:
+                - mode
+                - ok
+                - request_id
+                - worker_id
+            type: object
         CreatorAsset:
             properties:
                 local_path:
@@ -2290,6 +2369,44 @@ info:
     version: 0.6.0-creatorpush-v3
 openapi: 3.1.0
 paths:
+    /api/v1/assets/prewarm:
+        post:
+            operationId: prewarmAssets
+            description: |
+                Queue content-addressed asset warm-up on one explicitly
+                selected connected worker. `certify_video` runs the existing
+                artifact-free source certification executor after byte
+                resolution. A 202 acknowledges dispatch only; completion is
+                reported over the worker lifecycle stream and is not exposed
+                through a request-status endpoint.
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/AssetPrewarmRequest'
+            responses:
+                "202":
+                    description: Control message accepted by the worker session queue.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AssetPrewarmResponse'
+                "400":
+                    description: Invalid request or conflicting asset identity.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                "503":
+                    description: Worker dispatch or certification service unavailable.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
     /api/v1/admin/jobs/{job_id}:
         get:
             operationId: inspectAdminJob

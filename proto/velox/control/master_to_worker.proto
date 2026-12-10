@@ -205,4 +205,8 @@ message AssetPrewarmItem {
   string mime_type = 5;
   // Optional signed locator for ObjectStore or another worker-direct source.
   string source_uri = 6;
+  // Optional canonical source-certification request. When present, the
+  // worker resolves the same verified cache entry and runs the existing
+  // video.source.certify.v1 executor before returning its certificate.
+  string certification_request_json = 7;
 }

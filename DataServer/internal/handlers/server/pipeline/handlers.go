@@ -24,23 +24,24 @@ import (
 // Resolver and socialClient are built once at construction so target discovery
 // and job intake do not create transport clients per request.
 type Handlers struct {
-	cfg               *config.Config
-	enqueuer          *enqueue.Enqueuer
-	client            *remoteengine.Client
-	resolver          *creatorflow.Resolver
-	submission        *creatorflow.CanonicalJobSubmitter
-	socialClient      *socialclient.Client
-	targetResolver    *targetpublishing.TargetResolver
-	jobs              JobsDeps
-	store             *store.SQLiteStore
-	artifactBlobStore repository.BlobStore
-	intakeSink        CreatorIntakeSink
-	assetService      *voiceoverassets.AssetService
-	workerRegistry    *workers.Registry
-	stockFolderLister StockFolderLister
-	assetPrewarmer    AssetPrewarmDispatcher
-	credentialVault   *credentials.Vault
-	finalizeMu        sync.Mutex
+	cfg                   *config.Config
+	enqueuer              *enqueue.Enqueuer
+	client                *remoteengine.Client
+	resolver              *creatorflow.Resolver
+	submission            *creatorflow.CanonicalJobSubmitter
+	socialClient          *socialclient.Client
+	targetResolver        *targetpublishing.TargetResolver
+	jobs                  JobsDeps
+	store                 *store.SQLiteStore
+	artifactBlobStore     repository.BlobStore
+	intakeSink            CreatorIntakeSink
+	assetService          *voiceoverassets.AssetService
+	workerRegistry        *workers.Registry
+	stockFolderLister     StockFolderLister
+	assetPrewarmer        AssetPrewarmDispatcher
+	assetPrewarmCertifier AssetPrewarmCertifier
+	credentialVault       *credentials.Vault
+	finalizeMu            sync.Mutex
 }
 
 // JobsDeps bundles the optional jobs-layer dependencies used by
@@ -158,6 +159,11 @@ func (h *Handlers) WithStockFolderLister(lister StockFolderLister) *Handlers {
 // endpoint stays unavailable when the dispatcher is not configured.
 func (h *Handlers) WithAssetPrewarmDispatcher(dispatcher AssetPrewarmDispatcher) *Handlers {
 	h.assetPrewarmer = dispatcher
+	return h
+}
+
+func (h *Handlers) WithAssetPrewarmCertifier(certifier AssetPrewarmCertifier) *Handlers {
+	h.assetPrewarmCertifier = certifier
 	return h
 }
 

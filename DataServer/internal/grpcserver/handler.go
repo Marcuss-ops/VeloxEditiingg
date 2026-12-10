@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"velox-server/internal/artifacts"
+	voiceoverassets "velox-server/internal/assets"
 	"velox-server/internal/completion"
 	"velox-server/internal/deliveries"
 	futureassetmaster "velox-server/internal/futureasset"
@@ -50,6 +51,7 @@ type Handler struct {
 	// Nil-checked defensively in handleTaskResult (rejects on misconfig).
 	ingestionSvc *ingest.TaskReportIngestionService
 	dbStore      *store.SQLiteStore
+	assetService *voiceoverassets.AssetService
 	config       *HandlerConfig
 	authorizer   WorkerAuthorizer // P0: gates workers against VELOX_ALLOWED_WORKERS
 

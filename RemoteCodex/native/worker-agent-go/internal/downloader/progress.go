@@ -126,6 +126,11 @@ func (s DownloadState) Terminal() bool {
 // plan's tiered priorities (intro > current job > future job) are wired.
 const DefaultPriority = 100
 
+// PrioritySpeculative is used by cache-only warmup. Foreground runtime asset
+// resolution promotes a coalesced transfer to PriorityForeground if the same
+// content is needed by an admitted task.
+const PrioritySpeculative = 10
+
 // DefaultAssetConcurrency is the number of simultaneous byte transfers per
 // worker when VELOX_ASSET_DOWNLOAD_CONCURRENCY is unset.
 const DefaultAssetConcurrency = 8

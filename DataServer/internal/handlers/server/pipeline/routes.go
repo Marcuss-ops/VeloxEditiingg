@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	voiceoverassets "velox-server/internal/assets"
 )
 
 func retiredCatalogHandler(c *gin.Context) {
@@ -120,11 +121,16 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	// polling use the canonical /api/v1/jobs endpoints above.
 }
 
-// RegisterAssetPrewarmRoute mounts the independently wired cache-only route.
+// RegisterAssetPrewarmRoute mounts the independently wired cache prewarm route.
 // It is registered after the worker control handler exists, before HTTP starts.
-func RegisterAssetPrewarmRoute(r *gin.Engine, dispatcher AssetPrewarmDispatcher, auth gin.HandlerFunc) {
+func RegisterAssetPrewarmRoute(r *gin.Engine, dispatcher AssetPrewarmDispatcher, auth gin.HandlerFunc, assetServices ...*voiceoverassets.AssetService) {
 	if r == nil || dispatcher == nil || auth == nil {
 		panic("pipeline.RegisterAssetPrewarmRoute: router, dispatcher and auth are required")
 	}
-	r.POST("/api/v1/assets/prewarm", auth, (&Handlers{assetPrewarmer: dispatcher}).AssetPrewarm())
+	h := &Handlers{assetPrewarmer: dispatcher}
+	if len(assetServices) > 0 {
+		h.assetService = assetServices[0]
+		h.assetPrewarmCertifier = assetServices[0]
+	}
+	r.POST("/api/v1/assets/prewarm", auth, h.AssetPrewarm())
 }

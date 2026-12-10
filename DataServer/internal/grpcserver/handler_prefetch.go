@@ -96,6 +96,7 @@ func (h *Handler) SendAssetPrewarm(ctx context.Context, workerID, requestID stri
 		wire.Assets = append(wire.Assets, &pb.AssetPrewarmItem{
 			Sha256: asset.SHA256, DriveFileId: asset.DriveFileID, SourceUri: asset.SourceURI,
 			SizeBytes: asset.SizeBytes, Kind: asset.Kind, MimeType: asset.MIMEType,
+			CertificationRequestJson: asset.CertificationRequestJSON,
 		})
 	}
 	env := &pb.MasterToWorkerEnvelope{

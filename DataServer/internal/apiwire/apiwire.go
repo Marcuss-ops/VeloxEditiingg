@@ -29,6 +29,37 @@ package apiwire
 
 import "velox-shared/contract/assembly"
 
+// AssetPrewarmRequest is the asynchronous cache warm-up request consumed by a
+// selected connected worker. certify_video asks that worker to run the
+// existing artifact-free video.source.certify.v1 executor after resolving the
+// same immutable bytes; it does not create a render job.
+type AssetPrewarmRequest struct {
+	RequestID string             `json:"request_id" validate:"required,min=1,max=128"`
+	WorkerID  string             `json:"worker_id" validate:"required,min=1,max=128"`
+	Assets    []AssetPrewarmItem `json:"assets" validate:"required,min=1,max=500,dive"`
+}
+
+type AssetPrewarmItem struct {
+	SHA256       string `json:"sha256" validate:"required,len=64"`
+	DriveFileID  string `json:"drive_file_id,omitempty" validate:"omitempty,min=1"`
+	SourceURI    string `json:"source_uri,omitempty" validate:"omitempty,url"`
+	SizeBytes    int64  `json:"size_bytes" validate:"required,gte=1"`
+	Kind         string `json:"kind" validate:"required,oneof=video image audio"`
+	MIMEType     string `json:"mime_type,omitempty" validate:"omitempty,min=1"`
+	CertifyVideo bool   `json:"certify_video,omitempty"`
+}
+
+// AssetPrewarmResponse acknowledges dispatch, not download or certification
+// completion. Per-asset completion arrives on the worker lifecycle stream.
+type AssetPrewarmResponse struct {
+	OK                   bool   `json:"ok" validate:"required"`
+	RequestID            string `json:"request_id" validate:"required,min=1"`
+	WorkerID             string `json:"worker_id" validate:"required,min=1"`
+	QueuedAssets         int    `json:"queued_assets" validate:"gte=0"`
+	CertificationsQueued int    `json:"certifications_queued" validate:"gte=0"`
+	Mode                 string `json:"mode" validate:"required,oneof=cache_only"`
+}
+
 // ── POST /api/v1/jobs family ────────────────────────────────────────────────
 
 // SubmitJobRequest is the wire shape for POST /api/v1/jobs.

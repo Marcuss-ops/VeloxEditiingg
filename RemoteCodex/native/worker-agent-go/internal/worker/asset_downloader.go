@@ -62,6 +62,10 @@ func (w *Worker) downloadVeloxAssetWithMetadata(ctx context.Context, assetID, ex
 	if taskID != "" {
 		w.UpdateOperationalPhase(taskID, PhaseWaitingRuntimeAssets)
 	}
+	priority := downloader.PriorityForeground
+	if assetPrewarmFromContext(ctx) {
+		priority = downloader.PrioritySpeculative
+	}
 	resolution, err := w.assetCacheResolver().Resolve(ctx, downloader.DownloadRequest{
 		JobID:     jobID,
 		TaskID:    taskID,
@@ -73,7 +77,7 @@ func (w *Worker) downloadVeloxAssetWithMetadata(ctx context.Context, assetID, ex
 		SizeBytes: expectedSizeBytes,
 		Source:    sourceKind,
 		SourceURI: sourceURI,
-		Priority:  downloader.PriorityForeground,
+		Priority:  priority,
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to download velox asset %s: %w", assetID, err)

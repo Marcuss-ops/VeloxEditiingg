@@ -119,7 +119,8 @@ func startTransports(cfg *config.Config, c *appComponents) (*transportBundle, er
 				buildGRPCHandlerConfig(cfg, insecureDev),
 			)
 			pipeline.RegisterAssetPrewarmRoute(bundle.router, grpcHandler,
-				pipeline.NewM2MJwAuthMiddleware(cfg, c.persistence.SQLite, nil))
+				pipeline.NewM2MJwAuthMiddleware(cfg, c.persistence.SQLite, nil), c.modules.AssetService)
+			grpcHandler.SetAssetService(c.modules.AssetService)
 			if c.tasks != nil && c.tasks.TaskLifecycle != nil {
 				c.tasks.TaskLifecycle.WithTaskReadyHook(grpcHandler.PrefetchSubmittedJob)
 				logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] wired PENDING→READY FutureAssetPlan prefetch hook")

@@ -113,4 +113,10 @@ message PrefetchLifecycleEvent {
   bool cache_hit = 20;
   string origin = 21; // prefetch | runtime_download | warm_cache
   string asset_key = 22;
+  // Independent cache-only prewarm receipts do not belong to a render job.
+  // request_id correlates their result with POST /api/v1/assets/prewarm.
+  string request_id = 23;
+  // Present only for asset_prewarm_certified; the Master validates and
+  // persists this immutable source certificate in its canonical registry.
+  string certificate_json = 24;
 }
