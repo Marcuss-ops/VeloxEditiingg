@@ -102,6 +102,18 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 	}
 	m.Timings.MetadataMS = time.Since(metadataStarted).Milliseconds()
 
+	// A JSON/text document has no media streams: spawning ffprobe for it can
+	// only produce a typed failure, and the prefetch pool paid that spawn for
+	// every script/sidecar asset. The manifest is still content-addressed by
+	// the already-verified SHA and size, so skipping the probe does not weaken
+	// the integrity contract.
+	if isDocumentAsset(path) {
+		m.Timings.TotalMS = time.Since(started).Milliseconds()
+		entry := entryFromOutputManifest(m, st.ModTime().UnixNano())
+		_ = persistVerifiedManifestSidecar(path, entry)
+		return m, nil
+	}
+
 	probeStarted := time.Now()
 	probe, probeErr := ProbeMediaDetails(ctx, path)
 	m.Timings.FfprobeMS = time.Since(probeStarted).Milliseconds()
@@ -133,6 +145,18 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 	// cannot be persisted.
 	_ = persistVerifiedManifestSidecar(path, entry)
 	return m, nil
+}
+
+// isDocumentAsset reports whether the path is a text/document sidecar. The
+// decision is extension-based on purpose: http.DetectContentType sniffs a
+// truncated or malformed .mp4 as text/plain, and skipping the probe for it
+// would hide the very failure the probe exists to report.
+func isDocumentAsset(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".json", ".txt", ".xml", ".srt", ".vtt", ".md", ".csv", ".html", ".yaml", ".yml":
+		return true
+	}
+	return false
 }
 
 func normalizeVerifiedSHA(value string) string {
