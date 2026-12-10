@@ -12,6 +12,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+
 	"velox-shared/contract"
 )
 
@@ -29,6 +32,10 @@ const (
 	maxTopLevelBoxes = 64
 	rangeMergeGap    = 128 << 10
 	rangeChunkBytes  = 8 << 20
+	// sparseFetchConcurrency bounds the parallel range requests for one
+	// source. It is deliberately small: four 8 MiB windows saturate the
+	// link without turning a sparse fetch into a burst the origin throttles.
+	sparseFetchConcurrency = 4
 )
 
 // Options declares the source window to materialize.
@@ -67,16 +74,19 @@ type byteRange struct {
 }
 
 type rangeReader struct {
-	integrity   *contract.VideoSourceChunksV1
-	chunkFile   *os.File
-	blockBuffer []byte
-	ctx         context.Context
-	client      *http.Client
-	url         string
-	size        int64
-	downloaded  int64
-	limit       int64
-	verified    [contract.VideoSourceMaxChunks / 64]uint64
+	integrity *contract.VideoSourceChunksV1
+	chunkFile *os.File
+	// verifyMu serializes the verified bitset and the block writes. The
+	// blocks themselves are independent, so the network reads stay outside
+	// the lock; only the bit check/set and the file position write overlap.
+	verifyMu   sync.Mutex
+	ctx        context.Context
+	client     *http.Client
+	url        string
+	size       int64
+	downloaded atomic.Int64
+	limit      int64
+	verified   [contract.VideoSourceMaxChunks / 64]uint64
 }
 
 func (r *rangeReader) readRemoteAt(offset int64, buf []byte) (int, error) {
@@ -128,8 +138,8 @@ func (r *rangeReader) readRemoteAt(offset int64, buf []byte) (int, error) {
 	} else if err != io.EOF {
 		return 0, err
 	}
-	r.downloaded += want
-	if r.limit > 0 && r.downloaded > r.limit {
+	total := r.downloaded.Add(want)
+	if r.limit > 0 && total > r.limit {
 		return 0, fmt.Errorf("mediarange: sparse fetch exceeded %d bytes", r.limit)
 	}
 	return int(want), nil
@@ -353,24 +363,17 @@ func writeSparseFile(reader *rangeReader, ranges []byteRange, dest string) (Stat
 	}
 	if reader.integrity != nil {
 		// readAt already wrote each authenticated 1 MiB block directly into
-		// this sparse staging file. Walk the output ranges to fetch every
-		// required block; readAt writes the verified full block at its source
-		// offset, so a second range-copy file is unnecessary.
+		// this sparse staging file. Walk the output ranges in parallel to
+		// fetch every required block; readAt writes the verified full block
+		// at its source offset, so a second range-copy file is unnecessary.
 		file := reader.chunkFile
 		if file == nil {
 			return Stats{}, fmt.Errorf("mediarange: authenticated sparse staging file is missing")
 		}
-		for _, current := range ranges {
-			for offset := current.start; offset < current.end; {
-				length := int64(rangeChunkBytes)
-				if offset+length > current.end {
-					length = current.end - offset
-				}
-				if err := reader.ensureVerifiedRange(offset, length); err != nil {
-					return Stats{}, err
-				}
-				offset += length
-			}
+		if err := forEachSparseChunk(reader.ctx, ranges, func(offset, length int64) error {
+			return reader.ensureVerifiedRange(offset, length)
+		}); err != nil {
+			return Stats{}, err
 		}
 		tmpPath := file.Name()
 		if err := file.Sync(); err != nil {
@@ -382,7 +385,7 @@ func writeSparseFile(reader *rangeReader, ranges []byteRange, dest string) (Stat
 		if err := os.Rename(tmpPath, dest); err != nil {
 			return Stats{}, err
 		}
-		return Stats{DownloadedBytes: reader.downloaded, RangeCount: len(ranges)}, nil
+		return Stats{DownloadedBytes: reader.downloaded.Load(), RangeCount: len(ranges)}, nil
 	}
 	// Write to a unique sibling and rename at the end: concurrent workers can
 	// materialize the same window without ever exposing a half-written file.
@@ -399,24 +402,19 @@ func writeSparseFile(reader *rangeReader, ranges []byteRange, dest string) (Stat
 		cleanup()
 		return Stats{}, err
 	}
-	buffer := make([]byte, rangeChunkBytes)
-	for _, current := range ranges {
-		for offset := current.start; offset < current.end; {
-			length := int64(len(buffer))
-			if offset+length > current.end {
-				length = current.end - offset
-			}
-			n, err := reader.readAt(offset, buffer[:length])
-			if err != nil {
-				cleanup()
-				return Stats{}, err
-			}
-			if _, err := file.WriteAt(buffer[:n], offset); err != nil {
-				cleanup()
-				return Stats{}, err
-			}
-			offset += int64(n)
+	if err := forEachSparseChunk(reader.ctx, ranges, func(offset, length int64) error {
+		buffer := make([]byte, length)
+		n, err := reader.readAt(offset, buffer)
+		if err != nil {
+			return err
 		}
+		if _, err := file.WriteAt(buffer[:n], offset); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		cleanup()
+		return Stats{}, err
 	}
 	if err := file.Sync(); err != nil {
 		cleanup()
@@ -430,5 +428,66 @@ func writeSparseFile(reader *rangeReader, ranges []byteRange, dest string) (Stat
 		_ = os.Remove(tmpPath)
 		return Stats{}, err
 	}
-	return Stats{DownloadedBytes: reader.downloaded, RangeCount: len(ranges)}, nil
+	return Stats{DownloadedBytes: reader.downloaded.Load(), RangeCount: len(ranges)}, nil
+}
+
+// forEachSparseChunk walks the merged ranges in 8 MiB windows with a bounded
+// worker pool. The windows are disjoint by construction (mergeRanges), so
+// concurrent WriteAt calls cannot overlap and no ordering is required.
+func forEachSparseChunk(ctx context.Context, ranges []byteRange, fn func(offset, length int64) error) error {
+	type chunk struct {
+		offset int64
+		length int64
+	}
+	workers := sparseFetchConcurrency
+	if workers < 1 {
+		workers = 1
+	}
+	jobs := make(chan chunk)
+	errCh := make(chan error, 1)
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				if err := fn(job.offset, job.length); err != nil {
+					select {
+					case errCh <- err:
+					default:
+					}
+					stopOnce.Do(func() { close(stop) })
+					return
+				}
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for _, current := range ranges {
+			for offset := current.start; offset < current.end; {
+				length := int64(rangeChunkBytes)
+				if offset+length > current.end {
+					length = current.end - offset
+				}
+				select {
+				case jobs <- chunk{offset: offset, length: length}:
+				case <-ctx.Done():
+					return
+				case <-stop:
+					return
+				}
+				offset += length
+			}
+		}
+	}()
+	wg.Wait()
+	select {
+	case err := <-errCh:
+		return err
+	default:
+		return nil
+	}
 }

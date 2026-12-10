@@ -359,7 +359,11 @@ func (t *masterAssetTransferer) assetTransferRequestForSource(assetID, sourceURI
 	if err != nil || parsed.Scheme != "https" || !isAllowedDirectSourceHost(parsed.Hostname()) || (parsed.Port() != "" && parsed.Port() != "443") {
 		return "", nil, nil, fmt.Errorf("worker direct asset source rejected for %s", assetID)
 	}
-	client := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	// Reuse the shared pooled transport. A bare &http.Client{} uses
+	// http.DefaultTransport (2 idle connections per host), which serialized
+	// the direct Google/Objectstore downloads behind connection churn while
+	// the master-bridge path above already used the 64-connection pool.
+	client := &http.Client{Transport: assetTransport, Timeout: 2 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return fmt.Errorf("too many redirects")
 		}

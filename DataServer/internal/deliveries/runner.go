@@ -40,6 +40,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"velox-server/internal/credentials"
@@ -114,6 +115,15 @@ type DeliveryRunner struct {
 	vault         *credentials.Vault
 
 	sem chan struct{} // bounded concurrency
+
+	// inFlight tracks the deliveries a tick has launched. tick claims only
+	// capacity-currentInFlight, so a completed upload frees its slot for the
+	// NEXT tick instead of waiting for the slowest upload in the batch
+	// (the old wg.Wait kept the runner from claiming anything until every
+	// lease of the batch had finished).
+	inFlight      sync.WaitGroup
+	inFlightCount atomic.Int64
+	stateErrs     chan error
 
 	mu        sync.Mutex
 	stopCh    chan struct{}
@@ -199,6 +209,7 @@ func NewDeliveryRunner(cfg *RunnerConfig, registry *Registry, deliveryStore *del
 		identity:      identity,
 		logger:        logging.NewLogger("deliveries.runner"),
 		sem:           make(chan struct{}, cfg.Concurrency),
+		stateErrs:     make(chan error, 16),
 		stopCh:        make(chan struct{}),
 		stoppedCh:     make(chan struct{}),
 	}
@@ -224,6 +235,9 @@ func (r *DeliveryRunner) Run(ctx context.Context) error {
 		return errors.New("deliveries: nil runner")
 	}
 	defer close(r.stoppedCh)
+	// Wait for the launches of the last tick: Stop promises that in-flight
+	// uploads have completed (or observed the cancelled context).
+	defer r.inFlight.Wait()
 	if r.deliveryStore == nil || r.store == nil {
 		return errors.New("deliveries: runner store is not configured")
 	}
@@ -280,13 +294,25 @@ func (r *DeliveryRunner) Stop() {
 	<-r.stoppedCh
 }
 
-// tick performs one poll: claim up to ClaimBatch claimable deliveries,
-// then process each one with bounded concurrency. ClaimBatch may exceed
-// Concurrency: a lease waiting on the semaphore is renewed by a wait-phase
-// heartbeat so it cannot expire before it starts; once a slot is acquired,
-// processLease takes over with its own renewal loop.
+// tick performs one poll: claim at most the number of FREE delivery slots,
+// launch each delivery asynchronously, and return immediately. A slow upload
+// keeps only its own slot; the next tick claims work for every slot that has
+// finished since. ClaimBatch still bounds a burst, but it can no longer
+// over-claim past the current free capacity (the queued-lease renewal path is
+// retained as a safety net for a claim that races a lease expiry).
 func (r *DeliveryRunner) tick(ctx context.Context) error {
-	leases, err := r.deliveryStore.ClaimDeliveries(ctx, r.identity, r.cfg.LeaseDuration, r.cfg.ClaimBatch)
+	if err := r.takeStateError(); err != nil {
+		return err
+	}
+	free := cap(r.sem) - int(r.inFlightCount.Load())
+	if free <= 0 {
+		return nil
+	}
+	batch := r.cfg.ClaimBatch
+	if batch <= 0 || batch > free {
+		batch = free
+	}
+	leases, err := r.deliveryStore.ClaimDeliveries(ctx, r.identity, r.cfg.LeaseDuration, batch)
 	if err != nil {
 		return fmt.Errorf("claim deliveries: %w", err)
 	}
@@ -294,18 +320,18 @@ func (r *DeliveryRunner) tick(ctx context.Context) error {
 		return nil
 	}
 
-	var wg sync.WaitGroup
-	stateErrors := make(chan error, len(leases))
 	for _, lease := range leases {
-		wg.Add(1)
+		r.inFlightCount.Add(1)
+		r.inFlight.Add(1)
 		go func(l deliverystore.DeliveryLease) {
-			defer wg.Done()
+			defer r.inFlight.Done()
+			defer r.inFlightCount.Add(-1)
 
-			// Wait-phase renewal (P0-02 amended): ClaimBatch may exceed
-			// Concurrency, so a claimed lease can sit behind the semaphore.
-			// Renew it here so it cannot expire before it starts. The loop
-			// stops as soon as a slot is acquired and processLease starts
-			// its own renewal loop, so there is no double renewal.
+			// Wait-phase renewal (P0-02 amended): a claimed lease can still
+			// sit behind the semaphore if another tick won the race. Renew it
+			// here so it cannot expire before it starts. The loop stops as
+			// soon as a slot is acquired and processLease starts its own
+			// renewal loop, so there is no double renewal.
 			waitCtx, cancelWait := context.WithCancel(ctx)
 			waitDone := make(chan struct{})
 			go r.renewDeliveryLeaseLoop(waitCtx, waitDone, l,
@@ -314,8 +340,6 @@ func (r *DeliveryRunner) tick(ctx context.Context) error {
 					cancelWait()
 				})
 
-			// Acquire semaphore (bounded concurrency); abandon the lease if
-			// it is lost (re-claimed) while queued.
 			select {
 			case r.sem <- struct{}{}:
 			case <-waitCtx.Done():
@@ -329,16 +353,35 @@ func (r *DeliveryRunner) tick(ctx context.Context) error {
 			if err := r.processLease(ctx, l); err != nil {
 				r.logError(ctx, logging.CodeDeliveryProcessFailed, logging.F("delivery", l.DeliveryID, "err", err))
 				if errors.Is(err, errDeliveryStatePersistence) {
-					stateErrors <- err
+					r.reportStateError(err)
 				}
 			}
 		}(lease)
 	}
-	wg.Wait()
+	return nil
+}
+
+// reportStateError records a persistence failure for the next tick to surface
+// through the supervisor's classified-error path. tick no longer waits for the
+// launches, so the error cannot be returned from the same call.
+func (r *DeliveryRunner) reportStateError(err error) {
+	if err == nil {
+		return
+	}
 	select {
-	case err := <-stateErrors:
+	case r.stateErrs <- err:
+	default:
+		r.logError(context.Background(), logging.CodeDeliveryProcessFailed, logging.F("err", err, "detail", "delivery state error queue full; previous error still pending"))
+	}
+}
+
+// takeStateError removes one pending state-persistence failure and wraps it in
+// the classified error the Run loop routes through supervisor.ClassifyError.
+func (r *DeliveryRunner) takeStateError() error {
+	select {
+	case err := <-r.stateErrs:
 		return fmt.Errorf("delivery state persistence: %w", err)
 	default:
+		return nil
 	}
-	return nil
 }

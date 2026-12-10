@@ -35,13 +35,22 @@ func LoadConfig(path string) (*WorkerConfig, error) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		return nil, fmt.Errorf("failed to parse config file %s: %w", path, err)
 	}
-	// Preserve an explicit JSON false for render_faststart; bool's zero value
-	// otherwise cannot distinguish it from an omitted legacy field.
+	// Preserve explicit JSON booleans whose default is now true:
+	// render_faststart and asset_chunked_download_enabled. bool's zero value
+	// otherwise cannot distinguish an explicit false from an omitted legacy
+	// field, so applyDefaults would silently re-enable a disabled feature.
 	var renderSettings struct {
-		RenderFastStart *bool `json:"render_faststart"`
+		RenderFastStart      *bool `json:"render_faststart"`
+		AssetChunkedDownload *bool `json:"asset_chunked_download_enabled"`
 	}
-	if err := json.Unmarshal(data, &renderSettings); err == nil && renderSettings.RenderFastStart != nil {
-		config.RenderFastStartSet = true
+	if err := json.Unmarshal(data, &renderSettings); err == nil {
+		if renderSettings.RenderFastStart != nil {
+			config.RenderFastStartSet = true
+		}
+		if renderSettings.AssetChunkedDownload != nil {
+			config.AssetChunkedDownloadEnabled = *renderSettings.AssetChunkedDownload
+			config.AssetChunkedDownloadSet = true
+		}
 	}
 
 	config.applyDefaults()

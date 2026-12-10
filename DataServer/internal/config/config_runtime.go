@@ -80,13 +80,19 @@ func loadRuntimeConfig(dataDir string, raw RawConfig) RuntimeConfig {
 		probeDefault = 4
 	}
 	c.MediaProbeConcurrency = raw.Int("VELOX_MEDIA_PROBE_CONCURRENCY", probeDefault, 1)
+	// Enforce is the default: shadow assembled the artifact on disk, fsynced
+	// it, re-read it for a third SHA-256 and copied it to a temp file before
+	// the rename, paying four writes where one move is enough. A deployment
+	// that has not yet run the parity check can opt back into shadow with
+	// VELOX_PROMOTE_MODE / VELOX_CHUNKED_DIRECT_ASSEMBLY; the byte-for-byte
+	// copy remains the fallback for a cross-device promote.
 	c.PromoteMode = strings.ToLower(strings.TrimSpace(raw.Get("VELOX_PROMOTE_MODE")))
 	if c.PromoteMode == "" {
-		c.PromoteMode = "shadow"
+		c.PromoteMode = "enforce"
 	}
 	c.DirectAssemblyMode = strings.ToLower(strings.TrimSpace(raw.Get("VELOX_CHUNKED_DIRECT_ASSEMBLY")))
 	if c.DirectAssemblyMode == "" {
-		c.DirectAssemblyMode = "shadow"
+		c.DirectAssemblyMode = "enforce"
 	}
 
 	return c

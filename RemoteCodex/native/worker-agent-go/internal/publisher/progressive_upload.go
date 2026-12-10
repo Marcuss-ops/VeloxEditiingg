@@ -26,6 +26,13 @@ type ProgressiveUploadOptions struct {
 	// negotiated size while the output is growing, so it never waits for the
 	// trailer before starting the bulk transfer.
 	AdaptivePartSize bool
+	// KnownSHA256 is the artifact digest the executor already computed over
+	// this exact file before the upload started. When it is a valid
+	// lower-hex SHA-256, the uploader does not spawn a second full-file hash
+	// pass; the transport's COMPLETE identity (and the master's own digest
+	// check) remains the authority. Empty keeps the historical streaming
+	// hash for older callers that do not have a verified identity yet.
+	KnownSHA256 string
 }
 
 func (o ProgressiveUploadOptions) workers() int {
@@ -335,11 +342,18 @@ func runProgressiveUploadWithJournal(ctx context.Context, path string, chunkSize
 		sha string
 		err error
 	}
-	hashDone := make(chan hashOutcome, 1)
-	go func() {
-		sha, err := hashGrowingFile(hashCtx, path, file)
-		hashDone <- hashOutcome{sha: sha, err: err}
-	}()
+	knownSHA := ""
+	if isLowerHex64(options.KnownSHA256) {
+		knownSHA = options.KnownSHA256
+	}
+	var hashDone chan hashOutcome
+	if knownSHA == "" {
+		hashDone = make(chan hashOutcome, 1)
+		go func() {
+			sha, err := hashGrowingFile(hashCtx, path, file)
+			hashDone <- hashOutcome{sha: sha, err: err}
+		}()
+	}
 	worker := func() {
 		defer wg.Done()
 		for p := range parts {
@@ -491,12 +505,15 @@ func runProgressiveUploadWithJournal(ctx context.Context, path string, chunkSize
 	doneParts := uploadedParts
 	doneBytes := uploaded
 	mu.Unlock()
-	hashed := <-hashDone
-	if hashed.err != nil {
-		_ = session.Abort(context.Background())
-		return nil, hashed.err
+	sha := knownSHA
+	if sha == "" {
+		hashed := <-hashDone
+		if hashed.err != nil {
+			_ = session.Abort(context.Background())
+			return nil, hashed.err
+		}
+		sha = hashed.sha
 	}
-	sha := hashed.sha
 	journalMu.Lock()
 	journal.Finalized = true
 	journal.FinalSize = finalSize

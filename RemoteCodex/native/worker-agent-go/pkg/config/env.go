@@ -339,6 +339,7 @@ func applyEnvOverrides(cfg *WorkerConfig) error {
 	}
 	if v := strings.TrimSpace(os.Getenv(EnvAssetChunkedDownloadEnabled)); v != "" {
 		cfg.AssetChunkedDownloadEnabled = envTruthy(v)
+		cfg.AssetChunkedDownloadSet = true
 	}
 	bindPositiveInt64(EnvAssetChunkedDownloadThresholdBytes, &cfg.AssetChunkedDownloadThresholdBytes)
 	bindPositiveInt(EnvAssetChunkedDownloadConcurrency, &cfg.AssetChunkedDownloadConcurrency)

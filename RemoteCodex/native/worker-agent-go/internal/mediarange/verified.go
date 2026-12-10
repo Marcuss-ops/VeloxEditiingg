@@ -47,7 +47,10 @@ func (r *rangeReader) ensureVerifiedRange(offset, length int64) error {
 		(offset+length-1)/contract.VideoSourceChunkSize
 	for chunk := first; chunk <= last; chunk++ {
 		word, bit := uint64(chunk)/64, uint64(chunk)%64
-		if r.verified[word]&(uint64(1)<<bit) != 0 {
+		r.verifyMu.Lock()
+		verified := r.verified[word]&(uint64(1)<<bit) != 0
+		r.verifyMu.Unlock()
+		if verified {
 			continue
 		}
 		start := chunk * contract.VideoSourceChunkSize
@@ -55,7 +58,10 @@ func (r *rangeReader) ensureVerifiedRange(offset, length int64) error {
 		if size > r.size-start {
 			size = r.size - start
 		}
-		data := r.blockBuffer[:size]
+		// Per-call buffer: the parallel sparse worker pool calls this
+		// method concurrently, so a shared block buffer would let two
+		// chunks overwrite each other before their digests are checked.
+		data := make([]byte, size)
 		n, err := r.readRemoteAt(start, data)
 		if err != nil {
 			return err
@@ -77,10 +83,17 @@ func (r *rangeReader) ensureVerifiedRange(offset, length int64) error {
 		if !matches {
 			return fmt.Errorf("mediarange: block %d SHA-256 does not match source certificate", chunk)
 		}
-		if _, err := r.chunkFile.WriteAt(data, start); err != nil {
-			return err
+		r.verifyMu.Lock()
+		// A peer worker may have verified and installed the same block
+		// while this one was fetching it; install once, never twice.
+		if r.verified[word]&(uint64(1)<<bit) == 0 {
+			if _, err := r.chunkFile.WriteAt(data, start); err != nil {
+				r.verifyMu.Unlock()
+				return err
+			}
+			r.verified[word] |= uint64(1) << bit
 		}
-		r.verified[word] |= uint64(1) << bit
+		r.verifyMu.Unlock()
 	}
 	return nil
 }
@@ -109,6 +122,5 @@ func (r *rangeReader) enableIntegrity(proof *contract.VideoSourceChunksV1, direc
 	}
 	r.integrity = proof
 	r.chunkFile = cache
-	r.blockBuffer = make([]byte, contract.VideoSourceChunkSize)
 	return func() { cache.Close(); os.Remove(cache.Name()) }, nil
 }

@@ -6,6 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -113,6 +117,20 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 		_ = persistVerifiedManifestSidecar(path, entry)
 		return m, nil
 	}
+	// A still image has no media streams either. Decoding only its header
+	// yields the dimensions the prefetch manifest carries, without spawning
+	// ffprobe for every entity image. A malformed image falls through to the
+	// probe so the historical error evidence is preserved.
+	if isImageAsset(path) {
+		if width, height, ok := decodeImageConfig(path); ok {
+			m.Format = strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
+			m.Width, m.Height = width, height
+			m.Timings.TotalMS = time.Since(started).Milliseconds()
+			entry := entryFromOutputManifest(m, st.ModTime().UnixNano())
+			_ = persistVerifiedManifestSidecar(path, entry)
+			return m, nil
+		}
+	}
 
 	probeStarted := time.Now()
 	probe, probeErr := ProbeMediaDetails(ctx, path)
@@ -157,6 +175,32 @@ func isDocumentAsset(path string) bool {
 		return true
 	}
 	return false
+}
+
+// isImageAsset reports whether the path is a still image the header decoder
+// understands. The extension check is deliberate: a truncated MP4 must reach
+// ffprobe, never the image path.
+func isImageAsset(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff":
+		return true
+	}
+	return false
+}
+
+// decodeImageConfig reads only the image header. It never decodes pixels, so
+// a 100-megapixel plate costs the same as a thumbnail.
+func decodeImageConfig(path string) (int, int, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, 0, false
+	}
+	defer file.Close()
+	config, _, err := image.DecodeConfig(file)
+	if err != nil || config.Width <= 0 || config.Height <= 0 {
+		return 0, 0, false
+	}
+	return config.Width, config.Height, true
 }
 
 func normalizeVerifiedSHA(value string) string {

@@ -60,6 +60,7 @@ func uploadWithGrowingProgress(ctx context.Context, transport publisher.Transpor
 		// Changing range sizes after the first durable part would reuse chunk
 		// indices with different contents and break resume/idempotency.
 		AdaptivePartSize: false,
+		KnownSHA256:      req.WorkerSHA256,
 	}, nil)
 	if err != nil {
 		_ = session.Abort(ctx)
@@ -163,7 +164,7 @@ func uploadWithNegotiatedPath(ctx context.Context, transport publisher.Transport
 		file.Update(st.Size(), true, st.Size())
 		file.MarkDurable(st.Size())
 	}
-	result, err := publisher.RunProgressiveUploadWithJournalAndStoreOptions(ctx, openPath, req.Target.ChunkSize, file, session, progressiveJournalPath(req), nil, "", publisher.ProgressiveUploadOptions{Workers: progressivePartConcurrency, AdaptivePartSize: true}, req.Progress)
+	result, err := publisher.RunProgressiveUploadWithJournalAndStoreOptions(ctx, openPath, req.Target.ChunkSize, file, session, progressiveJournalPath(req), nil, "", publisher.ProgressiveUploadOptions{Workers: progressivePartConcurrency, AdaptivePartSize: true, KnownSHA256: req.WorkerSHA256}, req.Progress)
 	if err != nil {
 		_ = session.Abort(ctx)
 		return nil, err

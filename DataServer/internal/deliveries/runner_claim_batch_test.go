@@ -107,10 +107,10 @@ func seedDriveDeliveryTriple(t *testing.T, db *store.SQLiteStore, destID, artifa
 }
 
 // TestTick_ClaimBatchExceedsConcurrency_AbsorbsBurst proves the amended
-// P0-02 contract: ClaimBatch may exceed Concurrency because a queued lease
-// is renewed while waiting on the semaphore. Six PENDING deliveries are
-// claimed in one tick (ClaimBatch=6) despite Concurrency=2, and every one
-// of them is drained to SUCCEEDED without deadlock.
+// P0-02 contract: ClaimBatch may exceed Concurrency, and successive ticks
+// refill the slots as they free instead of waiting for the whole batch. Six
+// PENDING deliveries are drained to SUCCEEDED without deadlock and without
+// over-claiming past the current free capacity.
 func TestTick_ClaimBatchExceedsConcurrency_AbsorbsBurst(t *testing.T) {
 	ctx := context.Background()
 	db := openDeliveryTestDB(t)
@@ -138,18 +138,17 @@ func TestTick_ClaimBatchExceedsConcurrency_AbsorbsBurst(t *testing.T) {
 		BackoffSchedule: []time.Duration{0},
 	}, registry, db.Delivery(), db, "claim-batch-runner")
 
-	done := make(chan struct{})
-	go func() {
-		_ = runner.tick(ctx)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		// No deadlock.
-	case <-time.After(30 * time.Second):
-		t.Fatal("tick did not complete (semaphore may not have been released)")
+	deadline := time.Now().Add(30 * time.Second)
+	for atomic.LoadInt32(&provider.delivered) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("delivered %d/%d before deadline (tick did not refill free slots)", atomic.LoadInt32(&provider.delivered), n)
+		}
+		if err := runner.tick(ctx); err != nil {
+			t.Fatalf("tick: %v", err)
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
+	runner.inFlight.Wait()
 
 	if got := int(atomic.LoadInt32(&provider.delivered)); got != n {
 		t.Fatalf("provider delivered %d, want %d", got, n)
@@ -164,4 +163,66 @@ func TestTick_ClaimBatchExceedsConcurrency_AbsorbsBurst(t *testing.T) {
 	if len(remaining) != 0 {
 		t.Fatalf("expected 0 claimable deliveries after tick, got %d", len(remaining))
 	}
+}
+
+// TestTickReturnsWhileDeliveryIsInFlight pins the free-slot contract: tick
+// launches the delivery and returns, the launch still occupies exactly one
+// slot, and a second tick cannot claim past the current free capacity.
+func TestTickReturnsWhileDeliveryIsInFlight(t *testing.T) {
+	ctx := context.Background()
+	db := openDeliveryTestDB(t)
+	for i := 0; i < 2; i++ {
+		seedDriveDeliveryTriple(t, db,
+			fmt.Sprintf("dest-slow-%d", i),
+			fmt.Sprintf("art-slow-%d", i),
+			fmt.Sprintf("delivery-slow-%d", i),
+			fmt.Sprintf("job-slow-%d", i),
+		)
+	}
+
+	blocked := make(chan struct{})
+	started := make(chan struct{}, 2)
+	provider := &blockingDriveTestProvider{blocked: blocked, started: started}
+	registry := NewRegistry()
+	registry.Register(provider)
+	runner := NewDeliveryRunner(&RunnerConfig{
+		PollInterval: time.Second, LeaseDuration: time.Minute,
+		ClaimBatch: 2, Concurrency: 1, MaxAttempts: 2, BackoffSchedule: []time.Duration{0},
+	}, registry, db.Delivery(), db, "slow-slot-runner")
+
+	if err := runner.tick(ctx); err != nil {
+		t.Fatalf("first tick: %v", err)
+	}
+	if got := runner.inFlightCount.Load(); got != 1 {
+		t.Fatalf("in-flight after first tick = %d, want 1 (Concurrency=1)", got)
+	}
+	if err := runner.tick(ctx); err != nil {
+		t.Fatalf("second tick: %v", err)
+	}
+	if got := runner.inFlightCount.Load(); got != 1 {
+		t.Fatalf("in-flight after second tick = %d, want 1 (no free slot)", got)
+	}
+	close(blocked)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("delivery never started")
+	}
+	runner.inFlight.Wait()
+}
+
+type blockingDriveTestProvider struct {
+	blocked chan struct{}
+	started chan struct{}
+}
+
+func (p *blockingDriveTestProvider) Name() string { return "drive" }
+
+func (p *blockingDriveTestProvider) Deliver(context.Context, *store.Artifact, *Destination, string, string) (*Result, error) {
+	select {
+	case p.started <- struct{}{}:
+	default:
+	}
+	<-p.blocked
+	return &Result{Success: true, RemoteID: "drive-slow-remote", RemoteURL: "https://drive.example/slow"}, nil
 }

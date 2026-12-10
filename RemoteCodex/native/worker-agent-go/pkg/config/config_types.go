@@ -111,6 +111,11 @@ type WorkerConfig struct {
 	// Off by default; the single-stream resumable path remains the fallback
 	// when the upstream does not honor Range requests.
 	AssetChunkedDownloadEnabled bool `json:"asset_chunked_download_enabled,omitempty"`
+	// AssetChunkedDownloadSet records that the operator (JSON or env)
+	// explicitly chose the chunked-download value, so applyDefaults can
+	// enable the feature for a legacy config that never mentioned it
+	// without overriding an explicit false.
+	AssetChunkedDownloadSet bool `json:"-"`
 	// AssetChunkedDownloadThresholdBytes is the minimum asset size that
 	// triggers chunked download. Binds from
 	// VELOX_ASSET_CHUNKED_DOWNLOAD_THRESHOLD_BYTES; default 64 MiB.
