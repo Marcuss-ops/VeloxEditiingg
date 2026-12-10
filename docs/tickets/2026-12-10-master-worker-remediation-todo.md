@@ -45,14 +45,58 @@ implemented here as new atomic commits.
   pooled HTTP, early render-slot release, non-media probe skipping, and
   single-pass upload hashing already exist on baseline. Fail-closed output
   verification remains intact.
+- [x] Add cancellation/error diagnostics and completion time to the OpenAPI
+  contract; validate the updated spec.
+- [x] Make Worker signature verification retry only the transient
+  `no signatures found` response from GHCR after signing. The retry keeps the
+  repository identity and OIDC issuer checks strict.
 - [x] Run targeted tests, full Master/Worker builds, and full module test
   suites. Resolve failures caused by this work; record any independently
   pre-existing failures precisely.
-- [ ] Publish signed Master/Worker images through repository workflows,
+- [x] Publish signed Master/Worker images through repository workflows,
   deploy only to 51/57 via canonical paths, and verify health, worker identity,
   digest, and zero active jobs after rollout.
-- [ ] Update this checklist with commit IDs, test results, deployed digests,
+- [x] Update this checklist with commit IDs, test results, deployed digests,
   and the final status of every reachable item.
+
+## Release and deployment evidence
+
+- Code commit: `d65e9ea0` (`fix(master-worker): terminalize stalled asset jobs`).
+- Worker signature visibility retry: `72d5094d`.
+- API contract documentation: `626e2bd8` (deployed Master source commit).
+- Master image workflow `48646083281`: success; Cosign verification passed for
+  `ghcr.io/marcuss-ops/velox-server@sha256:f9914c7c6f703693a3f1f0eb58957ded7f4106e470078a0a779f8e5b4b9a29c7`.
+- Master 51 deployed via `scripts/operator/deploy-production.sh --apply
+  --local`. `/health` and `/ready` report commit `626e2bd8`, version `1.4.61`,
+  and healthy/ready. Migration 190 columns `error_code`, `cancel_reason`, and
+  `cancel_source` are present. Final read-only counts: zero jobs in
+  PENDING/READY/LEASED/RUNNING/RETRY_WAIT and zero RUNNING deliveries.
+- Worker image workflow `48645754416`: success after the bounded Cosign
+  visibility retry; signature verification passed for
+  `ghcr.io/marcuss-ops/velox-worker@sha256:f782576679462b7fd5e1ea1c889628a5a8ee0baf65ce129872748441cfa4fcfd`.
+- Worker 57 deployed through FleetController operation
+  `6b28206a-2a47-41c6-b9ef-194116b78ae4`. Final card: immutable ID
+  `host_57_129_132_133`, CONNECTED, HEALTHY, READY, active_jobs=0, running and
+  desired digests match `f7825766…`.
+- Verification: `go vet ./...`, `go build ./...`, and `go test -count=1 ./...`
+  all pass in both modules. Targeted endpoint, asset reconciliation, invalid
+  contract, OAuth ordering, worker phase, and OpenAPI validation checks pass.
+  `scripts/ci/test-worker-image-freshness.py` and shellcheck of the changed
+  signing step pass.
+
+## Remaining gated / external work
+
+- [ ] Shadow-to-enforce promotion is still gated on the documented canary of
+  three real video jobs. No such job payloads are available in this checkout;
+  do not change production mode without that evidence.
+- [ ] Producer 77 must send current Drive SHA-256/size to the prewarm endpoint.
+  Its repository and host are explicitly outside this checkout and were not
+  changed.
+- Pre-existing CI follow-up: `make verify` failed at `ratchet-sql` on
+  `DataServer/internal/assetreconcile/assetreconcile_probe.go` (2 violations)
+  and `assetreconcile.go` (10 violations). The same failure is recorded on
+  baseline commit `167ce88e`; neither file differs in this task. All focused
+  Go tests/builds and the Master image release passed.
 
 ## External boundary
 
@@ -77,3 +121,7 @@ implemented here as new atomic commits.
 - 2026-12-10: full `go vet ./...` and `go build ./...` pass in both modules;
   full `go test -count=1 ./...` passes in both modules. Targeted endpoint,
   reconcile, invalid-contract, OAuth ordering, and worker phase tests pass.
+- 2026-12-10: signed Master 51 and Worker 57 images deployed by digest; health,
+  readiness, worker identity, migration, and zero active render/delivery counts
+  verified. The three-video shadow-to-enforce canary and Producer 77 handoff
+  remain the only work outside the reachable repository acceptance scope.
