@@ -106,11 +106,22 @@ implemented here as new atomic commits.
   Worker 57 reconnected as immutable ID `host_57_129_132_133` on the previously
   verified digest `f782576679462b7fd5e1ea1c889628a5a8ee0baf65ce129872748441cfa4fcfd`.
   The new image logs successful enforce renames with `copy_bytes`. No real
-  video job has run since the mode was activated and this image was deployed;
-  the malformed-plan job below is not an enforce canary.
+  video job has run since this new instrumentation image was deployed. One
+  valid video completed with enforce already active; it is recorded below as
+  1/3. The malformed-plan job below is not an enforce canary.
   Complete this checkbox only after three real video jobs succeed and Master /
   Worker remain healthy; record their job IDs and confirm there is no rename
   fallback. Roll back to `shadow` if any artifact finalization fails.
+- [x] **Enforce canary job 1/3.** `job_babae28e131bc136` (`Bel-n e Stefano:
+  una storia d-amore davanti a tutti`) ran after `enforce` was activated,
+  completed `SUCCEEDED` at `21:35:52Z`, and produced verified `READY` artifact
+  `bba8c5a3b54ee90f2280c6ea39d507c8` (554,541,992 bytes). Its Drive delivery
+  completed `SUCCEEDED` with remote ID `1fO4hHXNhN_f7nmW8qC9T50Z_TpemBekx`.
+  The Master journal from 21:20–21:48 UTC contains no `promote rename fallback`
+  event. This job ran before the new success-log instrumentation was deployed,
+  so the explicit `[BLOBSTORE] promote enforce rename=success` record is still
+  to be captured. Master is healthy/ready and Worker 57 is CONNECTED with
+  `active_task_count=0`. Two more video successes are required.
 - [ ] Producer 77 must send current Drive SHA-256/size to the prewarm endpoint.
   Its repository and host are explicitly outside this checkout and were not
   changed.
