@@ -35,6 +35,27 @@ const (
 	capacityFullCooldown = 30 * time.Second
 )
 
+// signalAllPlacements wakes the push placer of every live session. A result
+// can promote tasks owned by OTHER workers from PENDING to READY (the
+// certification fan-out); waking only the reporting worker left every idle
+// peer asleep until its 10-second safety ticker.
+func (h *Handler) signalAllPlacements() {
+	if h == nil {
+		return
+	}
+	h.mu.RLock()
+	sessions := make([]*workerSession, 0, len(h.sessions))
+	for _, sess := range h.sessions {
+		if sess != nil {
+			sessions = append(sessions, sess)
+		}
+	}
+	h.mu.RUnlock()
+	for _, sess := range sessions {
+		sess.signalPlacement()
+	}
+}
+
 // notifyTasksAvailable checks for READY tasks and sends TaskOffers (push mode, PR #4).
 func (h *Handler) notifyTasksAvailable(ctx context.Context, workerID string, trigger <-chan struct{}, done <-chan struct{}) {
 	ticker := time.NewTicker(10 * time.Second)

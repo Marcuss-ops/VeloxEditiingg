@@ -50,6 +50,13 @@ func (h *Handler) handleHeartbeat(workerID, sessionID string, hb *pb.Heartbeat) 
 				int(resources.GetPrefetchJobsActive()),
 				int(resources.GetPublisherJobsActive()),
 			)
+			// A heartbeat that proves a free render slot is authoritative
+			// evidence that the capacity_full condition has cleared, so the
+			// sticky 30s cooldown must not outlive it. Without this, a fast
+			// completion plus its next offer waits out the full cooldown.
+			if max := sess.maxParallelJobs.Load(); max > 0 && resources.GetRenderJobsActive() < max {
+				sess.clearCapacityCooldown()
+			}
 		}
 		if hb.GetExtra() != nil {
 			extraMap := hb.GetExtra().AsMap()

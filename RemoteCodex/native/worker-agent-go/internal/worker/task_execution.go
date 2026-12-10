@@ -189,6 +189,15 @@ func (w *Worker) executeTask(ctx context.Context, pte *PendingTaskExecution, tas
 			w.concurrencyLimiter.Release()
 			acquired = false
 		}
+		// Release the RENDER slot before publishing. It used to be decremented
+		// only by the deferred teardown at the very end of the task, so upload
+		// time counted as render time: activeRender stayed saturated and the
+		// next render could not overlap this upload, which is the whole point
+		// of releasing the limiter here.
+		if phaseAccounted {
+			w.decrementPhase(taskPhase)
+			phaseAccounted = false
+		}
 		if m := telemetry.MilestoneRecorderFromContext(jobCtx); m != nil {
 			m.Mark(sharedtelemetry.MilestoneFinalizeCompleted)
 			// The typed publisher (modern path) marks output.durable, publish.queued

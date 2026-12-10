@@ -245,6 +245,10 @@ func (h *Handler) handleTaskResult(workerID string, tr *pb.TaskResult, sess *wor
 			return
 		}
 	} else {
+		// The attempt is closed and its slots are free. A prior capacity_full
+		// rejection must not keep suppressing offers to this worker for the
+		// rest of its 30s window after the work actually finished.
+		sess.clearCapacityCooldown()
 		if strings.EqualFold(tr.GetStatus(), "succeeded") && canonicalExecutorID == contract.VideoPrepareWindowExecutorID {
 			if err := h.commitPreparedWindowResult(ctx, workerID, jobID, taskID, attemptID, leaseID, int(revision), segmentTimings); err != nil {
 				if !isStalePreparationFence(err) {

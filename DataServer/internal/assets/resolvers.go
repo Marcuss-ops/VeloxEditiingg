@@ -181,12 +181,20 @@ func (r *driveResolver) Open(ctx context.Context, reference string) (*Source, er
 
 	var publicErr error
 
-	if _, _, ok := publicDriveDownloadURL(reference); ok {
-		src, err := r.openPublicDriveFile(ctx, reference)
-		if err == nil && src != nil {
-			return src, nil
+	// Public-link probing is the LAST resort, not the first attempt. When an
+	// authenticated downloader is wired, a private file used to pay a full
+	// unauthenticated GET (up to 5 redirects + an HTML login body + a typed
+	// failure) BEFORE the Drive API request that can actually read it. Public
+	// links keep working through the API too, so only a deployment without
+	// OAuth falls back to the public path.
+	if r.drive == nil {
+		if _, _, ok := publicDriveDownloadURL(reference); ok {
+			src, err := r.openPublicDriveFile(ctx, reference)
+			if err == nil && src != nil {
+				return src, nil
+			}
+			publicErr = err
 		}
-		publicErr = err
 	}
 
 	if r.drive == nil {
