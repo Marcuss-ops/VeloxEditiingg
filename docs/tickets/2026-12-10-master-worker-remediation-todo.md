@@ -37,8 +37,8 @@ implemented here as new atomic commits.
   resolution and session-pointer relay are implemented here; asynchronous
   DeliveryRunner already exists. TaskResult now clears capacity cooldown and
   wakes placement immediately. The 30s backoff remains for genuine capacity
-  rejection to prevent reoffer storms. Shadow-to-enforce remains gated on the
-  documented three-video canary and is not enabled by default.
+  rejection to prevent reoffer storms. Production shadow evidence is recorded
+  below; enforce remains gated on three real jobs processed after promotion.
 - [x] **Performance audit — Worker (code-level scope).** Prefetch defaults to
   6 with the 8-slot downloader retaining foreground capacity; source
   certification and window preparation use prefetch slots. Parallel ranges,
@@ -86,9 +86,21 @@ implemented here as new atomic commits.
 
 ## Remaining gated / external work
 
-- [ ] Shadow-to-enforce promotion is still gated on the documented canary of
-  three real video jobs. No such job payloads are available in this checkout;
-  do not change production mode without that evidence.
+- [x] **Shadow preflight for blob promotion.** The Master journal contains 14
+  real artifact finalizations on 2026-12-10 with
+  `[BLOBSTORE] promote shadow rename_eligible=true`; there are zero
+  `rename_eligible=false` and zero `promote rename fallback` events in the
+  captured journal window. Three representative successful video jobs were
+  `job_a78c8d6f712561df` (341,566,711 bytes),
+  `job_ac1841b9c9251486` (640,620,375 bytes), and
+  `job_1bfdc74d54602151` (722,998,929 bytes). The effective mode remains
+  `shadow` (the production env file has no `VELOX_PROMOTE_MODE`; the code
+  default is `shadow`).
+- [ ] **Enforce canary.** Run three real video jobs with
+  `VELOX_PROMOTE_MODE=enforce` and verify successful artifact finalization,
+  healthy Master/Worker, and no rename fallback. No eligible job payloads are
+  available in this Master-only checkout after the 21:11 UTC rollout, so
+  production mode remains `shadow` until that canary is observed.
 - [ ] Producer 77 must send current Drive SHA-256/size to the prewarm endpoint.
   Its repository and host are explicitly outside this checkout and were not
   changed.
@@ -123,5 +135,8 @@ implemented here as new atomic commits.
   reconcile, invalid-contract, OAuth ordering, and worker phase tests pass.
 - 2026-12-10: signed Master 51 and Worker 57 images deployed by digest; health,
   readiness, worker identity, migration, and zero active render/delivery counts
-  verified. The three-video shadow-to-enforce canary and Producer 77 handoff
-  remain the only work outside the reachable repository acceptance scope.
+  verified. Production journal audit found 14 successful shadow-mode blob
+  promotions, all same-filesystem rename-eligible (including three videos of
+  341–723 MB); no false eligibility or rename fallback was observed. The
+  post-promotion three-job enforce canary still needs real video submissions;
+  Producer 77 handoff and source-media repair remain outside this checkout.
