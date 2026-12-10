@@ -2369,44 +2369,6 @@ info:
     version: 0.6.0-creatorpush-v3
 openapi: 3.1.0
 paths:
-    /api/v1/assets/prewarm:
-        post:
-            operationId: prewarmAssets
-            description: |
-                Queue content-addressed asset warm-up on one explicitly
-                selected connected worker. `certify_video` runs the existing
-                artifact-free source certification executor after byte
-                resolution. A 202 acknowledges dispatch only; completion is
-                reported over the worker lifecycle stream and is not exposed
-                through a request-status endpoint.
-            parameters:
-                - $ref: '#/components/parameters/AuthorizationHeader'
-                - $ref: '#/components/parameters/XRequestIDHeader'
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/AssetPrewarmRequest'
-            responses:
-                "202":
-                    description: Control message accepted by the worker session queue.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/AssetPrewarmResponse'
-                "400":
-                    description: Invalid request or conflicting asset identity.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorEnvelope'
-                "503":
-                    description: Worker dispatch or certification service unavailable.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorEnvelope'
     /api/v1/admin/jobs/{job_id}:
         get:
             operationId: inspectAdminJob
@@ -2450,6 +2412,44 @@ paths:
             summary: Inspect a job with execution, artifact, delivery, and event projections.
             tags:
                 - admin
+    /api/v1/assets/prewarm:
+        post:
+            description: |
+                Queue content-addressed asset warm-up on one explicitly
+                selected connected worker. `certify_video` runs the existing
+                artifact-free source certification executor after byte
+                resolution. A 202 acknowledges dispatch only; completion is
+                reported over the worker lifecycle stream and is not exposed
+                through a request-status endpoint.
+            operationId: prewarmAssets
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/AssetPrewarmRequest'
+                required: true
+            responses:
+                "202":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AssetPrewarmResponse'
+                    description: Control message accepted by the worker session queue.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Invalid request or conflicting asset identity.
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Worker dispatch or certification service unavailable.
     /api/v1/creator/jobs:
         post:
             operationId: pushCreatorJob
