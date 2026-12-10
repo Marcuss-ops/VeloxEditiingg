@@ -94,13 +94,16 @@ implemented here as new atomic commits.
   `job_a78c8d6f712561df` (341,566,711 bytes),
   `job_ac1841b9c9251486` (640,620,375 bytes), and
   `job_1bfdc74d54602151` (722,998,929 bytes). The effective mode remains
-  `shadow` (the production env file has no `VELOX_PROMOTE_MODE`; the code
-  default is `shadow`).
-- [ ] **Enforce canary.** Run three real video jobs with
-  `VELOX_PROMOTE_MODE=enforce` and verify successful artifact finalization,
-  healthy Master/Worker, and no rename fallback. No eligible job payloads are
-  available in this Master-only checkout after the 21:11 UTC rollout, so
-  production mode remains `shadow` until that canary is observed.
+  `shadow` for these observed runs (the production env file then omitted
+  `VELOX_PROMOTE_MODE`; the code default was `shadow`).
+- [ ] **Enforce canary.** `VELOX_PROMOTE_MODE=enforce` was enabled on Master 51
+  at 2026-12-10 21:20 UTC after the shadow preflight above. The service
+  restarted with that exact process environment and returned healthy/ready;
+  Worker 57 is CONNECTED/ready with zero active tasks. At the 21:20 UTC audit
+  there were zero queued/running jobs, so no post-promotion video has run yet.
+  Complete this checkbox only after three real video jobs succeed and Master /
+  Worker remain healthy; record their job IDs and confirm there is no rename
+  fallback. Roll back to `shadow` if any artifact finalization fails.
 - [ ] Producer 77 must send current Drive SHA-256/size to the prewarm endpoint.
   Its repository and host are explicitly outside this checkout and were not
   changed.
@@ -137,6 +140,9 @@ implemented here as new atomic commits.
   readiness, worker identity, migration, and zero active render/delivery counts
   verified. Production journal audit found 14 successful shadow-mode blob
   promotions, all same-filesystem rename-eligible (including three videos of
-  341–723 MB); no false eligibility or rename fallback was observed. The
-  post-promotion three-job enforce canary still needs real video submissions;
-  Producer 77 handoff and source-media repair remain outside this checkout.
+  341–723 MB); no false eligibility or rename fallback was observed. At
+  21:20 UTC, `VELOX_PROMOTE_MODE=enforce` was activated on Master 51 with zero
+  active jobs; Master health/readiness and Worker 57 CONNECTED/ready were
+  rechecked. The three-job enforce canary remains in progress pending real
+  video submissions. Producer 77 handoff and source-media repair remain
+  outside this checkout.
