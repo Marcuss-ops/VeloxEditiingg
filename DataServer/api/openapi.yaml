@@ -1742,6 +1742,9 @@ components:
                 identity (attempt_status / failure_code / failure_message)
                 so M2M producers can diagnose without operator shell access.
                 These failure fields are additive and appear only on FAILED.
+                Terminal cancellation responses include completed_at,
+                error_code, cancel_reason and cancel_source from the canonical
+                jobs row so clients can stop polling and identify who cancelled.
             properties:
                 artifact_size_bytes:
                     description: Size of the verified primary artifact in bytes.
@@ -1752,6 +1755,18 @@ components:
                         Master artifact URL until Drive delivery for the primary
                         artifact is SUCCEEDED and supplies a Drive file identity;
                         then the verified Drive URL is returned.
+                    type: string
+                cancel_reason:
+                    description: Operator or caller reason recorded when the job was cancelled.
+                    type: string
+                cancel_source:
+                    description: Stable identifier for the API surface that requested cancellation.
+                    example: m2m_api
+                    type: string
+                completed_at:
+                    description: Time the job entered a terminal status; null while it is active.
+                    format: date-time
+                    nullable: true
                     type: string
                 attempt_status:
                     description: |
@@ -1789,6 +1804,13 @@ components:
                     type: string
                 drive_file_id:
                     description: Present only after a successful Drive delivery.
+                    type: string
+                error:
+                    description: Persisted job or task failure/cancellation detail.
+                    type: string
+                error_code:
+                    description: Stable code describing the terminal job outcome.
+                    example: ASSET_PREPARATION_FAILED
                     type: string
                 failure_code:
                     description: |
@@ -2450,6 +2472,9 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ErrorEnvelope'
                     description: Worker dispatch or certification service unavailable.
+            summary: Queue asset prewarm on a selected worker.
+            tags:
+                - assets
     /api/v1/creator/jobs:
         post:
             operationId: pushCreatorJob
