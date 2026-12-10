@@ -94,8 +94,25 @@ definire una retention verificabile per i prepared windows del worker.
   viene rifiutato con HTTP 409. Il parametro è opzionale per i client legacy.
 - Il Worker 57 ha già la gestione di HTTP 416: elimina la partial stale e
   riparte dal byte zero. La suite mirata worker e i package test del Master
-  sono verdi localmente. **Deploy coordinato 51/57 e verifica su un asset
-  Drive mutato ancora da eseguire.**
+  sono verdi localmente.
+- **Deploy coordinato completato il 2026-12-10:** il Master 51 esegue il
+  commit `92d4db7fb4add122bc7f8f300b6e8bc7b20de308` dall'immagine firmata
+  `ghcr.io/marcuss-ops/velox-server@sha256:7cd9d94cbbf406378f7bc8ab0f90de64bb073756e2f679b30e338e8b184e8496`;
+  `/health/ready` è `ready`. Il worker `host_57_129_132_133` esegue
+  `ghcr.io/marcuss-ops/velox-worker@sha256:15150cdb9658331384cc82571cf9fdbb404596964faff96d33dd3f8104521fee`,
+  `CONNECTED/HEALTHY`, readiness presente e `digest_match=true`.
+- Release certificate: workflow Master `48569285003` e worker
+  `48569285563`, entrambi conclusi con successo; update FleetController
+  `8436e7f8-3a56-4fca-8891-3be6df0e8316`, smoke
+  `7dabe543-6ba3-4c07-84ef-4bfa27045918` e resume
+  `e93a808e-b279-4f29-acc8-36006ed899a7` conclusi con successo. La readiness
+  del worker è tornata `PASS` al heartbeat successivo al resume.
+- **Ancora da verificare:** una richiesta live con uno specifico file Drive
+  sovrascritto e digest atteso aggiornato; il Producer 77 che genera quel
+  piano non è presente in questo checkout. Il CI generale
+  `48569285154` ha segnalato il ratchet SQL già pendente nei file
+  `internal/assetreconcile/*`; i workflow specifici di release, incluse le
+  race suite Master, sono invece verdi.
 
 ## Piano di lavoro
 
