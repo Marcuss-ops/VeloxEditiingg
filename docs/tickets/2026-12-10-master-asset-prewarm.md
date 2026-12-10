@@ -58,12 +58,13 @@ reuse. There is not yet a caller-facing request-status/readback endpoint.
 
 ## Live verification — 2026-12-10
 
-- Master image published and signed by workflow `48608508392`; digest
-  `ghcr.io/marcuss-ops/velox-server@sha256:77f71f1d505c91487ace41d23d3796289bc32500245503dfb2b5074111d79979`.
-  Master-only Cosign verification passed in workflow `48610533380`; canonical
+- Final Master image for code commit `0b1a0356fff8db2c3ec3599178efbae4539d7429`
+  was published and signed by workflow `48608859076`; digest
+  `ghcr.io/marcuss-ops/velox-server@sha256:4cfe1d744352309716d9725d923152c4e4af0ef4fbf7f68efc8b94ab0628904b`.
+  Master-only Cosign verification passed in workflow `48612473999`; canonical
   `deploy-production.sh --check/--apply` completed. Live `/health` reports
-  `healthy`, version `1.4.61`, commit `a8a3e1dce1219c6d4a485047363bbd86f378c95d`,
-  with gRPC started on port 9000; `/health/ready` reports `ready`.
+  `healthy`, version `1.4.61`, the same commit, and gRPC started on port 9000;
+  `/health/ready` reports `ready`.
 - Worker `host_57_129_132_133`: `CONNECTED`, `HEALTHY`, active session, 0/4
   jobs, deployed by FleetController operation
   `76a34c22-4122-49f9-9a36-a06f3c3563a4` to digest
@@ -94,7 +95,9 @@ The canary confirms request dispatch, a verified cache result, existing
 certificate reuse, and fail-closed handling of stale Drive metadata. A
 successful new certificate receipt still needs a source whose Drive ID, SHA,
 and size agree with the current Drive bytes; the Producer must send that
-refreshed immutable identity.
+refreshed immutable identity. The canary ran against the first rollout of the
+same feature code; the final Master image above was rolled out afterward with
+only the generated OpenAPI path ordering normalized.
 
 ## Boundary and remaining integration
 
