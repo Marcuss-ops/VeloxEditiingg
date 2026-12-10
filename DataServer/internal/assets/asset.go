@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 
 	"velox-shared/assetref"
 )
+
+var ErrExpectedSHA256Mismatch = errors.New("source SHA-256 mismatch")
 
 // Asset statuses.
 const (
@@ -72,6 +75,9 @@ type ResolveAssetCommand struct {
 	Reference    string // original source reference (URL, path, velox-asset://)
 	SourceType   string // override source type classification
 	MetadataJSON string // optional extra metadata
+	// ExpectedSHA256 binds a deferred source refresh to the digest certified
+	// by the submitting plan. Empty preserves the generic ingestion contract.
+	ExpectedSHA256 string
 	// UnboundedSize is reserved for the authenticated direct-publish MP4
 	// upload path. It disables only the byte ceiling for this registered
 	// asset; path, MIME, MP4, and media-probe checks still apply.

@@ -38,6 +38,15 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 	if kind == "" {
 		return nil, fmt.Errorf("empty kind")
 	}
+	expectedSHA256 := strings.ToLower(strings.TrimSpace(cmd.ExpectedSHA256))
+	if expectedSHA256 != "" {
+		if len(expectedSHA256) != sha256.Size*2 {
+			return nil, fmt.Errorf("expected SHA-256 must be 64 hexadecimal characters")
+		}
+		if _, decodeErr := hex.DecodeString(expectedSHA256); decodeErr != nil {
+			return nil, fmt.Errorf("expected SHA-256 must be 64 hexadecimal characters")
+		}
+	}
 
 	// 1. Resolve via resolver registry → Source
 	var source *Source
@@ -129,6 +138,10 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 		return nil, validationErr
 	}
 	sha256hex := hex.EncodeToString(hasher.Sum(nil))
+	if expectedSHA256 != "" && sha256hex != expectedSHA256 {
+		_ = s.blobStore.RemoveStaging(stagingPath)
+		return nil, fmt.Errorf("%w: expected %s, got %s", ErrExpectedSHA256Mismatch, expectedSHA256, sha256hex)
+	}
 
 	// 3. Contract-specific preflight runs while the bytes are still staged.
 	// This is before dedup and INSERT so a malformed final_audio can never

@@ -1,11 +1,30 @@
 package worker
 
 import (
+	"net/url"
 	"testing"
+
+	"velox-worker-agent/pkg/config"
 )
 
+func TestAssetTransferRequestForMasterCarriesExpectedSHA256(t *testing.T) {
+	transferer := &masterAssetTransferer{w: &Worker{config: &config.WorkerConfig{MasterURL: "https://master.example"}}}
+	want := "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
+	urlText, _, _, err := transferer.assetTransferRequestForSource("drive-1", "", want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(urlText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parsed.Query().Get("expected_sha256"); got != "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" {
+		t.Fatalf("expected_sha256 = %q, want normalized digest", got)
+	}
+}
+
 func TestAssetTransferRequestForSourceUsesDirectDriveWithoutMasterToken(t *testing.T) {
-	url, token, client, err := (&masterAssetTransferer{}).assetTransferRequestForSource("drive-1", "https://drive.google.com/uc?export=download&id=drive-1")
+	url, token, client, err := (&masterAssetTransferer{}).assetTransferRequestForSource("drive-1", "https://drive.google.com/uc?export=download&id=drive-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -15,7 +34,7 @@ func TestAssetTransferRequestForSourceUsesDirectDriveWithoutMasterToken(t *testi
 }
 
 func TestAssetTransferRequestForSourceRejectsNonDriveLocator(t *testing.T) {
-	_, _, _, err := (&masterAssetTransferer{}).assetTransferRequestForSource("drive-1", "https://example.invalid/asset")
+	_, _, _, err := (&masterAssetTransferer{}).assetTransferRequestForSource("drive-1", "https://example.invalid/asset", "")
 	if err == nil {
 		t.Fatal("non-Drive source was accepted")
 	}

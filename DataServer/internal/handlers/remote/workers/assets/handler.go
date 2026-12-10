@@ -3,7 +3,9 @@ package assets
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -180,9 +182,26 @@ func (h *Handler) ServeAsset() gin.HandlerFunc {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "asset service unavailable"})
 			return
 		}
+		expectedSHA256 := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Velox-Expected-SHA256")))
+		if expectedSHA256 == "" {
+			expectedSHA256 = strings.ToLower(strings.TrimSpace(c.Query("expected_sha256")))
+		}
+		if expectedSHA256 != "" {
+			if len(expectedSHA256) != 64 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid expected SHA-256"})
+				return
+			}
+			if _, decodeErr := hex.DecodeString(expectedSHA256); decodeErr != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid expected SHA-256"})
+				return
+			}
+		}
 
 		asset, err := h.assetSvc.Get(c.Request.Context(), assetID)
 		if err != nil {
+			asset = nil
+		}
+		if asset != nil && expectedSHA256 != "" && !strings.EqualFold(asset.SHA256, expectedSHA256) {
 			asset = nil
 		}
 		if asset != nil && h.blobStore != nil && asset.StorageKey != "" {
@@ -209,7 +228,17 @@ func (h *Handler) ServeAsset() gin.HandlerFunc {
 		// first request when multiple workers ask for the same clip.
 		if asset == nil {
 			if deferredReference, refErr := voiceoverassets.DeferredDriveReference(assetID); refErr == nil {
-				asset, _ = h.materializeDeferred(c.Request.Context(), deferredReference)
+				asset, err = h.materializeDeferred(c.Request.Context(), deferredReference, expectedSHA256)
+				if err != nil {
+					if errors.Is(err, voiceoverassets.ErrExpectedSHA256Mismatch) {
+						c.JSON(http.StatusConflict, gin.H{"error": "Drive source content does not match the submitted plan; refresh its asset metadata"})
+						return
+					}
+					// Preserve the streaming resolver fallback for transient cache or
+					// persistence failures. The worker still verifies the plan SHA
+					// before promoting downloaded bytes into its own cache.
+					asset = nil
+				}
 				if asset != nil && h.serveLocal(c, asset) {
 					return
 				}
@@ -281,12 +310,15 @@ func (h *Handler) serveLocal(c *gin.Context, asset *voiceoverassets.Asset) bool 
 	return true
 }
 
-func (h *Handler) materializeDeferred(ctx context.Context, reference string) (*voiceoverassets.Asset, error) {
+func (h *Handler) materializeDeferred(ctx context.Context, reference, expectedSHA256 string) (*voiceoverassets.Asset, error) {
 	if existing, err := h.assetSvc.GetBySourceReference(ctx, reference); err == nil && existing != nil {
-		return existing, nil
+		if expectedSHA256 == "" || strings.EqualFold(existing.SHA256, expectedSHA256) {
+			return existing, nil
+		}
 	}
+	callKey := reference + "\x00" + strings.ToLower(strings.TrimSpace(expectedSHA256))
 	h.materializeMu.Lock()
-	if call, ok := h.materializing[reference]; ok {
+	if call, ok := h.materializing[callKey]; ok {
 		h.materializeMu.Unlock()
 		select {
 		case <-call.done:
@@ -296,13 +328,13 @@ func (h *Handler) materializeDeferred(ctx context.Context, reference string) (*v
 		}
 	}
 	call := &materializationCall{done: make(chan struct{})}
-	h.materializing[reference] = call
+	h.materializing[callKey] = call
 	h.materializeMu.Unlock()
 	call.asset, call.err = h.assetSvc.ResolveAndRegister(ctx, voiceoverassets.ResolveAssetCommand{
-		Kind: "clip", Reference: reference, SourceType: "drive_deferred",
+		Kind: "clip", Reference: reference, SourceType: "drive_deferred", ExpectedSHA256: expectedSHA256,
 	})
 	h.materializeMu.Lock()
-	delete(h.materializing, reference)
+	delete(h.materializing, callKey)
 	close(call.done)
 	h.materializeMu.Unlock()
 	return call.asset, call.err

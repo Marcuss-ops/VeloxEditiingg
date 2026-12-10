@@ -80,6 +80,23 @@ definire una retention verificabile per i prepared windows del worker.
   residuo storico è conclusa. L'asset cache distinta (circa 1.6 GB) è rimasta
   intatta.
 
+### Verifica SHA del cache Drive — 2026-12-10
+
+- Il report dell'incidente Belén/Stefano indica che un `velox-drive://<id>`
+  sovrascritto in Drive può riusare sul Master un asset locale registrato con
+  lo SHA precedente. Il Worker verifica già lo SHA dichiarato dal piano, ma
+  prima della correzione il bridge 51 non riceveva quel digest e non poteva
+  distinguere un cache hit valido da una revisione Drive obsoleta.
+- Modificato il protocollo interno: il Worker trasmette `expected_sha256` al
+  bridge Master; il Master riusa l'asset locale solo se lo SHA coincide,
+  altrimenti risolve di nuovo Drive e verifica il digest prima della
+  registrazione. Un contenuto remoto diverso da quello certificato dal job
+  viene rifiutato con HTTP 409. Il parametro è opzionale per i client legacy.
+- Il Worker 57 ha già la gestione di HTTP 416: elimina la partial stale e
+  riparte dal byte zero. La suite mirata worker e i package test del Master
+  sono verdi localmente. **Deploy coordinato 51/57 e verifica su un asset
+  Drive mutato ancora da eseguire.**
+
 ## Piano di lavoro
 
 1. Aggiungere al contratto Master un PREPARE versionato senza audio finale,

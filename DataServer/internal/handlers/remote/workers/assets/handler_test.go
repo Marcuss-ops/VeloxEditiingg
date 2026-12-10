@@ -167,6 +167,14 @@ func TestServeAssetExternalSourceSupportsRange(t *testing.T) {
 	r := gin.New()
 	r.GET("/api/v1/agent/assets/:asset_id", handler.ServeAsset())
 
+	invalidDigest := httptest.NewRequest(http.MethodGet, "/api/v1/agent/assets/drive-file-123456?expected_sha256=not-a-digest", nil)
+	invalidDigest.Header.Set("Authorization", "Bearer "+token)
+	invalidDigestResponse := httptest.NewRecorder()
+	r.ServeHTTP(invalidDigestResponse, invalidDigest)
+	if invalidDigestResponse.Code != http.StatusBadRequest {
+		t.Fatalf("invalid expected digest: want 400, got %d body=%s", invalidDigestResponse.Code, invalidDigestResponse.Body.String())
+	}
+
 	// Full GET returns the complete body with the resolver's Content-Type.
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agent/assets/drive-file-123456", nil)
 	req.Header.Set("Authorization", "Bearer "+token)

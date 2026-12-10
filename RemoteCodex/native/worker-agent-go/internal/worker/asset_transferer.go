@@ -151,7 +151,7 @@ func (t *masterAssetTransferer) transferSingleStream(ctx context.Context, report
 	// canonical CacheResolver boundary records the classified miss exactly
 	// once per resolution (attempt + worker views). This transfer only owns
 	// the byte pipeline.
-	source, sourceErr := t.assetSource(assetID, req.SourceURI)
+	source, sourceErr := t.assetSource(assetID, req.SourceURI, string(req.SHA256))
 	if sourceErr != nil {
 		return downloader.TransferResult{}, sourceErr
 	}
@@ -342,17 +342,27 @@ func (t *masterAssetTransferer) assetTransferRequest(assetID string) (downloadUR
 // of truth for the integration boundary); the source is the pluggable
 // byte-open layer on top, shared by the resume pipeline.
 
-func (t *masterAssetTransferer) assetSource(assetID, sourceURI string) (downloader.AssetSource, error) {
-	downloadURL, authToken, client, err := t.assetTransferRequestForSource(assetID, sourceURI)
+func (t *masterAssetTransferer) assetSource(assetID, sourceURI, expectedSHA256 string) (downloader.AssetSource, error) {
+	downloadURL, authToken, client, err := t.assetTransferRequestForSource(assetID, sourceURI, expectedSHA256)
 	if err != nil {
 		return nil, err
 	}
 	return newHTTPAssetSource(downloadURL, authToken, client), nil
 }
 
-func (t *masterAssetTransferer) assetTransferRequestForSource(assetID, sourceURI string) (string, func() string, *http.Client, error) {
+func (t *masterAssetTransferer) assetTransferRequestForSource(assetID, sourceURI, expectedSHA256 string) (string, func() string, *http.Client, error) {
 	if strings.TrimSpace(sourceURI) == "" {
 		downloadURL, authToken, client := t.assetTransferRequest(assetID)
+		if strings.TrimSpace(expectedSHA256) != "" {
+			parsed, parseErr := neturl.Parse(downloadURL)
+			if parseErr != nil {
+				return "", nil, nil, fmt.Errorf("invalid master asset URL")
+			}
+			query := parsed.Query()
+			query.Set("expected_sha256", strings.ToLower(strings.TrimSpace(expectedSHA256)))
+			parsed.RawQuery = query.Encode()
+			downloadURL = parsed.String()
+		}
 		return downloadURL, authToken, client, nil
 	}
 	parsed, err := neturl.Parse(strings.TrimSpace(sourceURI))
