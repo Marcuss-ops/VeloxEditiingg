@@ -99,7 +99,7 @@ func classifyExecutor(executorID string) TaskPhase {
 	case executorID == contract.VideoAssemblyCopyExecutorID ||
 		strings.HasPrefix(executorID, contract.VideoAssemblyCopyExecutorID+"@"):
 		return PhaseRender
-	case executorID == "asset_prefetch" || len(executorID) > 14 && executorID[:14] == "asset_prefetch@":
+	case executorID == "asset_prefetch" || strings.HasPrefix(executorID, "asset_prefetch@"):
 		return PhasePrefetch
 	// Source certification is a read/probe task. The conservative default
 	// below put it in the render pool, so a certification unit could not run
@@ -108,7 +108,7 @@ func classifyExecutor(executorID string) TaskPhase {
 	case executorID == contract.VideoSourceCertificationExecutorID ||
 		strings.HasPrefix(executorID, contract.VideoSourceCertificationExecutorID+"@"):
 		return PhasePrefetch
-	case executorID == "artifact_publish" || len(executorID) > 16 && executorID[:16] == "artifact_publish@":
+	case executorID == "artifact_publish" || strings.HasPrefix(executorID, "artifact_publish@"):
 		return PhasePublisher
 	default:
 		return PhaseRender // conservative fallback: unknown executors consume render slots
