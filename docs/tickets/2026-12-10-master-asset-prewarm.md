@@ -19,11 +19,12 @@ same bytes and returns the certificate over the existing worker lifecycle
 stream. The Master validates and stores that evidence in the same immutable
 source-certificate registry used by PREPARE/FINALIZE.
 
-Worker admission uses a fixed two-item pool per request. Speculative downloads
-run at lower priority than foreground asset resolution; when a foreground job
-asks for the same SHA, the shared content-addressed transfer is promoted and
-reused. The pool context follows the worker receive-session lifecycle, with a
-20-minute per-item bound.
+Worker admission uses a two-item pool per request and a global cap of two
+active prewarm operations across requests. Speculative downloads run at lower
+priority than foreground asset resolution; when a foreground job asks for the
+same SHA, the shared content-addressed transfer is promoted and reused. The
+pool context follows the worker receive-session lifecycle, with a 20-minute
+per-item bound.
 
 Request fields are `request_id`, `worker_id`, and 1–500 assets, each with a
 content `sha256`, positive `size_bytes`, `kind`, and either `drive_file_id` or
@@ -114,12 +115,21 @@ projection for this best-effort work. It should proceed with independent
 generation and rely on the normal PREPARE/FINALIZE validation if a result is
 not ready or the warmup fails.
 
-## Follow-ups
+## Closure
 
-- [ ] Integrate the preflight call in the Producer repository on its computer;
-  send only exact assets whose immutable metadata is known.
-- [ ] Add a caller-facing prewarm status read model keyed by `request_id` only
-  if Producer integration needs to distinguish queued, downloaded, failed,
-  and certified assets before the regular handoff.
-- [ ] Re-run the canary with a refreshed Drive source whose current bytes match
-  the submitted SHA and size; confirm a new certificate row is persisted.
+**Master 51 / Worker 57: complete and deployed.** The endpoint, bounded
+speculative download path, standalone certification request/result, shared
+certificate persistence, OpenAPI contract, targeted tests, signed releases,
+and live cache/reuse canary are complete. A mismatched Drive object was
+rejected safely and did not create false certificate evidence.
+
+**Handoff outside this repository:** the Producer must call this endpoint
+after its preflight and send the current Drive ID, SHA-256, and size. The
+new-certificate canary can be repeated after that catalog identity agrees with
+the current Drive bytes; the current Master/Worker code has no remaining fix
+for the observed `409`.
+
+A caller-facing request-status projection is deferred unless the Producer
+needs completion state before normal PREPARE/FINALIZE. Until then `202` means
+queued, and the existing lifecycle stream plus certificate registry remain
+the operator evidence.
