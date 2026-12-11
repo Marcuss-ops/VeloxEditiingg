@@ -206,3 +206,57 @@ implemented here as new atomic commits.
   reconnected; its running and desired digest still match
   `f782576679462b7fd5e1ea1c889628a5a8ee0baf65ce129872748441cfa4fcfd`.
   The installed env and container retain `VELOX_PROMOTE_MODE=enforce`.
+
+## Final rollout record — 2026-12-11
+
+- Published changes are on `main` through
+  `6b8727ed00e4eb595370d7e6b7d7af1643c32f43`; local `main` and
+  `origin/main` matched at final review. Commits include the Master delivery
+  lifecycle / Worker capacity fixes, migration 191, the existing-store SQL
+  ratchet cleanup, patched Go dependencies, and Worker release-identity and
+  drain-certificate fixes. The production deployment was not inferred from
+  GitHub publication: both services were checked on the running hosts.
+- Master 51 runs the signed image
+  `ghcr.io/marcuss-ops/velox-server@sha256:d0e115b763204aee74f832b7527bb0562c727c529b5198b85c2203096f1ba3f6`.
+  Its container image reference matches that digest; `/health` reports
+  healthy and `/ready` reports ready on version `1.4.62`, runtime commit
+  `4b97d951b2d172f43376f2a4d48315f1148c5c6e`. Migration 191 is applied and
+  `jobs.cancelled_at` exists. `VELOX_PROMOTE_MODE=enforce` remains installed.
+- Worker 57 was updated in place without changing immutable worker ID
+  `host_57_129_132_133`. The final signed image digest is
+  `sha256:1c472ccecd814dd5ab2bc50018066149d0ef768733ccde0d0f46fbf5e096784c`;
+  its embedded release identity points to this repository commit, version
+  `1.4.62`, protocol v3, capability schema 1. Certification report
+  `/home/pierone/evidence/worker-57-v1.4.62-final4/report.json`, run
+  `cert-20261211T103604Z-296337`, is **PASS U01–U06**. It records legacy
+  pre-update identity acceptance, HTTP 202, automatic drain at zero active
+  work, successful update cascade, exact target digest and fresh Level D
+  smoke, then return to connected/placement-eligible state. The final status
+  poll showed the worker ready with zero active jobs/slots.
+- Verification: Worker release workflow `48764608272` succeeded, including
+  image signing and certification. Full CI run `48764216632` for the same
+  source commit completed **successfully** (including `make verify`).
+  `main-baseline` run `48764216683` failed only at golangci-lint with nine
+  findings in pre-existing DataServer files: three `errorlint`, two `funlen`,
+  three `goimports`, and one `unused`. The flagged source lines predate this
+  work; none is in the changed lines. Track these as a baseline cleanup
+  follow-up rather than attributing them to this rollout. Focused Worker and
+  Master tests, full Go module tests/builds before the dependency-only bump,
+  post-bump vet/build, shared module tests, `go mod verify`, ratchet SQL,
+  Worker image freshness and certification scripts passed. The one-iteration
+  transfer benchmark was 281.13 MB/s single-stream and 268.16 MB/s chunked;
+  it does not establish a before/after pooling gain.
+- Asset reconciliation: one missing Drive source was restored and verified
+  against SHA-256 and size. Six other missing/mismatched sources (four
+  `direct_social_upload`, two `drive_deferred`) had no job references and
+  were quarantined using the canonical reconciliation path; they were not
+  marked valid. A subsequent dry-run reported no further local findings.
+- **Still open; do not mark the overall checklist complete:** blob promotion
+  enforce has 1/3 required real-video successes (two remain, with explicit
+  successful enforce-rename records required); chunked direct assembly stays
+  `shadow` pending its own 0/3 → 3/3 certification; Producer 77 video source
+  prewarm/E2E cannot be performed from this checkout; and live renewal of a
+  long-running task lease was not observed on an active production job.
+  Those operational proofs require the corresponding real workloads. No
+  missing asset was fabricated and neither canary was inferred from unit
+  tests.
