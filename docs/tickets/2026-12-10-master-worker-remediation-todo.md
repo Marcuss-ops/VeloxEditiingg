@@ -291,3 +291,38 @@ implemented here as new atomic commits.
 - The requested `refactored/docs/tickets/cross-repo-waste-audit-20261211/`
   ticket paths are not present in this checkout. This existing Master/Worker
   ticket remains the current record; no external ticket is marked closed.
+
+## Live follow-up — 2026-12-11 20:07 UTC
+
+- Cherry-pick `12578a30850d529a4edc011beb7d063d954d3559` restores the O(n)
+  anchor-placement validation on `main`. The focused test passed, and the
+  1,000-placement benchmark measured `169118 ns/op`, `82480 B/op`, and 7
+  allocations/op.
+- Worker 57 was updated without changing immutable worker ID
+  `host_57_129_132_133`. Fleet operation
+  `6b5e632c-c628-4923-97b1-240f86b3db94` completed; the worker reached READY on
+  `sha256:b80bebb7d06cca8ab444ebddac2637101cc1cced7b050802626eb9deccba0dd0`
+  (v1.4.62), and the post-update Level-D smoke passed. The previous paragraph
+  recording deployment as pending is superseded by this live evidence.
+- The Producer 77 host is reachable over SSH. All five Belén payloads passed
+  online preflight. The mismatched Stefano image was restored in place in the
+  existing Drive ID; a direct download verified SHA-256
+  `ec415c6b20126e6163dd8227ad774932557fce61a13dba984ec6dffbe4b873a1` and
+  size 77,652 bytes. The PostgreSQL asset row was backed up before updating
+  only its Drive location; canonical ambiguity query now returns zero rows.
+- Belén job `job_1797018553807148600_4e9b1ba7`
+  (`belen-01-images-enabled-20261211`) reached scene generation, semantic
+  extraction, translation, and voiceover, then failed at 70% in
+  `COMPILING_AUDIO`: `render_audio_plan encode timed out`. No Drive content
+  mismatch recurred. Three `media.stock` jobs were still running during this
+  attempt; retry and the next two real videos await a drained queue and a
+  stable host.
+- `VELOX_CHUNKED_DIRECT_ASSEMBLY` remains `shadow`; no default flip or
+  `PlacementTag` removal has been made. The 10x placement canary remains
+  required before that removal. `origin/integration/20261211` remains intact
+  because its `asset_transferer.go` and `probe_error.go` changes have not been
+  reconciled into separate reviewed work.
+- CI for this documentation commit's parent passed the regular CI and all
+  architecture checks. `main-baseline` still reports the known nine lint
+  findings. `nightly-jobs-smoke` lacks its `VELOX_ADMIN_TOKEN` secret and fails
+  at preflight; neither failure is caused by the placement fix.
