@@ -572,12 +572,18 @@ func (pg *PreparationGate) ensurePrepared(ctx context.Context, workerID string, 
 }
 
 func (pg *PreparationGate) rejectInvalidContract(ctx context.Context, candidate *placement.TaskCandidate, code string, cause error) (PreparationDecision, error) {
-	if pg == nil || pg.dbStore == nil || candidate == nil {
-		return PreparationWaiting, fmt.Errorf("preparation gate: cannot persist invalid task contract: %w", cause)
+	if pg == nil || candidate == nil {
+		return PreparationWaiting, fmt.Errorf("preparation gate: cannot identify invalid task contract: %w", cause)
+	}
+	// A decoded-but-invalid contract is deterministic: WAITING would retry it
+	// forever. The handler owns the task/job fail path; this store write is an
+	// enrichment, so its failure must not downgrade the verdict back to WAITING.
+	if pg.dbStore == nil {
+		return PreparationRejected, fmt.Errorf("preparation gate: cannot persist invalid task contract: %w", cause)
 	}
 	detail := fmt.Sprintf("executor %s@%d task contract rejected: %v", candidate.Executor.ID, candidate.Executor.Version, cause)
 	if _, err := pg.dbStore.FailInvalidTaskContract(ctx, candidate.TaskID, candidate.JobID, code, detail); err != nil {
-		return PreparationWaiting, fmt.Errorf("preparation gate: persist invalid task contract: %w", err)
+		return PreparationRejected, fmt.Errorf("preparation gate: persist invalid task contract: %w", err)
 	}
 	return PreparationRejected, nil
 }
