@@ -44,7 +44,7 @@ rw_worker_release_diagnostic() {
   fi
   if ! jq -e '
     (.release_identity.capability_schema | type == "number" and . > 0) and
-    (.release_identity.image_digest | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
+    (.release_identity.image_digest | type == "string" and test("^(sha256:)?[0-9a-f]{64}$")) and
     (.release_identity.source_commit | type == "string" and length > 0) and
     (.release_identity.source_hash | type == "string" and test("^[0-9a-f]{64}$")) and
     (.release_identity.bundle_hash | type == "string" and test("^[0-9a-f]{64}$")) and

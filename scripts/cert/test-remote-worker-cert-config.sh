@@ -25,7 +25,7 @@ export RW_OPERATION_POLL_INTERVAL_S=1
 export RW_HEARTBEAT_MAX_AGE_S=30
 
 PRE_BODY="$(jq -cn --arg id "$WORKER" --arg digest "$DIGEST" '{worker_id:$id,status:"CONNECTED",session_active:true,last_heartbeat_at:"2026-08-06T12:00:00Z",heartbeat_age_seconds:5,executors:[{id:"video.assemble.copy.v1",version:1}],max_slots:2,release_identity:{image_digest:($digest|sub("^sha256:";"")),bundle_hash:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",engine_sha256:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",software_version:"v1.4.61",protocol_version:"v3",capability_schema:1}}')"
-POST_BODY="$(jq -cn --arg id "$WORKER" --arg digest "$DIGEST" '{worker_id:$id,status:"CONNECTED",session_active:true,last_heartbeat_at:"2026-08-06T12:01:00Z",release_identity:{image_digest:$digest},scheduling_state:"AVAILABLE",health_state:"HEALTHY",active_jobs:0,active_slots:0,max_slots:2}')"
+POST_BODY="$(jq -cn --arg id "$WORKER" --arg digest "${DIGEST#sha256:}" '{worker_id:$id,status:"CONNECTED",session_active:true,last_heartbeat_at:"2026-08-06T12:01:00Z",heartbeat_age_seconds:5,executors:[{id:"video.assemble.copy.v1",version:1}],release_identity:{image_digest:$digest,source_commit:"0123456789abcdef0123456789abcdef01234567",source_hash:"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",bundle_hash:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",engine_sha256:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",software_version:"v1.4.62",protocol_version:"v3",capability_schema:1},scheduling_state:"AVAILABLE",health_state:"HEALTHY",active_jobs:0,active_slots:0,max_slots:2}')"
 DRAIN_BODY="$(jq -cn --arg id "$WORKER" '{worker_id:$id,status:"DRAINING",session_active:true,scheduling_state:"DRAINING",active_jobs:0,active_slots:0,max_slots:2}')"
 HEALTH_BODY='{"level":"D","healthy":true,"checks":{"smoke_ok":{"passed":true,"value":"artifact-test"}}}'
 OP_BODY='{"operation_id":"op-update","op":"update","status":"SUCCEEDED","started_at":"2026-08-06T12:00:01Z","finished_at":"2026-08-06T12:00:30Z"}'
@@ -37,8 +37,6 @@ drain_counter_file="$(mktemp)"
 captured_update_payload=''
 
 rw_worker_snapshot_ok() { return 0; }
-rw_worker_release_diagnostic() { return 0; }
-rw_update_release_matches() { return 0; }
 rw_update_health_smoke_ok() { return 0; }
 rw_worker_heartbeat_epoch() {
   [[ "$1" == "2026-08-06T12:00:00Z" ]] && printf '100' || printf '200'
@@ -124,6 +122,15 @@ run_case() {
 
 run_case 0
 run_case 1
+rw_update_release_matches "$POST_BODY" "$DIGEST" || {
+  printf 'FAIL: bare runtime digest did not match the pinned sha256 digest\n'
+  exit 1
+}
+wrong_digest_body="$(jq -c '.release_identity.image_digest = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"' <<<"$POST_BODY")"
+if rw_update_release_matches "$wrong_digest_body" "$DIGEST" >/dev/null 2>&1; then
+  printf 'FAIL: mismatched runtime image digest was accepted\n'
+  exit 1
+fi
 rm -f -- "$drain_counter_file"
 
 # A deployed v1.4.61 worker has a signed, immutable image digest and the

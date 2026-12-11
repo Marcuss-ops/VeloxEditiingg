@@ -51,9 +51,11 @@ rw_update_poll_idle() {
 }
 
 rw_update_release_matches() {
-  local body="$1" expected_digest="$2" actual_digest
+  local body="$1" expected_digest="$2" actual_digest normalized_expected normalized_actual
   actual_digest="$(jq -r '.release_identity.image_digest // empty' <<<"$body" 2>/dev/null || true)"
-  [[ "$actual_digest" == "$expected_digest" ]] || {
+  normalized_actual="${actual_digest#sha256:}"
+  normalized_expected="${expected_digest#sha256:}"
+  [[ "$normalized_actual" == "$normalized_expected" ]] || {
     printf 'ReleaseIdentity.image_digest=%s (expected %s)' "${actual_digest:-<empty>}" "$expected_digest"
     return 1
   }
