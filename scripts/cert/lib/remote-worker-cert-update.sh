@@ -71,6 +71,45 @@ rw_update_health_smoke_ok() {
   }
 }
 
+# Older deployed workers predate source_commit/source_hash in their wire
+# ReleaseIdentity. Permit the update precondition to validate that legacy
+# shape using the immutable image digest and the remaining build identity
+# fields. The target image still has to publish the complete modern identity:
+# rw_update_release_matches() continues to require rw_worker_release_diagnostic.
+rw_update_pre_identity_ok() {
+  local body="$1" expected_id="$2" heartbeat_age
+  [[ "$(jq -r '.worker_id // empty' <<<"$body" 2>/dev/null || true)" == "$expected_id" ]] || {
+    printf 'worker_id mismatch (expected %s)' "$expected_id"
+    return 1
+  }
+  [[ "$(jq -r '.status // empty' <<<"$body" 2>/dev/null || true)" == "CONNECTED" ]] || {
+    printf 'worker is not CONNECTED'
+    return 1
+  }
+  [[ "$(jq -r '.session_active // false' <<<"$body" 2>/dev/null || true)" == "true" ]] || {
+    printf 'worker control session is not active'
+    return 1
+  }
+  heartbeat_age="$(jq -r '.heartbeat_age_seconds // -1' <<<"$body" 2>/dev/null || true)"
+  [[ "$heartbeat_age" =~ ^[0-9]+$ && "$heartbeat_age" -le "${RW_HEARTBEAT_MAX_AGE_S:-30}" ]] || {
+    printf 'heartbeat_age_seconds=%s (maximum %ss)' "$heartbeat_age" "${RW_HEARTBEAT_MAX_AGE_S:-30}"
+    return 1
+  }
+  if ! jq -e '
+    (.release_identity.image_digest | type == "string" and test("^(sha256:)?[a-f0-9]{64}$")) and
+    (.release_identity.bundle_hash | type == "string" and test("^[a-f0-9]{64}$")) and
+    (.release_identity.engine_sha256 | type == "string" and test("^[a-f0-9]{64}$")) and
+    (.release_identity.software_version | type == "string" and length > 0) and
+    (.release_identity.protocol_version | type == "string" and length > 0) and
+    (.release_identity.capability_schema | type == "number" and . > 0) and
+    ([.executors[]?] | length > 0) and
+    ((.max_slots // .task_slots // 0) | tonumber > 0)
+  ' <<<"$body" >/dev/null 2>&1; then
+    printf 'legacy ReleaseIdentity or worker capacity fields are incomplete or invalid'
+    return 1
+  fi
+}
+
 rw_update_checks() {
   local started finished elapsed body pre_body post_body health_body operation_id
   local diagnostic overall="PASS" target_digest target_image old_digest old_hb new_hb
@@ -104,7 +143,7 @@ rw_update_checks() {
   if [[ -z "$pre_body" ]]; then
     diagnostic='pre-update worker snapshot request failed'
   else
-    rw_worker_snapshot_ok "$pre_body" "$WORKER_ID" || diagnostic="$(rw_worker_snapshot_ok "$pre_body" "$WORKER_ID" 2>&1)"
+    rw_update_pre_identity_ok "$pre_body" "$WORKER_ID" || diagnostic="$(rw_update_pre_identity_ok "$pre_body" "$WORKER_ID" 2>&1)"
   fi
   old_digest="$(jq -r '.release_identity.image_digest // empty' <<<"$pre_body" 2>/dev/null || true)"
   old_hb="$(jq -r '.last_heartbeat_at // empty' <<<"$pre_body" 2>/dev/null || true)"
@@ -113,7 +152,7 @@ rw_update_checks() {
     rw_update_record U01 pre_update_identity FAIL "$diagnostic" "$elapsed"
     overall="FAIL"
   else
-    rw_update_record U01 pre_update_identity PASS "CONNECTED worker with complete ReleaseIdentity; previous_digest=${old_digest}" "$elapsed"
+    rw_update_record U01 pre_update_identity PASS "CONNECTED worker with valid legacy or complete ReleaseIdentity; previous_digest=${old_digest}" "$elapsed"
   fi
 
   # U02 — publish the canonical update operation. The Master/UpdateExecutor

@@ -24,7 +24,7 @@ export RW_OPERATION_TIMEOUT_S=1
 export RW_OPERATION_POLL_INTERVAL_S=1
 export RW_HEARTBEAT_MAX_AGE_S=30
 
-PRE_BODY='{"worker_id":"worker-test","status":"CONNECTED","session_active":true,"last_heartbeat_at":"2026-08-06T12:00:00Z"}'
+PRE_BODY="$(jq -cn --arg id "$WORKER" --arg digest "$DIGEST" '{worker_id:$id,status:"CONNECTED",session_active:true,last_heartbeat_at:"2026-08-06T12:00:00Z",heartbeat_age_seconds:5,executors:[{id:"video.assemble.copy.v1",version:1}],max_slots:2,release_identity:{image_digest:($digest|sub("^sha256:";"")),bundle_hash:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",engine_sha256:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",software_version:"v1.4.61",protocol_version:"v3",capability_schema:1}}')"
 POST_BODY="$(jq -cn --arg id "$WORKER" --arg digest "$DIGEST" '{worker_id:$id,status:"CONNECTED",session_active:true,last_heartbeat_at:"2026-08-06T12:01:00Z",release_identity:{image_digest:$digest},scheduling_state:"AVAILABLE",health_state:"HEALTHY",active_jobs:0,active_slots:0,max_slots:2}')"
 DRAIN_BODY="$(jq -cn --arg id "$WORKER" '{worker_id:$id,status:"DRAINING",session_active:true,scheduling_state:"DRAINING",active_jobs:0,active_slots:0,max_slots:2}')"
 HEALTH_BODY='{"level":"D","healthy":true,"checks":{"smoke_ok":{"passed":true,"value":"artifact-test"}}}'
@@ -116,6 +116,20 @@ run_case() {
 
 run_case 0
 run_case 1
+
+# A deployed v1.4.61 worker has a signed, immutable image digest and the
+# remaining release fields, but predates source_commit/source_hash on the
+# worker wire. It must remain eligible for a controlled update; malformed
+# legacy identity fields must still fail closed.
+rw_update_pre_identity_ok "$PRE_BODY" "$WORKER" || {
+  printf 'FAIL: valid legacy pre-update identity was rejected\n'
+  exit 1
+}
+invalid_legacy_body="$(jq -c '.release_identity.image_digest = "not-a-digest"' <<<"$PRE_BODY")"
+if rw_update_pre_identity_ok "$invalid_legacy_body" "$WORKER" >/dev/null 2>&1; then
+  printf 'FAIL: invalid legacy image digest was accepted\n'
+  exit 1
+fi
 
 # P02/P03 offline harness: exercise fixture substitution and the complete
 # required lifecycle without contacting a master or downloading infrastructure.
