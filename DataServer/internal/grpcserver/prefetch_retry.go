@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	prefetchRetrySweepInterval = time.Minute
-	prefetchRetryMinAge        = 45 * time.Second
+	prefetchRetrySweepInterval = 15 * time.Second
+	prefetchRetryMinAge        = 15 * time.Second
+	prefetchStallWatchdog      = 5 * time.Minute
 	prefetchRetryPerSweep      = 25
 	prefetchRetryScanLimit     = 500
 )
@@ -29,7 +30,7 @@ const (
 // can never materialise stops hammering the worker every minute while the job
 // stays visible.
 var prefetchRetryBackoff = []time.Duration{
-	2 * time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute,
+	15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute,
 }
 
 type prefetchRetryState struct {
@@ -141,6 +142,28 @@ func (h *Handler) retryDeferredPrefetch(ctx context.Context, reader taskgraph.Re
 		if task.JobID == "" || !task.CreatedAt.Before(cutoff) {
 			continue
 		}
+		h.reconcileTerminalPrefetchFailure(ctx, task.JobID)
+		payload, err := specs.GetTaskSpecPayload(ctx, task.ID)
+		if err != nil {
+			continue
+		}
+		pending := prefetchRuntimeAssetsPending(payload)
+		if pending && task.JobID != "" {
+			if watchdog, ok := h.taskRepo.(interface {
+				FailStalledPrefetchJob(context.Context, string, time.Duration) (bool, string, error)
+			}); ok {
+				failed, detail, err := watchdog.FailStalledPrefetchJob(ctx, task.JobID, prefetchStallWatchdog)
+				if err != nil {
+					logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] stall watchdog job=%s: %v", task.JobID, err)
+					continue
+				}
+				if failed {
+					logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] watchdog failed stalled job=%s detail=%s", task.JobID, detail)
+					tracker.success(task.ID)
+					continue
+				}
+			}
+		}
 		if state, ok := live[task.ID]; ok {
 			// Only verified evidence resets the backoff: a PLANNING reservation
 			// is created even when the plan's assets never materialise.
@@ -152,15 +175,11 @@ func (h *Handler) retryDeferredPrefetch(ctx context.Context, reader taskgraph.Re
 		if !tracker.due(task.ID, now) {
 			continue
 		}
-		payload, err := specs.GetTaskSpecPayload(ctx, task.ID)
-		if err != nil {
-			continue
-		}
-		pending, _ := payload["runtime_assets_pending"].(bool)
 		if !pending {
 			continue
 		}
-		logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPrefetch, "[PREFETCH] retry sweep re-driving deferred job=%s task=%s", task.JobID, task.ID)
+		logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPrefetch,
+			"[PREFETCH] retry sweep re-driving deferred job=%s task=%s", task.JobID, task.ID)
 		h.PrefetchSubmittedJob(ctx, task.JobID)
 		redriven++
 		redrivenTasks = append(redrivenTasks, task.ID)
@@ -174,4 +193,9 @@ func (h *Handler) retryDeferredPrefetch(ctx context.Context, reader taskgraph.Re
 		tracker.failure(taskID, now)
 	}
 	logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPrefetch, "[PREFETCH] retry sweep re-drove %d deferred job(s)", redriven)
+}
+
+func prefetchRuntimeAssetsPending(payload map[string]interface{}) bool {
+	pending, _ := payload["runtime_assets_pending"].(bool)
+	return pending
 }

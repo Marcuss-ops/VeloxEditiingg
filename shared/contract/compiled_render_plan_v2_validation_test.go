@@ -72,6 +72,89 @@ func TestValidateCompiledRenderPlanV2_AcceptsValidPlan(t *testing.T) {
 	}
 }
 
+func TestPreparedFragmentCanBeMaterializedAtMultipleTimelinePlacements(t *testing.T) {
+	const videoSHA = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	const audioSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	events := make([]map[string]any, 0, 10)
+	for i := int64(0); i < 10; i++ {
+		events = append(events, map[string]any{
+			"asset_id": "prepared-fragment-01", "timeline_start_ms": i * 4_000,
+			"source_start_ms": 0, "duration_ms": 1_000,
+		})
+	}
+	renderManifest := map[string]any{
+		"schema": "velox.render-manifest.v1",
+		"canvas": map[string]any{"width": 1920, "height": 1080, "fps_num": 30, "fps_den": 1, "pixel_format": "yuv420p"},
+		"assets": []map[string]any{
+			{"id": "prepared-fragment-01", "uri": "velox-asset://prepared-fragment-01", "kind": "video", "sha256": videoSHA, "size_bytes": 4096, "duration_ms": 1_000},
+			{"id": "voice-a", "uri": "velox-asset://voice-a", "kind": "audio", "sha256": strings.Repeat("b", 64), "size_bytes": 8192, "duration_ms": 40_000},
+			{"id": "audio-master", "uri": "velox-asset://audio-master", "kind": "final_audio", "format": "audio/mp4", "sha256": audioSHA, "size_bytes": 8192, "duration_ms": 40_000},
+		},
+		"tracks": []map[string]any{
+			{"id": "main", "kind": "video", "events": events},
+			{"id": "voice", "kind": "voiceover", "events": []map[string]any{{"asset_id": "voice-a", "timeline_start_ms": 0, "duration_ms": 40_000}}},
+		},
+		"output": map[string]any{"container": "mp4", "video_codec": "h264", "audio_codec": "aac", "audio_sample_rate": 48_000, "audio_channels": 2},
+	}
+	plan, err := CompileRenderPlanV2FromManifest(renderManifest)
+	if err != nil {
+		t.Fatalf("compile render plan with repeated fragment references: %v", err)
+	}
+	if len(plan.VideoTracks) != 1 || len(plan.VideoTracks[0].Segments) != 10 {
+		t.Fatalf("compiled segments = %+v, want 10 placements", plan.VideoTracks)
+	}
+	assetIndex := -1
+	for i := range plan.Assets {
+		if plan.Assets[i].AssetID == "prepared-fragment-01" {
+			assetIndex = i
+			break
+		}
+	}
+	if assetIndex < 0 {
+		t.Fatalf("compiled assets do not contain prepared fragment: %+v", plan.Assets)
+	}
+
+	manifest := PreparedVideoFragmentManifestV1{
+		SchemaVersion: PreparedVideoFragmentSchemaVersionV1,
+		ArtifactID:    "prepared-fragment-01", AssetKey: "prepared-fragment-key-01",
+		SHA256: videoSHA, SizeBytes: 4096,
+		ProfileID:  "VELOCITY_H264_MAIN_1080P30_V1",
+		DurationUS: 1_000_000, FrameCount: 30,
+		TimelineRevision: plan.TimelineRevision, TimelineSHA256: plan.TimelineSHA256,
+		// The prepared artifact was originally rendered at one of the ten
+		// timeline positions. Its content identity must remain reusable at the
+		// other placements in the materialized plan.
+		TimelineStartFrame: 360,
+		FirstFrameKeyframe: true, ClosedGOP: true,
+	}
+	preparedAsset, err := manifest.AssetRefV2("video/mp4")
+	if err != nil {
+		t.Fatalf("manifest AssetRefV2: %v", err)
+	}
+	plan.Assets[assetIndex] = preparedAsset
+
+	if err := ValidateCompiledRenderPlanV2(plan); err != nil {
+		t.Fatalf("plan with repeated prepared-fragment placements rejected: %v", err)
+	}
+	canonical, err := plan.CanonicalJSON()
+	if err != nil {
+		t.Fatalf("materialize canonical plan: %v", err)
+	}
+	materialized, err := DecodeCompiledRenderPlanV2(canonical)
+	if err != nil {
+		t.Fatalf("decode materialized plan: %v", err)
+	}
+	if len(materialized.VideoTracks) != 1 || len(materialized.VideoTracks[0].Segments) != 10 {
+		t.Fatalf("materialized segments = %+v, want 10 placements", materialized.VideoTracks)
+	}
+	if materialized.Assets[1].Kind != "prepared_video_fragment" || materialized.Assets[1].TimelineStartFrame != manifest.TimelineStartFrame {
+		t.Fatalf("materialized prepared asset = %+v, want manifest timeline start %d", materialized.Assets[1], manifest.TimelineStartFrame)
+	}
+	if got := materialized.VideoTracks[0].Segments[3].TimelineStartFrame; got != manifest.TimelineStartFrame {
+		t.Fatalf("placement 3 starts at frame %d, want the manifest's original frame %d", got, manifest.TimelineStartFrame)
+	}
+}
+
 func TestValidateCompiledRenderPlanV2_AcceptsFolderStockPoolWithoutProducerSegments(t *testing.T) {
 	plan := validPlanForValidation()
 	plan.VideoTracks[0].Segments = []VideoSegmentV2{{SegmentID: "stock-window-1", StockPoolSlot: true, TimelineStartFrame: 0, FrameCount: 1800}}

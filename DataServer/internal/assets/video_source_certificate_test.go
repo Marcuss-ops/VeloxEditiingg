@@ -99,6 +99,71 @@ func TestSourceCertificateRegistrationRemovesFuturePreparationTasks(t *testing.T
 	}
 }
 
+type standaloneCertificateRepository struct {
+	*segmentTestRepository
+	certificates map[string]string
+}
+
+func (r *standaloneCertificateRepository) GetVideoSourceCertificates(_ context.Context, references []string) (map[string]string, error) {
+	result := make(map[string]string, len(references))
+	for _, reference := range references {
+		result[reference] = r.certificates[reference]
+	}
+	return result, nil
+}
+
+func (r *standaloneCertificateRepository) PutVideoSourceCertificate(_ context.Context, reference, _ string, _ int64, _, certificateJSON, _ string) error {
+	if r.certificates == nil {
+		r.certificates = make(map[string]string)
+	}
+	if r.certificates[reference] == "" {
+		r.certificates[reference] = certificateJSON
+	}
+	return nil
+}
+
+func (r *standaloneCertificateRepository) ReplaceVideoSourceCertificate(_ context.Context, reference, expectedJSON, certificateJSON string) (bool, error) {
+	if r.certificates[reference] != expectedJSON {
+		return false, nil
+	}
+	r.certificates[reference] = certificateJSON
+	return true, nil
+}
+
+func TestStandaloneVideoSourceCertificationUsesCanonicalCertificateRegistry(t *testing.T) {
+	profile := contract.CanonicalVideoProfileV1Default
+	revision, err := contract.VideoWindowPreparationRevision(profile, contract.CanonicalPreparationQualityPolicyDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := &standaloneCertificateRepository{segmentTestRepository: &segmentTestRepository{}}
+	service := &AssetService{repo: repo, clock: clock.System{}, videoWindowVerifier: newVideoWindowVerifier()}
+	source := contract.AssetRefV2{AssetID: "drive-123", AssetKey: "drive-123", SourceKind: "drive", DriveFileID: "drive-123", SHA256: strings.Repeat("a", 64), SizeBytes: 1024, Kind: "video", MIME: "video/mp4"}
+	request, identity, err := service.BuildStandaloneVideoSourceCertification(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity == "" || request.Source.DriveFileID != "drive-123" || request.OutputProfileRevision != revision {
+		t.Fatalf("standalone certification identity/request = %q %+v", identity, request)
+	}
+	if found, err := service.HasVideoSourceCertificate(context.Background(), source.SHA256); err != nil || found {
+		t.Fatalf("certificate before registration found=%v err=%v", found, err)
+	}
+	level, _ := strconv.Atoi(strings.ReplaceAll(profile.CodecLevel, ".", ""))
+	certificate := contract.VideoSourceCertificateV1{
+		Version: 1, SHA256: source.SHA256, SizeBytes: source.SizeBytes,
+		ProfileID: profile.ProfileID, PreparationRevision: revision, DurationUS: 4_000_000,
+		KeyframesUS: []int64{0, 1_000_000, 2_000_000, 3_000_000},
+		Evidence:    contract.VideoWindowOutputEvidenceV1{Codec: profile.Codec, Profile: strings.ToLower(profile.CodecProfile), Level: level, Width: profile.Width, Height: profile.Height, PixelFormat: profile.PixelFormat, FPSNum: profile.FPSNum, FPSDen: profile.FPSDen, TimeBaseNum: 1, TimeBaseDen: 90000, FrameCount: 96, FirstFrameKeyframe: true, ExtradataSHA256: contract.CanonicalVideoExtradataSHA256},
+	}
+	if err := service.RegisterVideoSourceCertificate(context.Background(), certificate); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := service.HasVideoSourceCertificate(context.Background(), source.SHA256); err != nil || !found {
+		t.Fatalf("certificate after registration found=%v err=%v", found, err)
+	}
+}
+
 func TestSourceCertificateRegistrationUpgradesMissingBlockProof(t *testing.T) {
 	p := contract.CanonicalVideoProfileV1Default
 	revision, err := contract.VideoWindowPreparationRevision(p, contract.CanonicalPreparationQualityPolicyDefault)

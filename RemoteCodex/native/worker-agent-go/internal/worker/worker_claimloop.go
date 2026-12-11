@@ -43,6 +43,8 @@ func (w *Worker) receiveLoop(ctx context.Context, recvCh <-chan controltransport
 				w.handleFutureAssetPlanMessage(ctx, msg)
 			case controltransport.MsgCancelPrefetch:
 				w.handleCancelPrefetchMessage(msg)
+			case controltransport.MsgAssetPrewarm:
+				w.handleAssetPrewarmMessage(ctx, msg)
 			case controltransport.MsgTaskLeaseGranted:
 				w.handleTaskLeaseGrantedMessage(ctx, msg)
 			case controltransport.MsgCommand:

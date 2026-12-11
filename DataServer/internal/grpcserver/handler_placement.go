@@ -217,6 +217,14 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 		cachedReservations = &reservationSnapshot
 	}
 
+	// An automatic PREPARE→FINALIZE pin is a strong cache hint, not a lease:
+	// relax it on this pass when the pinned worker disconnected, is draining,
+	// or no longer advertises the final executor. The durable pin is left in
+	// place, so a reconnecting worker regains its affinity.
+	for i := range candidates {
+		h.resolveAutoPlacementPin(ctx, workerID, &candidates[i])
+	}
+
 	// A READY task whose preparation gate is temporarily blocked must not
 	// starve a later READY task that is already prepared.  This is especially
 	// important after a restart, when an expired/orphaned reservation can sit
@@ -241,6 +249,17 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 		}
 		if !canClaim {
 			logGRPCf(ctx, logging.LevelDebug, logging.CodeGRPCPlacementFailed, "[PLACEMENT] candidate skipped while another worker owns preparation worker=%s task=%s", workerID, candidate.TaskID)
+			remaining = withoutTaskCandidate(remaining, candidate.TaskID)
+			candidate = nil
+			continue
+		}
+
+		// Cache-aware worker scoring: when another eligible worker already
+		// holds a strictly larger fraction of this task's inputs in its CAS,
+		// leave the task READY for that worker instead of forcing a full
+		// download here. Preparation reservations are authoritative and are
+		// never deferred.
+		if h.deferToWarmAffinity(ctx, snapshot, *candidate, cachedReservations) {
 			remaining = withoutTaskCandidate(remaining, candidate.TaskID)
 			candidate = nil
 			continue
@@ -271,7 +290,7 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 			switch decision {
 			case PreparationReady, PreparationNotRequired:
 				// Proceed to claim this candidate.
-			case PreparationWaiting, PreparationExpired:
+			case PreparationWaiting, PreparationExpired, PreparationRejected:
 				blocked = true
 			default:
 				logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPlacementFailed, "[PLACEMENT] preparation gate UNKNOWN decision=%s worker=%s task=%s", decision, workerID, candidate.TaskID)
@@ -356,6 +375,147 @@ func (h *Handler) deliverClaimedTask(ctx context.Context, workerID string, sess 
 		sink.RecordTaskOfferDispatch(workerID, time.Since(startedAt))
 	}
 	h.refreshFutureAssetPlan(ctx, workerID, tws.JobID)
+}
+
+// resolveAutoPlacementPin clears a Master-derived placement pin for this
+// placement pass when the pinned worker can no longer execute the candidate.
+// Operator pins (PlacementPinAuto=false) are never relaxed.
+func (h *Handler) resolveAutoPlacementPin(ctx context.Context, requestingWorker string, candidate *placement.TaskCandidate) {
+	if candidate == nil || !candidate.PlacementPinAuto || candidate.PlacementPinWorkerID == "" {
+		return
+	}
+	pinWorker := candidate.PlacementPinWorkerID
+	if pinWorker == requestingWorker {
+		return
+	}
+	reason := "worker session is not active"
+	if sess := h.getSession(pinWorker); sess != nil {
+		reason = autoPlacementPinUnavailableReason(h.placementSnapshot(ctx, pinWorker, sess), candidate.Executor)
+		if reason == "" {
+			return
+		}
+	}
+	logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPlacement,
+		"[PLACEMENT] automatic PREPARE→FINALIZE pin relaxed task=%s pinned_worker=%s requesting_worker=%s reason=%s",
+		candidate.TaskID, pinWorker, requestingWorker, reason)
+	candidate.PlacementPinWorkerID = ""
+	candidate.PlacementPinAuto = false
+}
+
+// autoPlacementPinUnavailableReason returns "" while the pinned worker can
+// still execute the task. Any non-empty value is the operator-facing reason
+// the automatic affinity is relaxed for this placement pass.
+func autoPlacementPinUnavailableReason(snapshot placement.WorkerSnapshot, executor placement.ExecutorKey) string {
+	switch {
+	case !snapshot.SessionAlive:
+		return "worker session is not active"
+	case !snapshot.Ready:
+		return "worker is not ready"
+	case snapshot.Draining:
+		return "worker is draining"
+	case !snapshot.HasExecutor(executor):
+		return "worker does not advertise the final executor"
+	case snapshot.MaxParallelJobs <= 0:
+		return "worker has no declared slots"
+	default:
+		return ""
+	}
+}
+
+// deferToWarmAffinity reports whether another live worker is a strictly
+// warmer target for the candidate. It only defers when the peer's cache score
+// is positive and higher than this worker's, so an all-cold fleet keeps its
+// normal FIFO/priority ordering.
+func (h *Handler) deferToWarmAffinity(ctx context.Context, self placement.WorkerSnapshot, candidate placement.TaskCandidate, reservations *[]taskgraph.FutureReservationWithPayload) bool {
+	if candidate.PlacementPinWorkerID != "" {
+		return false
+	}
+	// A master-wide operator pin selects exactly one worker; deferring to a
+	// peer would strand the task outside that pin.
+	if h.placementMatcher.PinnedWorker() != "" {
+		return false
+	}
+	if reservations != nil {
+		for _, reservation := range *reservations {
+			if reservation.TaskID == candidate.TaskID {
+				// The preparation lease owns placement while it is live.
+				return false
+			}
+		}
+	}
+	ownScore := placement.WarmAffinityScore(self, candidate)
+	peers := h.eligibleWarmPeers(ctx, candidate.Executor, candidate.Phase, candidate.RequiredCapabilities, self.WorkerID)
+	if len(peers) == 0 {
+		return false
+	}
+	best, bestScore := placement.SelectWarmestWorker(append([]placement.WorkerSnapshot{self}, peers...), candidate)
+	if best.WorkerID == "" || best.WorkerID == self.WorkerID || bestScore <= ownScore {
+		return false
+	}
+	h.recordPlacementRejections(self, []placement.Rejection{{
+		TaskID: candidate.TaskID,
+		Code:   placement.RejectWarmAffinityDeferred,
+		Detail: fmt.Sprintf("deferred to warmer worker %s (score=%d own=%d)", best.WorkerID, bestScore, ownScore),
+	}})
+	return true
+}
+
+// eligibleWarmPeers snapshots the live workers that could actually execute
+// the candidate right now. A busy, draining or incompatible worker never
+// causes a deferral, so warm scoring cannot starve a READY task.
+func (h *Handler) eligibleWarmPeers(ctx context.Context, executor placement.ExecutorKey, phase placement.TaskPhase, requiredCapabilities []string, exclude string) []placement.WorkerSnapshot {
+	h.mu.RLock()
+	sessions := make([]*workerSession, 0, len(h.sessions))
+	for _, sess := range h.sessions {
+		if sess != nil {
+			sessions = append(sessions, sess)
+		}
+	}
+	h.mu.RUnlock()
+	peers := make([]placement.WorkerSnapshot, 0, len(sessions))
+	for _, sess := range sessions {
+		if sess.workerID == exclude {
+			continue
+		}
+		snapshot := h.placementSnapshot(ctx, sess.workerID, sess)
+		// Peer occupancy must come from the same authoritative lease store the
+		// normal dispatch path uses; a stale heartbeat must never make a busy
+		// worker look warm-but-free and delay a READY task.
+		if h.dbStore != nil {
+			capacity, err := h.dbStore.GetWorkerPhaseCapacity(ctx, sess.workerID, time.Now().UTC().Format(time.RFC3339))
+			if err != nil {
+				continue
+			}
+			snapshot.ActiveJobs = capacity.ActiveSlots
+			if !sess.phaseOccupancyAuthoritative.Load() {
+				snapshot.ActiveRender = capacity.ActiveRender
+				snapshot.ActivePrefetch = capacity.ActivePrefetch
+				snapshot.ActivePublisher = capacity.ActivePublisher
+			}
+		}
+		if !warmPeerEligible(snapshot, executor, phase, requiredCapabilities) {
+			continue
+		}
+		peers = append(peers, snapshot)
+	}
+	return peers
+}
+
+// warmPeerEligible is the pure admission check for a warm-deferral target.
+// It mirrors everything the matcher will verify before claiming (session,
+// readiness, executor, capabilities and phase slots) so a warm but ineligible
+// peer can never strand a READY task on the current worker.
+func warmPeerEligible(snapshot placement.WorkerSnapshot, executor placement.ExecutorKey, phase placement.TaskPhase, requiredCapabilities []string) bool {
+	if !snapshot.SessionAlive || !snapshot.Ready || snapshot.Draining || !snapshot.HasExecutor(executor) {
+		return false
+	}
+	capabilities := snapshot.Capabilities.Set()
+	for _, capability := range requiredCapabilities {
+		if _, ok := capabilities[capability]; !ok {
+			return false
+		}
+	}
+	return snapshot.FreeSlotsForPhase(phase) > 0
 }
 
 func withoutTaskCandidate(candidates []placement.TaskCandidate, taskID string) []placement.TaskCandidate {

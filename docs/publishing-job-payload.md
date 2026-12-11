@@ -103,7 +103,7 @@ curl --fail-with-body -sS -X POST "$VELOX_MASTER_URL/api/v1/social/publish" \
   -F 'workspace_id=5' \
   -F 'idempotency_key=black-video-test-001' \
   -F 'publishing_targets=[{"workspace_id":5,"type":"channel","platform":"youtube","destination_id":"instaedit_extdst_001"},{"workspace_id":5,"type":"channel","platform":"youtube","destination_id":"instaedit_extdst_002"}]' \
-  -F 'publication_metadata={"title":"Velox private upload test","description":"Five-second black test video","privacy_status":"private"}' \
+  -F 'publication_metadata={"title":"Velox private upload test","description":"Five-second black test video","privacy_status":"private","language":"en"}' \
   -F 'file=@./black-5s.mp4;type=video/mp4'
 ```
 
@@ -113,6 +113,11 @@ the per-destination `status` before retrying. Reuse the same idempotency key
 and the same file to resume safely: accepted destinations deduplicate, while
 failed destinations can be retried. `privacy_status` defaults to `private`
 when omitted and accepts `private`, `unlisted`, or `public`.
+Set `publication_metadata.language` to the source language (for example,
+`en`) so InstaEdit skips translation for channels using that same language.
+When it is omitted, the source language is unknown and channel-language
+translation may run; an identical-to-source translation is rejected and the
+delivery retries while the uploaded video remains private.
 
 InstaEdit downloads the registered MP4 from the Master using the existing
 service token, then performs OAuth upload and publication. The Master never

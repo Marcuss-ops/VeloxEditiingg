@@ -26,7 +26,8 @@ func PacketCopySourceWindowCertified(
 			return false
 		}
 	}
-	if segment.SourceDurationUS > asset.DurationUS || segment.SourceInUS > asset.DurationUS-segment.SourceDurationUS {
+	sourceDurationBound := assetSourceDurationUpperBoundUS(asset)
+	if segment.SourceDurationUS > sourceDurationBound || segment.SourceInUS > sourceDurationBound-segment.SourceDurationUS {
 		return false
 	}
 	return true

@@ -26,8 +26,7 @@ import (
 )
 
 const (
-	maxDirectPublishTargets      = 100
-	directPublishMaxFormOverhead = 2 << 20
+	maxDirectPublishTargets = 100
 )
 
 type directPublishDelivery struct {
@@ -99,18 +98,11 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 		}
 
 		policy := h.assetService.SecurityPolicy()
-		maxBytes := policy.MaxBytes
-		if maxBytes <= 0 {
-			maxBytes = 256 << 20
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes+directPublishMaxFormOverhead)
+		// This endpoint accepts an already-final video into server-managed
+		// storage. Leave its body size uncapped; other asset inputs keep the
+		// bounded input-security policy.
 		if err := c.Request.ParseMultipartForm(8 << 20); err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"ok": false, "error": "video_too_large"})
-			} else {
-				c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "invalid_multipart_form"})
-			}
+			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "invalid_multipart_form"})
 			return
 		}
 		if c.Request.MultipartForm != nil {
@@ -184,7 +176,7 @@ func (h *Handlers) DirectSocialPublish() gin.HandlerFunc {
 			c.JSON(http.StatusUnsupportedMediaType, gin.H{"ok": false, "error": "mp4_file_required"})
 			return
 		}
-		if header.Size <= 0 || header.Size > maxBytes {
+		if header.Size <= 0 {
 			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"ok": false, "error": "video_size_out_of_range"})
 			return
 		}
@@ -397,10 +389,9 @@ func (h *Handlers) registerDirectMP4(ctx context.Context, header *multipart.File
 	if h == nil || h.assetService == nil || header == nil {
 		return nil, errors.New("asset service unavailable")
 	}
-	maxBytes := policy.MaxBytes
-	if maxBytes <= 0 {
-		maxBytes = 256 << 20
-	}
+	// This handler is the sole caller and deliberately disables the general
+	// input byte cap for the direct-publish video.
+	maxBytes := int64(0)
 	tempDir := strings.TrimSpace(policy.TempDir)
 	if tempDir == "" && h.cfg != nil {
 		tempDir = strings.TrimSpace(h.cfg.Runtime.DataDir)
@@ -426,17 +417,24 @@ func (h *Handlers) registerDirectMP4(ctx context.Context, header *multipart.File
 		_ = tmp.Close()
 		return nil, errors.New("could not read uploaded video")
 	}
-	n, copyErr := io.Copy(tmp, io.LimitReader(in, maxBytes+1))
+	var n int64
+	var copyErr error
+	if maxBytes > 0 {
+		n, copyErr = io.Copy(tmp, io.LimitReader(in, maxBytes+1))
+	} else {
+		n, copyErr = io.Copy(tmp, in)
+	}
 	_ = in.Close()
 	closeErr := tmp.Close()
 	if copyErr != nil || closeErr != nil {
 		return nil, errors.New("could not stage uploaded video")
 	}
-	if n <= 0 || n > maxBytes || (header.Size > 0 && n != header.Size) {
+	if n <= 0 || (maxBytes > 0 && n > maxBytes) || (header.Size > 0 && n != header.Size) {
 		return nil, errors.New("uploaded video size is invalid")
 	}
 	asset, err := h.assetService.ResolveAndRegister(ctx, voiceoverassets.ResolveAssetCommand{
 		Kind: "direct_social_upload", Reference: tmpPath, SourceType: "direct_social_upload",
+		UnboundedSize: true,
 		PreRegistrationValidation: func(probeCtx context.Context, path, mimeType string, _ int64) (*voiceoverassets.MediaMetadata, error) {
 			if !strings.EqualFold(strings.TrimSpace(mimeType), "video/mp4") {
 				return nil, fmt.Errorf("direct upload media type %q is not video/mp4", mimeType)

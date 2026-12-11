@@ -70,7 +70,23 @@ runs:
         set -euo pipefail
         IMAGE="${{ inputs.image-repo }}@${{ inputs.digest }}"
         echo "Verifying image: $IMAGE"
-        cosign verify \
-          --certificate-identity-regexp='^https://github.com/Marcuss-ops/VeloxEditiingg/\.github/workflows/worker-image\.yml@refs/(tags/worker-v.+|heads/.+)' \
-          --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
-          "$IMAGE"
+        for attempt in 1 2 3 4 5 6; do
+          if output="$(cosign verify \
+            --certificate-identity-regexp='^https://github.com/Marcuss-ops/VeloxEditiingg/\.github/workflows/worker-image\.yml@refs/(tags/worker-v.+|heads/.+)' \
+            --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
+            "$IMAGE" 2>&1)"; then
+            printf '%s\n' "$output"
+            exit 0
+          fi
+          if ! grep -qi 'no signatures found' <<<"$output"; then
+            printf '%s\n' "$output" >&2
+            exit 1
+          fi
+          if [[ "$attempt" == 6 ]]; then
+            printf '%s\n' "$output" >&2
+            exit 1
+          fi
+          delay=$((attempt * 5))
+          echo "Signature not visible in registry yet; retry $attempt/6 in ${delay}s" >&2
+          sleep "$delay"
+        done

@@ -22,7 +22,7 @@ func (w *Worker) resolveCertifiedSparseAsset(ctx context.Context, plan *contract
 	// complete asset transferer. Sparse ranges must not create a weaker network
 	// boundary than the full verified download path.
 	transferer := &masterAssetTransferer{w: w}
-	fetchURL, _, client, err := transferer.assetTransferRequestForSource(asset.AssetID, sourceURL)
+	fetchURL, _, client, err := transferer.assetTransferRequestForSource(asset.AssetID, sourceURL, string(asset.SHA256))
 	if err != nil {
 		return runtimeassets.Binding{}, false, nil
 	}

@@ -2,9 +2,14 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
+
+	"velox-shared/contract"
 )
 
 // PrefetchDiagnosticJob is the read projection required by the prefetch
@@ -17,11 +22,26 @@ type PrefetchDiagnosticJob struct {
 	WorkerName           string
 	RuntimeAssetsPending bool
 	Assets               []PrefetchDiagnosticAsset
+	Task                 *PrefetchDiagnosticTask
+}
+
+type PrefetchDiagnosticTask struct {
+	TaskID                  string `json:"task_id"`
+	Status                  string `json:"status"`
+	Revision                int    `json:"revision"`
+	ExecutorID              string `json:"executor_id"`
+	RuntimeAssetsPending    bool   `json:"runtime_assets_pending"`
+	RuntimeAssetsCount      int    `json:"runtime_assets_count"`
+	CompiledPlanAssetsCount int    `json:"compiled_plan_assets_count"`
+	CompiledPlanSHA256      string `json:"compiled_plan_sha256,omitempty"`
+	SpecError               string `json:"spec_error,omitempty"`
 }
 
 type PrefetchDiagnosticAsset struct {
 	AssetID    string `json:"asset_id"`
 	AssetKey   string `json:"asset_key"`
+	SHA256     string `json:"sha256,omitempty"`
+	SourceURI  string `json:"source_uri,omitempty"`
 	Kind       string `json:"kind"`
 	Role       string `json:"role"`
 	SizeBytes  int64  `json:"size_bytes"`
@@ -79,7 +99,62 @@ func (s *SQLiteStore) GetPrefetchDiagnosticJob(ctx context.Context, jobID string
 		}
 		job.Assets = payload.RuntimeAssets
 	}
+	job.Task, err = s.GetPrefetchDiagnosticTask(ctx, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if job.Task != nil {
+		// request_json is the original producer submission and can predate
+		// FINALIZE. The assembly task spec is the dispatcher's current source
+		// of truth for whether runtime assets are still pending.
+		job.RuntimeAssetsPending = job.Task.RuntimeAssetsPending
+	}
 	return &job, nil
+}
+
+func (s *SQLiteStore) GetPrefetchDiagnosticTask(ctx context.Context, jobID string) (*PrefetchDiagnosticTask, error) {
+	if s == nil || s.DB() == nil || strings.TrimSpace(jobID) == "" {
+		return nil, fmt.Errorf("store: prefetch diagnostic task query is unavailable")
+	}
+	var task PrefetchDiagnosticTask
+	var payloadJSON string
+	err := s.DB().QueryRowContext(ctx, `
+		SELECT t.task_id,t.status,t.revision,t.executor_id,COALESCE(s.payload_json,'{}')
+		  FROM tasks t LEFT JOIN task_specs s ON s.task_id=t.task_id
+		 WHERE t.job_id=?
+		 ORDER BY CASE WHEN t.executor_id=? THEN 0 ELSE 1 END,
+		          t.created_at DESC,t.task_id
+		 LIMIT 1`, jobID, contract.VideoAssemblyCopyExecutorID).
+		Scan(&task.TaskID, &task.Status, &task.Revision, &task.ExecutorID, &payloadJSON)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("store: load prefetch diagnostic task: %w", err)
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
+		task.SpecError = "task_spec_json_invalid"
+		return &task, nil
+	}
+	if runtimeAssets, ok := payload["runtime_assets"].([]interface{}); ok {
+		task.RuntimeAssetsCount = len(runtimeAssets)
+	}
+	task.RuntimeAssetsPending, _ = payload["runtime_assets_pending"].(bool)
+	plan, err := contract.DecodeCompiledRenderPlanV2Payload(payload)
+	if err != nil || plan == nil {
+		task.SpecError = "compiled_render_plan_unavailable_or_invalid"
+		return &task, nil
+	}
+	task.CompiledPlanAssetsCount = len(plan.Assets)
+	canonical, err := plan.CanonicalJSON()
+	if err != nil {
+		task.SpecError = "compiled_render_plan_canonicalization_failed"
+		return &task, nil
+	}
+	hash := sha256.Sum256(canonical)
+	task.CompiledPlanSHA256 = hex.EncodeToString(hash[:])
+	return &task, nil
 }
 
 func (s *SQLiteStore) ListPrefetchDownloadRecords(ctx context.Context, jobID string) ([]PrefetchDownloadRecord, error) {

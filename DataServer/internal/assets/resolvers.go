@@ -75,6 +75,14 @@ func (r *localFileResolver) Scheme() string   { return "file" }
 func (r *localFileResolver) ServerOnly() bool { return true }
 
 func (r *localFileResolver) Open(ctx context.Context, reference string) (*Source, error) {
+	return r.open(ctx, reference, false)
+}
+
+func (r *localFileResolver) OpenWithoutSizeLimit(ctx context.Context, reference string) (*Source, error) {
+	return r.open(ctx, reference, true)
+}
+
+func (r *localFileResolver) open(ctx context.Context, reference string, unboundedSize bool) (*Source, error) {
 	if r == nil || r.store == nil {
 		return nil, fmt.Errorf("asset store unavailable")
 	}
@@ -97,7 +105,14 @@ func (r *localFileResolver) Open(ctx context.Context, reference string) (*Source
 	} else if info.IsDir() {
 		return nil, fmt.Errorf("source is a directory")
 	}
-	if _, validationErr := inputsecurity.NewFetcher(r.store.SecurityPolicy()).ValidateFile(ctx, source, inputsecurity.KindUnknown, detectMediaType(source, filepath.Ext(source))); validationErr != nil {
+	fetcher := inputsecurity.NewFetcher(r.store.SecurityPolicy())
+	var validationErr error
+	if unboundedSize {
+		_, validationErr = fetcher.ValidateFileWithoutSizeLimit(ctx, source, inputsecurity.KindUnknown, detectMediaType(source, filepath.Ext(source)))
+	} else {
+		_, validationErr = fetcher.ValidateFile(ctx, source, inputsecurity.KindUnknown, detectMediaType(source, filepath.Ext(source)))
+	}
+	if validationErr != nil {
 		fetcher := inputsecurity.NewFetcher(r.store.SecurityPolicy())
 		_ = fetcher.Quarantine(source, inputsecurity.KindUnknown, inputsecurity.CodeOf(validationErr), validationErr.Error())
 		return nil, newAcquisitionError("reference", "file", validationErr.Error(), validationErr)
@@ -179,32 +194,13 @@ func (r *driveResolver) Open(ctx context.Context, reference string) (*Source, er
 		return nil, fmt.Errorf("asset store unavailable")
 	}
 
-	var publicErr error
-
-	// Public-link probing is the LAST resort, not the first attempt. When an
-	// authenticated downloader is wired, a private file used to pay a full
-	// unauthenticated GET (up to 5 redirects + an HTML login body + a typed
-	// failure) BEFORE the Drive API request that can actually read it. Public
-	// links keep working through the API too, so only a deployment without
-	// OAuth falls back to the public path.
 	if r.drive == nil {
 		if _, _, ok := publicDriveDownloadURL(reference); ok {
 			src, err := r.openPublicDriveFile(ctx, reference)
 			if err == nil && src != nil {
 				return src, nil
 			}
-			publicErr = err
-		}
-	}
-
-	if r.drive == nil {
-		if publicErr != nil {
-			return nil, newAcquisitionError(
-				"reference",
-				"drive_public",
-				"public Drive download failed and authenticated Drive is unavailable",
-				publicErr,
-			)
+			return nil, newAcquisitionError("reference", "drive_public", "public Drive download failed and authenticated Drive is unavailable", err)
 		}
 		return nil, newAcquisitionError("reference", "drive", "Drive authentication is unavailable", nil)
 	}

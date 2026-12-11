@@ -238,6 +238,9 @@ func (s *spoofStubJobsRepo) SetStatus(_ context.Context, _ string, _, _ jobs.Job
 func (s *spoofStubJobsRepo) Cancel(_ context.Context, _ string, _ string, _ int) error {
 	panic("spoofStubJobsRepo.Cancel")
 }
+func (s *spoofStubJobsRepo) CancelWithReason(_ context.Context, _ string, _ jobs.CancelCommand, _ int) error {
+	panic("spoofStubJobsRepo.CancelWithReason")
+}
 func (s *spoofStubJobsRepo) Fail(_ context.Context, _ string, _ string) error {
 	panic("spoofStubJobsRepo.Fail")
 }

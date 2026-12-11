@@ -8,6 +8,7 @@ import (
 
 	"velox-server/internal/artifacts"
 	"velox-server/internal/artifactsstore"
+	"velox-server/internal/assetreconcile"
 	"velox-server/internal/completion"
 	"velox-server/internal/config"
 	"velox-server/internal/deliveries"
@@ -35,6 +36,7 @@ type assetDeps struct {
 	CompletionStore       completion.UploadProtocolStore
 	CompletionSQLiteStore *completionstore.SQLiteCompletionStore
 	Reconciler            *artifacts.Reconciler // mandatory — buildAssets fails fast if init fails
+	AssetReconciler       *assetreconcile.Reconciler
 	OutboxRegistry        *outbox.Registry
 	OutboxDispatcher      *outbox.Dispatcher
 	MediaProbeWorker      *artifacts.MediaProbeWorker
@@ -138,6 +140,19 @@ func buildAssets(cfg *config.Config, p *persistenceDeps, j *jobsDeps) (*assetDep
 	}
 	logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] artifacts.Reconciler ready (mandatory — 4 rules)")
 
+	// ── Asset-storage reconciler (READY/local vs filesystem) ─────────
+	// The probe is read-only and bounded; apply is the explicit
+	// `velox-admin reconcile-local-storage --apply` path.
+	assetReconciler, assetRecErr := assetreconcile.New(
+		p.SQLite.DB(),
+		assetreconcile.CanonicalAssetsDir(cfg.Runtime.StorageDir),
+		nil,
+	)
+	if assetRecErr != nil {
+		return nil, fmt.Errorf("bootstrap: asset storage reconciler init failed: %w", assetRecErr)
+	}
+	logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] assetreconcile.Ready (READY/local probe at boot; assets_dir=%s)", assetReconciler.AssetsDir())
+
 	// ── Outbox dispatcher ──────────────────────────────────────────
 	// outbox.ProductionRegistry() is called EXACTLY ONCE at bootstrap
 	// persistence (buildPersistence) so the single *Registry instance
@@ -195,6 +210,7 @@ func buildAssets(cfg *config.Config, p *persistenceDeps, j *jobsDeps) (*assetDep
 		CompletionStore:       completionStore,
 		CompletionSQLiteStore: completionSQLiteStore,
 		Reconciler:            reconciler,
+		AssetReconciler:       assetReconciler,
 		OutboxRegistry:        p.OutboxRegistry,
 		OutboxDispatcher:      outboxDispatcher,
 		MediaProbeWorker:      probeWorker,

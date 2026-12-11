@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"velox-server/internal/taskgraph"
@@ -56,6 +57,63 @@ func (r *SQLiteTaskRepository) RecoverInterruptedRuntimeFinalizations(ctx contex
 		}
 	}
 	return nil
+}
+
+// ReconcileIncompleteRuntimeFinalizations repairs the narrow lost-update
+// state where FINALIZE has a durable success timestamp but its parent task is
+// still unclaimable because runtime_assets_pending remained true. It requeues
+// the persisted request with a CAS; the normal finalizer revalidates the full
+// asset plan before clearing the claim fence.
+func (r *SQLiteTaskRepository) ReconcileIncompleteRuntimeFinalizations(ctx context.Context, limit int) (int, error) {
+	if r == nil || r.store == nil || r.store.db == nil {
+		return 0, fmt.Errorf("runtime finalization reconcile: task store is not initialized")
+	}
+	if limit <= 0 {
+		limit = 32
+	}
+	rows, err := r.store.db.QueryContext(ctx, `
+		SELECT s.task_id
+		FROM task_specs s
+		JOIN tasks t ON t.task_id=s.task_id
+		JOIN jobs j ON j.job_id=t.job_id
+		WHERE json_extract(s.payload_json,'$.runtime_finalize_status')='SUCCEEDED'
+		  AND COALESCE(json_extract(s.payload_json,'$.runtime_assets_pending'),0)=1
+		  AND COALESCE(json_extract(s.payload_json,'$.runtime_finalize_completed_at'),'')<>''
+		  AND json_type(s.payload_json,'$.runtime_finalize_request') IS NOT NULL
+		  AND t.status IN ('PENDING','READY')
+		  AND (t.worker_id='' OR t.worker_id IS NULL)
+		  AND UPPER(COALESCE(j.status,'')) NOT IN ('SUCCEEDED','FAILED','CANCELLED','CANCELED')
+		ORDER BY t.updated_at ASC,t.task_id ASC LIMIT ?`, limit)
+	if err != nil {
+		return 0, wrapDBInfrastructure("runtime finalization reconcile list", err)
+	}
+	var taskIDs []string
+	for rows.Next() {
+		var taskID string
+		if err := rows.Scan(&taskID); err != nil {
+			_ = rows.Close()
+			return 0, wrapDBInfrastructure("runtime finalization reconcile scan", err)
+		}
+		taskIDs = append(taskIDs, taskID)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, wrapDBInfrastructure("runtime finalization reconcile rows", err)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, wrapDBInfrastructure("runtime finalization reconcile close", err)
+	}
+	requeued := 0
+	for _, taskID := range taskIDs {
+		changed, err := r.transitionRuntimeFinalizationStatus(ctx, taskID, "SUCCEEDED", "QUEUED")
+		if err != nil {
+			return requeued, wrapDBInfrastructure("runtime finalization reconcile transition", err)
+		}
+		if changed {
+			requeued++
+		}
+	}
+	return requeued, nil
 }
 
 // ListRuntimeFinalizationCandidates returns tasks whose durable FINALIZE
@@ -170,6 +228,27 @@ func (r *SQLiteTaskRepository) transitionRuntimeFinalizationStatus(ctx context.C
 	}
 	if payload["runtime_finalize_status"] != from {
 		return false, nil
+	}
+	if from == "SUCCEEDED" {
+		pending, _ := payload["runtime_assets_pending"].(bool)
+		completedAt, _ := payload["runtime_finalize_completed_at"].(string)
+		if !pending || strings.TrimSpace(completedAt) == "" || payload["runtime_finalize_request"] == nil {
+			return false, nil
+		}
+		var jobStatus string
+		if err := conn.QueryRowContext(ctx, `SELECT status FROM jobs WHERE job_id=?`, jobID).Scan(&jobStatus); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			return false, wrapDBInfrastructure("runtime finalization reconcile job status", err)
+		}
+		switch strings.ToUpper(strings.TrimSpace(jobStatus)) {
+		case "SUCCEEDED", "FAILED", "CANCELLED", "CANCELED":
+			return false, nil
+		}
+		count, _ := payload["runtime_finalize_reconcile_count"].(float64)
+		payload["runtime_finalize_reconcile_count"] = int(count) + 1
+		payload["runtime_finalize_error"] = "reconciler replayed completed FINALIZE while runtime_assets_pending remained true"
 	}
 	if from == "RETRY_WAIT" {
 		retryAt, ok := payload["runtime_finalize_retry_at"].(string)

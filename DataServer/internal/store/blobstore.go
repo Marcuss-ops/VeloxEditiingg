@@ -208,6 +208,7 @@ func (b *FilesystemBlobStore) PromoteDurable(stagingPath, finalPath string) (str
 			if err := os.Rename(stagingPath, finalPath); err == nil {
 				syncDirBestEffort(filepath.Dir(stagingPath))
 				syncDirBestEffort(filepath.Dir(finalPath))
+				log.Printf("[BLOBSTORE] promote enforce rename=success copy_bytes=%d", stagedInfo.Size())
 				return finalPath, nil
 			} else {
 				log.Printf("[BLOBSTORE] promote rename fallback: %v", err)

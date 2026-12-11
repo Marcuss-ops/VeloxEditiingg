@@ -49,6 +49,9 @@ func main() {
 		Name  string
 		Value any
 	}{
+		{"AssetPrewarmRequest", apiwire.AssetPrewarmRequest{}},
+		{"AssetPrewarmItem", apiwire.AssetPrewarmItem{}},
+		{"AssetPrewarmResponse", apiwire.AssetPrewarmResponse{}},
 		{"SubmitJobRequest", apiwire.SubmitJobRequest{}},
 		{"FinalizeJobRequest", apiwire.FinalizeJobRequest{}},
 		{"FinalizeVisualReplacement", apiwire.FinalizeVisualReplacement{}},

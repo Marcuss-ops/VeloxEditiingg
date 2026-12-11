@@ -40,7 +40,7 @@ func (r *SQLiteTaskAttemptRepository) ListSuccessfulSegmentTimings(ctx context.C
 	}
 	query := `
 		WITH successful AS (
-			SELECT a.id AS attempt_id, a.task_id,
+			SELECT a.id AS attempt_id, a.task_id, a.worker_id,
 			       ROW_NUMBER() OVER (PARTITION BY a.task_id ORDER BY a.attempt_number DESC, a.completed_at DESC, a.id DESC) AS rn
 			FROM task_attempts a
 			JOIN tasks t ON t.task_id = a.task_id
@@ -48,7 +48,7 @@ func (r *SQLiteTaskAttemptRepository) ListSuccessfulSegmentTimings(ctx context.C
 			  AND t.executor_id IN ('video.prepare.window.v1', 'video.source.certify.v1')
 			  AND a.task_id IN (` + placeholders + `)
 		)
-		SELECT s.task_id, st.attempt_id, st.segment_index,
+		SELECT s.task_id, s.worker_id, st.attempt_id, st.segment_index,
 		       COALESCE(st.scene_id,''), COALESCE(st.source_type,''),
 		       COALESCE(st.cache_key,''), COALESCE(st.source_url_hash,''),
 		       COALESCE(st.codec,''), COALESCE(st.preset,''),
@@ -71,7 +71,7 @@ func (r *SQLiteTaskAttemptRepository) ListSuccessfulSegmentTimings(ctx context.C
 	var out []taskattempts.SegmentTiming
 	for rows.Next() {
 		var segment taskattempts.SegmentTiming
-		if err := rows.Scan(&segment.TaskID, &segment.AttemptID, &segment.SegmentIndex,
+		if err := rows.Scan(&segment.TaskID, &segment.WorkerID, &segment.AttemptID, &segment.SegmentIndex,
 			&segment.SceneID, &segment.SourceType, &segment.CacheKey, &segment.SourceURLHash,
 			&segment.Codec, &segment.Preset, &segment.DurationMS, &segment.AssetDownloadMS,
 			&segment.FfmpegEncodeMS, &segment.SourceBytes, &segment.OutputBytes,

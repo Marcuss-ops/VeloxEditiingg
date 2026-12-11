@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"velox-worker-agent/internal/executor"
 	"velox-worker-agent/internal/runtimeassets"
 	"velox-worker-agent/internal/telemetry"
+	"velox-worker-agent/pkg/storage"
 	"velox-worker-agent/pkg/video/pipeline"
 )
 
@@ -120,22 +122,28 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 	}
 	// The packet-copy output is the final upload artifact too. Route it through
 	// the same canonical staging resolver as encode/scene.composite
-	// so this executor cannot silently bypass tmpfs reservations. Outputs above
-	// the tmpfs ceiling go to durable NVMe: a publish failure must not leave a
-	// gigabyte in /dev/shm.
-	outputPath, _ := finalOutputPath(storageResolverFromExecutionContext(execCtx), e.outputRoot, jobID, plan.DurationUS)
+	// so this executor cannot silently bypass tmpfs reservations.
+	outputPath := filepath.Join(e.outputRoot, jobID+".mp4")
+	var outputResolver *storage.Resolver
+	if resolver := storageResolverFromExecutionContext(execCtx); resolver != nil {
+		outputResolver = resolver
+		if placement, placeErr := resolver.Place(storage.ArtifactStaging, jobID+".mp4", estimateOutputBytesFromDuration(plan.DurationUS)); placeErr == nil {
+			outputPath = placement.Path
+		}
+	}
+	keepOutput := false
+	defer func() {
+		if keepOutput {
+			return
+		}
+		_ = os.Remove(outputPath)
+		if outputResolver != nil {
+			outputResolver.ReleaseStagingPath(outputPath)
+		}
+	}()
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o750); err != nil {
 		return fail("OUTPUT_DIRECTORY", err)
 	}
-	// A failed packet mux leaves a partial file; a failed publish leaves a
-	// complete one. Keep the latter (artifact-first adoption owns it) and
-	// remove the former.
-	keepOutput := false
-	defer func() {
-		if !keepOutput {
-			_ = os.Remove(outputPath)
-		}
-	}()
 	wire, err := marshalCopyOnlyWire(plan, spec.JobID, outputPath, bindings)
 	if err != nil {
 		return fail("COPY_ONLY_PLAN_INVALID", err)
@@ -156,18 +164,29 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 			return fail("FMP4_OUTPUT_INVALID", err)
 		}
 	}
-	artifact, err := artifactFromFile("video/mp4", outputPath)
+	durationUS := plan.DurationUS
+	if metrics.DurationSec > 0 {
+		durationUS = int64(math.Round(metrics.DurationSec * 1_000_000))
+	}
+	nativeMetadata := &executor.ArtifactMediaMetadata{
+		VideoDurationUS: durationUS, AudioDurationUS: durationUS,
+		FrameCount: metrics.Frames, Width: profile.Width, Height: profile.Height,
+		FPS:    float64(profile.FPSNum) / float64(profile.FPSDen),
+		FPSNum: profile.FPSNum, FPSDen: profile.FPSDen, Probe: "native_muxer",
+	}
+	artifact, err := artifactFromFile(ctx, "video/mp4", outputPath, nativeMetadata)
 	if err != nil {
 		return fail("FINAL_OUTPUT_INVALID", err)
 	}
-	// From here on the bytes are certified by hash and size: a later
-	// publication failure must not delete what the Producer can adopt.
-	keepOutput = true
+	if artifact.MediaMetadata != nil {
+		artifact.MediaMetadata.OverlaySegmentsApplied = countPreparedOverlaySegments(plan)
+	}
 	if e.chunkStore != nil {
 		if err := e.emitChunkManifest(plan, profile, bindings, spec.JobID); err != nil {
 			return fail("CHUNK_MANIFEST_FAILED", err)
 		}
 	}
+	keepOutput = true
 	// The packet-copy path is the only executor that previously dropped the
 	// engine ledgers: its cost IS engine work (packet mux, input opens, seeks),
 	// so without these rows the Master read model had no engine phase to
@@ -182,6 +201,27 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 		DetailedPhases: detailedPhases,
 		StartedAt:      started, CompletedAt: time.Now().UTC(),
 	}, nil
+}
+
+func countPreparedOverlaySegments(plan *contract.CompiledRenderPlanV2) int64 {
+	if plan == nil {
+		return 0
+	}
+	prepared := make(map[string]struct{}, len(plan.Assets))
+	for _, asset := range plan.Assets {
+		if asset.Kind == "prepared_video_fragment" {
+			prepared[asset.AssetID] = struct{}{}
+		}
+	}
+	var count int64
+	for _, track := range plan.VideoTracks {
+		for _, segment := range track.Segments {
+			if _, ok := prepared[segment.AssetID]; ok {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 func (e *videoAssembleCopyExecutor) emitChunkManifest(plan *contract.CompiledRenderPlanV2, profile contract.CanonicalVideoProfileV1, bindings runtimeassets.Bindings, jobID string) error {
@@ -375,19 +415,6 @@ func validateCopyOnlyPlan(plan *contract.CompiledRenderPlanV2) error {
 	// fragment was first certified; each segment carries its own placement.
 	// Require the manifest placement to be one of the placements that actually
 	// references this asset, while allowing the other uses to share it.
-	//
-	// Collect the placements ONCE. Rescanning every segment for each segment
-	// made this check O(n^2): a 194-segment long form compared ~19k pairs and a
-	// 5,000-segment plan would compare ~12.5M for a predicate that is a set
-	// membership question.
-	type placement struct {
-		assetID    string
-		startFrame int64
-	}
-	used := make(map[placement]struct{}, len(plan.VideoTracks[0].Segments))
-	for _, segment := range plan.VideoTracks[0].Segments {
-		used[placement{assetID: segment.AssetID, startFrame: segment.TimelineStartFrame}] = struct{}{}
-	}
 	for _, segment := range plan.VideoTracks[0].Segments {
 		asset := assets[segment.AssetID]
 		if asset.Kind != "prepared_video_fragment" {
@@ -396,7 +423,14 @@ func validateCopyOnlyPlan(plan *contract.CompiledRenderPlanV2) error {
 		if asset.TimelineStartFrame == segment.TimelineStartFrame {
 			continue
 		}
-		if _, ok := used[placement{assetID: segment.AssetID, startFrame: asset.TimelineStartFrame}]; !ok {
+		matched := false
+		for _, use := range plan.VideoTracks[0].Segments {
+			if use.AssetID == segment.AssetID && use.TimelineStartFrame == asset.TimelineStartFrame {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			return fmt.Errorf("%w: asset %q manifest placement is not used by the plan", ErrCopyOnlyCertification, segment.AssetID)
 		}
 	}
@@ -434,8 +468,24 @@ func validateCopyOnlySegment(plan *contract.CompiledRenderPlanV2, profile contra
 	if asset.Kind == "video" && contract.PacketCopySourceWindowCertified(plan, segment, asset) {
 		return nil
 	}
+	if asset.ExtradataSHA256 != contract.CanonicalVideoExtradataSHA256 {
+		observed := strings.TrimSpace(asset.ExtradataSHA256)
+		if observed == "" {
+			observed = "<missing>"
+		}
+		return fmt.Errorf(
+			"%w: COPY_ONLY_MEDIA_NOT_CERTIFIED segment_id=%q timeline_start_frame=%d asset_id=%q sha256=%q field=extradata_sha256 expected=%q observed=%q; rejected before rendering, no encoding or re-encoding attempted",
+			ErrCopyOnlyCertification,
+			segment.SegmentID,
+			segment.TimelineStartFrame,
+			asset.AssetID,
+			asset.SHA256,
+			contract.CanonicalVideoExtradataSHA256,
+			observed,
+		)
+	}
 	if asset.SHA256 != segment.SHA256 || asset.ProfileID != profile.StreamProfile() || asset.FrameCount != segment.FrameCount || asset.TimelineRevision != plan.TimelineRevision || asset.TimelineSHA256 != plan.TimelineSHA256 || asset.DurationUS != segment.SourceDurationUS || !asset.FirstFrameKeyframe || !asset.ClosedGOP || segment.SourceInUS != 0 {
-		return fmt.Errorf("%w: segment %q manifest binding is not exact", ErrCopyOnlyCertification, segment.SegmentID)
+		return fmt.Errorf("%w: copy-only segment manifest binding is not exact segment_id=%q timeline_start_frame=%d asset_id=%q sha256=%q source_in_us=%d source_duration_us=%d frame_count=%d", ErrCopyOnlyCertification, segment.SegmentID, segment.TimelineStartFrame, asset.AssetID, asset.SHA256, segment.SourceInUS, segment.SourceDurationUS, segment.FrameCount)
 	}
 	return nil
 }

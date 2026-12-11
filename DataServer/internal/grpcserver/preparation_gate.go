@@ -38,10 +38,8 @@ const (
 	// reaching PREPARED. The reservation is stale; the claim must not
 	// proceed.
 	PreparationExpired
-	// PreparationRejected means the task contract itself is invalid (for
-	// example a source window beyond the asset duration). Retrying cannot
-	// fix it: the placement must fail the task immediately instead of
-	// leaving the job RUNNING and the longform lane occupied.
+	// PreparationRejected means a registered executor's task contract was
+	// invalid and the Master has terminalized the owning task/job.
 	PreparationRejected
 )
 
@@ -413,15 +411,12 @@ func (pg *PreparationGate) ensurePrepared(ctx context.Context, workerID string, 
 		liveTaskPayload = payload
 		spec, specErr := taskcontract.TaskInputFromJSON(candidate.Executor.ID, candidate.Executor.Version, payload)
 		if specErr != nil {
-			return PreparationWaiting, fmt.Errorf("preparation gate: decode task contract: %w", specErr)
+			return pg.rejectInvalidContract(ctx, candidate, "TASK_CONTRACT_DECODE_FAILED", specErr)
+		}
+		if err := taskContract.Validate(spec); err != nil {
+			return pg.rejectInvalidContract(ctx, candidate, "TASK_CONTRACT_INVALID", err)
 		}
 		if !taskContract.RequiresPrefetch(spec) {
-			if err := taskContract.Validate(spec); err != nil {
-				// A contract rejection is deterministic: the same payload will
-				// be rejected on every tick. Returning WAITING here left jobs
-				// RUNNING for 17-62 minutes and held the longform lane.
-				return PreparationRejected, fmt.Errorf("preparation gate: task contract rejected: %w", err)
-			}
 			// Bypassing asset prefetch must never bypass the PREPARE/FINALIZE
 			// lifecycle fence. FINALIZE clears this durable bit only after its
 			// runtime bindings are committed; claiming earlier makes FINALIZE
@@ -574,6 +569,17 @@ func (pg *PreparationGate) ensurePrepared(ctx context.Context, workerID string, 
 	}
 
 	return PreparationReady, nil
+}
+
+func (pg *PreparationGate) rejectInvalidContract(ctx context.Context, candidate *placement.TaskCandidate, code string, cause error) (PreparationDecision, error) {
+	if pg == nil || pg.dbStore == nil || candidate == nil {
+		return PreparationWaiting, fmt.Errorf("preparation gate: cannot persist invalid task contract: %w", cause)
+	}
+	detail := fmt.Sprintf("executor %s@%d task contract rejected: %v", candidate.Executor.ID, candidate.Executor.Version, cause)
+	if _, err := pg.dbStore.FailInvalidTaskContract(ctx, candidate.TaskID, candidate.JobID, code, detail); err != nil {
+		return PreparationWaiting, fmt.Errorf("preparation gate: persist invalid task contract: %w", err)
+	}
+	return PreparationRejected, nil
 }
 
 func runtimeAssetsPending(payload []byte) bool {

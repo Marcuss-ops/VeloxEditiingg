@@ -10,6 +10,18 @@ import (
 // ControlMessageType identifies the kind of control message.
 type ControlMessageType string
 
+// AssetPrewarmAsset identifies one immutable asset for cache-only warming.
+// It is carried on the control stream and never changes a job's render plan.
+type AssetPrewarmAsset struct {
+	SHA256                   string
+	DriveFileID              string
+	SourceURI                string
+	SizeBytes                int64
+	Kind                     string
+	MIMEType                 string
+	CertificationRequestJSON string
+}
+
 // --- Worker → Master ---
 const (
 	MsgHello            ControlMessageType = "hello"
@@ -54,6 +66,7 @@ const (
 	MsgTaskCommitAck           ControlMessageType = "task_commit_ack"
 	MsgFutureAssetPlan         ControlMessageType = "future_asset_plan"
 	MsgCancelPrefetch          ControlMessageType = "cancel_prefetch"
+	MsgAssetPrewarm            ControlMessageType = "asset_prewarm"
 	MsgArtifactEarlyUploadPlan ControlMessageType = "artifact_early_upload_plan"
 )
 
@@ -75,7 +88,7 @@ func (t ControlMessageType) IsMasterToWorker() bool {
 	case MsgHelloAck, MsgTaskOffer, MsgTaskLeaseGranted, MsgCommand, MsgCancelJob,
 		MsgDrain, MsgConfigurationUpdate, MsgLeaseRevoked, MsgPing, MsgTaskResultAck,
 		MsgArtifactUploadPlan, MsgTaskCommitAck, MsgFutureAssetPlan, MsgCancelPrefetch,
-		MsgArtifactEarlyUploadPlan:
+		MsgArtifactEarlyUploadPlan, MsgAssetPrewarm:
 		return true
 	}
 	return false

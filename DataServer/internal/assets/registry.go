@@ -131,6 +131,30 @@ func (r *ResolverRegistry) ResolveByInference(ctx context.Context, reference str
 	return resolver.Open(ctx, trimmed)
 }
 
+// ResolveLocalFileWithoutSizeLimit is reserved for system-managed upload
+// staging. It only permits the local-file resolver; remote inputs cannot use
+// this path to bypass acquisition limits.
+func (r *ResolverRegistry) ResolveLocalFileWithoutSizeLimit(ctx context.Context, reference string) (*Source, error) {
+	if r == nil {
+		return nil, fmt.Errorf("resolver registry unavailable")
+	}
+	trimmed := strings.TrimSpace(reference)
+	if trimmed == "" || inferScheme(trimmed) != "file" {
+		return nil, fmt.Errorf("unbounded asset resolution is restricted to local files")
+	}
+	resolver, ok := r.resolvers["file"]
+	if !ok {
+		return nil, fmt.Errorf("local file resolver unavailable")
+	}
+	unbounded, ok := resolver.(interface {
+		OpenWithoutSizeLimit(context.Context, string) (*Source, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("local file resolver does not support system upload staging")
+	}
+	return unbounded.OpenWithoutSizeLimit(ctx, trimmed)
+}
+
 // SupportsReference reports whether the registry has a resolver for the
 // reference format without opening or downloading it. Job preflight uses this
 // to accept external sources while keeping acquisition at execution time.

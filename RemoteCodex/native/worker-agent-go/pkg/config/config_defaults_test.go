@@ -68,6 +68,9 @@ func TestDefaultConfigAfterApplyDefaults(t *testing.T) {
 	if cfg.PrefetchByteBudget != DefaultPrefetchByteBudget {
 		t.Fatalf("prefetch byte budget = %d, want %d", cfg.PrefetchByteBudget, DefaultPrefetchByteBudget)
 	}
+	if cfg.PrefetchMaxConcurrent != 6 {
+		t.Fatalf("prefetch concurrency = %d, want 6 while retaining a foreground transfer slot", cfg.PrefetchMaxConcurrent)
+	}
 }
 
 func TestDefaultConfigEmptyWorkDir(t *testing.T) {

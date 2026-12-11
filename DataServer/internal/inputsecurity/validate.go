@@ -24,7 +24,7 @@ func (f *Fetcher) ValidateFile(ctx context.Context, path string, kind Kind, decl
 	if f == nil {
 		return Validation{}, newError(kind, ErrPathViolation, "input validator is unavailable", nil)
 	}
-	validation, err := f.validateFile(ctx, path, kind, declaredMIME)
+	validation, err := f.validateFileMode(ctx, path, kind, declaredMIME, true, true)
 	if err != nil {
 		f.reject(kind, err, 0)
 	}
@@ -39,7 +39,21 @@ func (f *Fetcher) ValidateFileForCanonicalProbe(ctx context.Context, path string
 	if f == nil {
 		return Validation{}, newError(kind, ErrPathViolation, "input validator is unavailable", nil)
 	}
-	validation, err := f.validateFileMode(ctx, path, kind, declaredMIME, false)
+	validation, err := f.validateFileMode(ctx, path, kind, declaredMIME, false, true)
+	if err != nil {
+		f.reject(kind, err, 0)
+	}
+	return validation, err
+}
+
+// ValidateFileWithoutSizeLimit is for system-managed upload flows that
+// intentionally accept arbitrary file sizes while retaining all path, MIME,
+// content, and media checks. It must not be used for remote URL acquisition.
+func (f *Fetcher) ValidateFileWithoutSizeLimit(ctx context.Context, path string, kind Kind, declaredMIME string) (Validation, error) {
+	if f == nil {
+		return Validation{}, newError(kind, ErrPathViolation, "input validator is unavailable", nil)
+	}
+	validation, err := f.validateFileMode(ctx, path, kind, declaredMIME, true, false)
 	if err != nil {
 		f.reject(kind, err, 0)
 	}
@@ -47,10 +61,10 @@ func (f *Fetcher) ValidateFileForCanonicalProbe(ctx context.Context, path string
 }
 
 func (f *Fetcher) validateFile(ctx context.Context, path string, kind Kind, declaredMIME string) (Validation, error) {
-	return f.validateFileMode(ctx, path, kind, declaredMIME, true)
+	return f.validateFileMode(ctx, path, kind, declaredMIME, true, true)
 }
 
-func (f *Fetcher) validateFileMode(ctx context.Context, path string, kind Kind, declaredMIME string, probeMedia bool) (Validation, error) {
+func (f *Fetcher) validateFileMode(ctx context.Context, path string, kind Kind, declaredMIME string, probeMedia, enforceSizeLimit bool) (Validation, error) {
 	if !f.allowedPath(path) {
 		return Validation{}, newError(kind, ErrPathViolation, "file path is not a system-controlled input path", nil)
 	}
@@ -61,7 +75,7 @@ func (f *Fetcher) validateFileMode(ctx context.Context, path string, kind Kind, 
 	if info.Size() == 0 {
 		return Validation{}, newError(kind, ErrEmptyFile, "input file is empty", nil)
 	}
-	if info.Size() > f.policy.MaxBytes {
+	if enforceSizeLimit && info.Size() > f.policy.MaxBytes {
 		return Validation{}, newError(kind, ErrDownloadTooLarge, "input file exceeds the byte limit", nil)
 	}
 	file, err := os.Open(path)

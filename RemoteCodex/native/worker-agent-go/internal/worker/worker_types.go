@@ -246,6 +246,10 @@ type Worker struct {
 	// only: after a restart the next access simply re-downloads once.
 	assetIntegrity   map[string]assetIntegrityRecord
 	assetIntegrityMu sync.Mutex
+	prewarmCertMu    sync.Mutex
+	prewarmCertRuns  map[string]*prewarmCertRun
+	prewarmSemOnce   sync.Once
+	prewarmSem       chan struct{}
 	// sourceLocators are trusted, worker-scoped source descriptors received in
 	// FutureAssetPlan. They let the later runtime resolver use the same direct
 	// Drive source as prefetch without routing bytes through the Master.

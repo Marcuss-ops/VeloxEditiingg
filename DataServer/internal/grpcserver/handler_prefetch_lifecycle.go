@@ -2,9 +2,11 @@ package grpcserver
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"velox-server/internal/logging"
+	"velox-shared/contract"
 	pb "velox-shared/controltransport/pb"
 )
 
@@ -23,7 +25,21 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[GRPC] prefetch lifecycle event from worker %s rejected: worker_id=%s mismatch", workerID, declared)
 		return
 	}
+	if event.GetRequestId() != "" {
+		h.handleAssetPrewarmResult(workerID, event)
+		return
+	}
 	h.recordPrefetchTelemetry(workerID, event)
+	// Prefetch is a cache warm-up, not the execution path for finalized
+	// assembly tasks. Wake placement as soon as the worker reports progress,
+	// a miss, or completion so the task can be claimed and resolve any cold
+	// assets through its foreground, integrity-checked downloader. Executors
+	// that explicitly require preparation remain protected by PreparationGate.
+	if prefetchEventShouldWakePlacement(event) {
+		if sess := h.getSession(workerID); sess != nil {
+			sess.signalPlacement()
+		}
+	}
 	if event.GetEventType() == "prefetch_prepared" && event.GetReservationId() != "" {
 		// Per-asset messages carry the gate evidence. The aggregate marker sent
 		// after all assets deliberately has no asset identity and therefore does
@@ -109,6 +125,75 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 	}
 	if err := h.dbStore.LogJobEvent(jobID, "prefetch."+event.GetEventType(), extra); err != nil {
 		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[GRPC] failed to persist prefetch event %s for job=%s: %v", event.GetEventType(), jobID, err)
+	}
+	h.reconcileTerminalPrefetchFailure(context.Background(), jobID)
+}
+
+func (h *Handler) handleAssetPrewarmResult(workerID string, event *pb.PrefetchLifecycleEvent) {
+	if event.GetWorkerId() != workerID || event.GetAssetSha256() == "" || event.GetAssetSizeBytes() <= 0 {
+		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREWARM] result rejected request=%s worker=%s: incomplete immutable asset identity", event.GetRequestId(), workerID)
+		return
+	}
+	switch event.GetEventType() {
+	case "asset_prewarm_ready":
+		logGRPCf(context.Background(), logging.LevelInfo, logging.CodeGRPCPrefetchFailed, "[PREWARM] bytes verified and cached request=%s worker=%s sha256=%s size_bytes=%d", event.GetRequestId(), workerID, event.GetAssetSha256(), event.GetAssetSizeBytes())
+	case "asset_prewarm_failed":
+		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREWARM] bytes failed request=%s worker=%s sha256=%s reason=%q", event.GetRequestId(), workerID, event.GetAssetSha256(), event.GetErrorReason())
+	case "asset_prewarm_certified":
+		if h.assetService == nil {
+			logGRPCf(context.Background(), logging.LevelError, logging.CodeGRPCPrefetchFailed, "[PREWARM] certificate rejected request=%s worker=%s: asset service is not wired", event.GetRequestId(), workerID)
+			return
+		}
+		var certificate contract.VideoSourceCertificateV1
+		if err := json.Unmarshal([]byte(event.GetCertificateJson()), &certificate); err != nil || certificate.Validate() != nil || certificate.SHA256 != strings.ToLower(event.GetAssetSha256()) || certificate.SizeBytes != event.GetAssetSizeBytes() {
+			logGRPCf(context.Background(), logging.LevelError, logging.CodeGRPCPrefetchFailed, "[PREWARM] certificate rejected request=%s worker=%s sha256=%s: invalid evidence", event.GetRequestId(), workerID, event.GetAssetSha256())
+			return
+		}
+		if err := h.assetService.RegisterVideoSourceCertificate(context.Background(), certificate); err != nil {
+			logGRPCf(context.Background(), logging.LevelError, logging.CodeGRPCPrefetchFailed, "[PREWARM] certificate persistence failed request=%s worker=%s sha256=%s: %v", event.GetRequestId(), workerID, event.GetAssetSha256(), err)
+			return
+		}
+		logGRPCf(context.Background(), logging.LevelInfo, logging.CodeGRPCPrefetchFailed, "[PREWARM] video source certified request=%s worker=%s sha256=%s revision=%s", event.GetRequestId(), workerID, certificate.SHA256, certificate.PreparationRevision)
+	default:
+		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREWARM] unknown result request=%s worker=%s type=%s", event.GetRequestId(), workerID, event.GetEventType())
+	}
+}
+
+func (h *Handler) reconcileTerminalPrefetchFailure(ctx context.Context, jobID string) {
+	if h == nil || h.taskRepo == nil || strings.TrimSpace(jobID) == "" {
+		return
+	}
+	reconciler, ok := h.taskRepo.(interface {
+		ReconcileTerminalPrefetchFailure(context.Context, string) (bool, string, error)
+	})
+	if !ok {
+		return
+	}
+	failed, message, err := reconciler.ReconcileTerminalPrefetchFailure(ctx, jobID)
+	if err != nil {
+		logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] terminal reconcile job=%s: %v", jobID, err)
+		return
+	}
+	if !failed {
+		return
+	}
+	logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] job failed after all asset transfers settled job=%s detail=%s", jobID, message)
+}
+
+func prefetchEventShouldWakePlacement(event *pb.PrefetchLifecycleEvent) bool {
+	if event == nil {
+		return false
+	}
+	switch event.GetEventType() {
+	case "prefetch_preparation_waiting", "asset_failed", "asset_metadata_failed", "prejob_prepare_failed":
+		return true
+	case "prefetch_prepared":
+		// The aggregate marker follows all per-asset evidence and has no asset
+		// identity. Per-asset PREPARED messages must not trigger extra placement
+		// passes while the worker is still warming the remaining assets.
+		return event.GetReservationId() != "" && event.GetAssetId() == "" && event.GetAssetKey() == "" && event.GetAssetSha256() == ""
+	default:
+		return false
 	}
 }
 

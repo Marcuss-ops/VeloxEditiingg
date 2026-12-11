@@ -313,14 +313,17 @@ func (r *sqliteCompletionTx) MarkCompletionJobSucceededIfTasksDone(ctx context.C
 	if artifactContract {
 		artifactGate = `
 			-- Every artifact-bound completion must have a durable commit
-			-- contract; an unrelated READY artifact can never satisfy it.
+			-- contract for a successful attempt; stale declarations from an
+			-- earlier failed attempt must not poison a verified retry.
 			EXISTS (
 				SELECT 1 FROM attempt_commits ac
-				WHERE ac.job_id=? AND ac.required_output_count>0
+				JOIN task_attempts ta ON ta.id=ac.attempt_id AND ta.task_id=ac.task_id
+				WHERE ac.job_id=? AND ac.required_output_count>0 AND ta.status='SUCCEEDED'
 			)
 			AND NOT EXISTS (
 				SELECT 1 FROM attempt_commits ac
-				WHERE ac.job_id=? AND ac.required_output_count>0
+				JOIN task_attempts ta ON ta.id=ac.attempt_id AND ta.task_id=ac.task_id
+				WHERE ac.job_id=? AND ac.required_output_count>0 AND ta.status='SUCCEEDED'
 				  AND (
 					ac.required_output_count <> (
 						SELECT COUNT(*) FROM task_output_declarations d
@@ -350,7 +353,8 @@ func (r *sqliteCompletionTx) MarkCompletionJobSucceededIfTasksDone(ctx context.C
 			)
 			AND NOT EXISTS (
 				SELECT 1 FROM attempt_commits ac
-				WHERE ac.job_id=? AND ac.required_output_count>ac.ready_output_count
+				JOIN task_attempts ta ON ta.id=ac.attempt_id AND ta.task_id=ac.task_id
+				WHERE ac.job_id=? AND ac.required_output_count>ac.ready_output_count AND ta.status='SUCCEEDED'
 			)`
 	}
 

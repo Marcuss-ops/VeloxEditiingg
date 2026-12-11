@@ -3,8 +3,22 @@ package worker
 import (
 	"testing"
 
+	"velox-shared/contract"
 	"velox-worker-agent/pkg/video/pipeline"
 )
+
+func TestClassifyExecutorUsesPrefetchPoolForPreparation(t *testing.T) {
+	for _, executorID := range []string{
+		contract.VideoSourceCertificationExecutorID,
+		contract.VideoSourceCertificationExecutorID + "@1",
+		contract.VideoPrepareWindowExecutorID,
+		contract.VideoPrepareWindowExecutorID + "@1",
+	} {
+		if got := classifyExecutor(executorID); got != PhasePrefetch {
+			t.Errorf("classifyExecutor(%q) = %q, want %q", executorID, got, PhasePrefetch)
+		}
+	}
+}
 
 func TestCountRenderOccupyingTasksReleasesPublishingPhase(t *testing.T) {
 	tasks := map[string]*ActiveTaskExecution{

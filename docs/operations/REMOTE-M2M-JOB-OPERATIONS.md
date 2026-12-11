@@ -123,10 +123,11 @@ Il producer deve inviare il `CompiledRenderPlanV2` completo nei due campi top-le
 `compiled_render_plan_json` e `compiled_render_plan_sha256`. Il Master conserva
 quei byte e li valida. I piani con `stock_pool` (folder Drive, selezione
 `shuffle` e segmenti `stock_pool_slot`) vengono espansi dal Master e instradati
-al percorso copy-only `video.assemble.copy.v1`. Il Master seleziona il materiale
-e richiede, se manca, la certificazione completa della sorgente tramite
-`video.source.certify.v1`. Il worker risolve le sorgenti nella propria cache e
-assembla in packet-copy; non vengono creati task di preparazione o frammenti
+al percorso copy-only `video.assemble.copy.v1`. Prima del FINALIZE, il Master
+richiede tramite `video.source.certify.v1` una probe read-only dei byte completi
+di ogni sorgente video senza certificazione valida, non solo dei file Drive.
+Il worker risolve le sorgenti nella propria cache e assembla in packet-copy;
+non vengono creati task di preparazione o frammenti
 MP4 intermedi. I vecchi ID prepare/slice sono solo leggibili nello storico e
 non sono più pubblicizzati dal worker. Se i file del pool hanno profili o
 parametri H.264 incompatibili, il job fallisce senza ricodifica.
@@ -273,9 +274,9 @@ il layout dal flag del worker. Il profilo fMP4 mantiene sugli asset sorgente
 la stream identity `VELOX_ASSEMBLY_READY_V1` e cambia soltanto il layout del
 mux finale.
 
-Prima di usare `copy_only=true`, tutti i clip devono avere la stessa firma media, compresi codec, profilo, risoluzione, pixel format, frame rate, timebase, extradata, audio e layout canale. Se una firma non coincide, il Master deve normalizzare il clip e ripetere il preflight.
+Prima di usare `copy_only=true`, tutti i clip devono avere la stessa firma media, compresi codec, profilo, risoluzione, pixel format, frame rate, timebase, extradata, audio e layout canale. Il percorso copy-only non normalizza e non ricodifica i clip: se manca la certificazione, il Master fa ispezionare i byte originali al worker prima del dispatch dell'assembly. Se la firma non coincide, la certificazione fallisce e il job si ferma prima del render. La diagnosi include gli ID dei segmenti coinvolti, asset, SHA e firma H.264 attesa/rilevata. Il worker mantiene inoltre il controllo fail-closed nell'assembler; non tenta una ricodifica.
 
-Il client non deve decidere manualmente quali clip transcodificare: deve inviare il job e lasciare preflight e normalizzazione al Master.
+Il producer può inviare la certificazione dei clip già pronti. Il Master verifica il piano e il worker verifica i byte sorgente; se una firma non corrisponde, il job viene rifiutato con il motivo e non parte alcuna normalizzazione o ricodifica.
 
 ## Rollout del gate fMP4 sui worker già installati
 

@@ -135,7 +135,7 @@ func (c *WorkerConfig) Validate() error {
 	}
 	prefetchSlots := c.PrefetchMaxConcurrent
 	if prefetchSlots <= 0 {
-		prefetchSlots = 2
+		prefetchSlots = 6
 	}
 	if prefetchSlots >= assetDownloadSlots {
 		errs = append(errs, fmt.Sprintf(

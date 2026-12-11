@@ -1,7 +1,6 @@
 package publisher
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,15 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
+
+var (
+	ErrProbeTimeout = errors.New("ffprobe timeout")
+	ErrProbeKilled  = errors.New("ffprobe killed")
+)
+
+const mediaProbeTimeout = 30 * time.Second
 
 // manifest_ffprobe.go owns the best-effort ffprobe enrichment of
 // OutputManifest (ProbeMediaDetails + parseFfprobeJSON) and the legacy
@@ -36,7 +43,9 @@ type MediaProbe struct {
 	VideoBFrames       int
 	VideoExtradataHash string
 	VideoFrameCount    int64
+	VideoDurationSec   float64
 	AudioCodec         string
+	AudioDurationSec   float64
 	DurationSec        float64
 	Width              int
 	Height             int
@@ -70,6 +79,7 @@ type ffprobeStream struct {
 	HasBFrames    int    `json:"has_b_frames"`
 	ExtradataHash string `json:"extradata_hash"`
 	NBFrames      string `json:"nb_frames"`
+	NBReadFrames  string `json:"nb_read_frames"`
 }
 
 type ffprobeFormat struct {
@@ -79,75 +89,43 @@ type ffprobeFormat struct {
 // ProbeMediaDetails calls ffprobe if it is on PATH and parses every stream.
 // Returns an error when ffprobe is missing, non-zero-exits, or emits invalid
 // JSON. Callers decide whether missing media streams are a quality failure.
-//
-// A probe killed by a signal (SIGKILL from the host OOM killer, an external
-// supervisor, or a memory cgroup) says nothing about the artifact, so it gets
-// ONE low-memory second chance before the environment verdict is returned. The
-// 2026-12-08/09 final jobs lost a complete 31-minute MP4 to a killed probe;
-// retrying with a smaller scan window keeps a transient memory spike from
-// turning a valid deliverable into FINAL_OUTPUT_INVALID.
 func ProbeMediaDetails(ctx context.Context, path string) (MediaProbe, error) {
+	return probeMediaDetailsWithTimeout(ctx, path, mediaProbeTimeout)
+}
+
+func probeMediaDetailsWithTimeout(ctx context.Context, path string, timeout time.Duration) (MediaProbe, error) {
 	if _, lookErr := exec.LookPath("ffprobe"); lookErr != nil {
 		return MediaProbe{}, fmt.Errorf("ffprobe missing on PATH")
 	}
 
-	probe, err := probeMediaDetailsAttempt(ctx, path, probeMaxAllocBytes(), "5M", false)
-	if err == nil {
-		return probe, nil
-	}
-	var probeErr *ProbeError
-	if !errors.As(err, &probeErr) || probeErr.Kind != ProbeFailureKilled {
-		return MediaProbe{}, err
-	}
-	// One retry with the smallest scan window and a single decoding thread.
-	// Keep the FIRST classification when the retry fails too: it is the most
-	// faithful description of the host state that killed both attempts.
-	if retry, retryErr := probeMediaDetailsAttempt(ctx, path, probeLowMemoryProbesize(), "1M", true); retryErr == nil {
-		return retry, nil
-	}
-	return MediaProbe{}, err
-}
-
-// probeLowMemoryProbesize is the retry window after a killed probe: small
-// enough that ffprobe's packet buffer cannot be the OOM cause, large enough to
-// describe an MP4 header and its first frames.
-func probeLowMemoryProbesize() string {
-	return "4M"
-}
-
-// probeMediaDetailsAttempt runs one bounded probe. The budget is per attempt:
-// the operation context can outlive the publish queue by minutes, and a probe
-// that inherits it is the reason a killed artifact used to be reported as
-// invalid instead of retryable.
-func probeMediaDetailsAttempt(ctx context.Context, path, probesize, analyze string, singleThread bool) (MediaProbe, error) {
-	probeCtx, cancel := context.WithTimeout(ctx, probeBudget())
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
 	args := []string{
 		"-v", "error",
-		// Bound the input scan. ffprobe has no -max_alloc (that is ffmpeg);
-		// probesize/analyzeduration are the two knobs that stop it from
-		// buffering an entire multi-GB source, and the frame count is never
-		// counted here (no -count_frames).
-		"-probesize", probesize,
-		"-analyzeduration", analyze,
-	}
-	if singleThread {
-		args = append(args, "-threads", "1")
-	}
-	args = append(args,
+		"-max_alloc", "67108864",
 		"-show_data_hash", "sha256",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
+		"-count_frames",
 		path,
-	)
+	}
 	cmd := exec.CommandContext(probeCtx, "ffprobe", args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
 	out, runErr := cmd.Output()
 	if runErr != nil {
-		return MediaProbe{}, classifyProbeError(probeCtx, path, runErr, stderr.String())
+		// A job-level cancellation is authoritative. A probe-local timeout or
+		// external kill is separately classified so callers can retain an
+		// already-certified artifact and skip optional enrichment.
+		if err := ctx.Err(); err != nil {
+			return MediaProbe{}, err
+		}
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			return MediaProbe{}, fmt.Errorf("%w: %v", ErrProbeTimeout, runErr)
+		}
+		if exitErr, ok := runErr.(*exec.ExitError); ok && exitErr.ExitCode() == -1 {
+			return MediaProbe{}, fmt.Errorf("%w: %v", ErrProbeKilled, runErr)
+		}
+		return MediaProbe{}, fmt.Errorf("ffprobe exec: %w", runErr)
 	}
 	probe, err := parseFfprobeDetails(out)
 	if err != nil {
@@ -191,7 +169,13 @@ func parseFfprobeDetails(b []byte) (MediaProbe, error) {
 				probe.VideoTimeBaseNum, probe.VideoTimeBaseDen = parseRatio(stream.TimeBase)
 				probe.VideoBFrames = stream.HasBFrames
 				probe.VideoExtradataHash = stream.ExtradataHash
-				probe.VideoFrameCount, _ = strconv.ParseInt(stream.NBFrames, 10, 64)
+				probe.VideoFrameCount, _ = strconv.ParseInt(stream.NBReadFrames, 10, 64)
+				if probe.VideoFrameCount <= 0 {
+					probe.VideoFrameCount, _ = strconv.ParseInt(stream.NBFrames, 10, 64)
+				}
+			}
+			if probe.VideoDurationSec == 0 && stream.Duration != "" {
+				probe.VideoDurationSec, _ = strconv.ParseFloat(stream.Duration, 64)
 			}
 		case "audio":
 			probe.HasAudio = true
@@ -200,6 +184,9 @@ func parseFfprobeDetails(b []byte) (MediaProbe, error) {
 				probe.AudioCodec = stream.CodecName
 				probe.AudioSampleRateHz, _ = strconv.Atoi(stream.SampleRate)
 				probe.AudioChannels = stream.Channels
+			}
+			if probe.AudioDurationSec == 0 && stream.Duration != "" {
+				probe.AudioDurationSec, _ = strconv.ParseFloat(stream.Duration, 64)
 			}
 		}
 		if probe.DurationSec == 0 && stream.Duration != "" {

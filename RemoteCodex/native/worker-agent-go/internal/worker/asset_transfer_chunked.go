@@ -136,7 +136,7 @@ func (t *masterAssetTransferer) transferChunked(ctx context.Context, reportCtx c
 		return downloader.TransferResult{}, fmt.Errorf("chunked: cannot plan chunks for size %d", size)
 	}
 
-	downloadURL, authToken, client, sourceErr := t.assetTransferRequestForSource(req.AssetID, req.SourceURI)
+	downloadURL, authToken, client, sourceErr := t.assetTransferRequestForSource(req.AssetID, req.SourceURI, string(req.SHA256))
 	if sourceErr != nil {
 		return downloader.TransferResult{}, sourceErr
 	}

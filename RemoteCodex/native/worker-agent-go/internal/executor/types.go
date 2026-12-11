@@ -305,11 +305,29 @@ type AssetOperationRecord struct {
 // SizeBytes carries the real byte count of the produced file.
 // Hash is mandatory for succeeded tasks — validated by dispatchTaskRunner.
 type ArtifactRef struct {
-	Type       string `json:"type"`
-	Hash       string `json:"hash"`
-	ArtifactID string `json:"artifact_id,omitempty"`
-	URI        string `json:"uri,omitempty"`
-	SizeBytes  int64  `json:"size_bytes"`
+	Type          string                 `json:"type"`
+	Hash          string                 `json:"hash"`
+	ArtifactID    string                 `json:"artifact_id,omitempty"`
+	URI           string                 `json:"uri,omitempty"`
+	SizeBytes     int64                  `json:"size_bytes"`
+	MediaMetadata *ArtifactMediaMetadata `json:"media_metadata,omitempty"`
+}
+
+// ArtifactMediaMetadata contains media facts for the exact artifact bytes
+// identified by Hash. Probe records whether they came from the native muxer
+// contract or optional ffprobe enrichment.
+type ArtifactMediaMetadata struct {
+	VideoDurationUS        int64   `json:"video_duration_us"`
+	AudioDurationUS        int64   `json:"audio_duration_us"`
+	FrameCount             int64   `json:"frame_count"`
+	Width                  int     `json:"width"`
+	Height                 int     `json:"height"`
+	FPS                    float64 `json:"fps"`
+	FPSNum                 int     `json:"fps_num"`
+	FPSDen                 int     `json:"fps_den"`
+	OverlaySegmentsApplied int64   `json:"overlay_segments_applied"`
+	Probe                  string  `json:"probe"`
+	ProbeStatus            string  `json:"probe_status,omitempty"`
 }
 
 // ── Executor ──────────────────────────────────────────────────────────────────

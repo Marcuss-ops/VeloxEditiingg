@@ -192,6 +192,10 @@ func (t *GRPCStreamTransport) envelopeToMessage(env *pb.MasterToWorkerEnvelope) 
 		msg.Type = controltransport.MsgCancelPrefetch
 		msg.TypedPayload = m.CancelPrefetch
 
+	case *pb.MasterToWorkerEnvelope_AssetPrewarm:
+		msg.Type = controltransport.MsgAssetPrewarm
+		msg.TypedPayload = m.AssetPrewarm
+
 	case *pb.MasterToWorkerEnvelope_ArtifactEarlyUploadPlan:
 		msg.Type = controltransport.MsgArtifactEarlyUploadPlan
 		msg.TypedPayload = m.ArtifactEarlyUploadPlan

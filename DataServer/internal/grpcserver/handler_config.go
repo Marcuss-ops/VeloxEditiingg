@@ -10,12 +10,19 @@ import (
 	"time"
 
 	"velox-server/internal/artifacts"
+	voiceoverassets "velox-server/internal/assets"
 	"velox-server/internal/completion"
 	"velox-server/internal/deliveries"
 	"velox-server/internal/ingest"
 	velmetrics "velox-server/internal/metrics"
 	"velox-server/internal/registry"
 )
+
+func (h *Handler) SetAssetService(service *voiceoverassets.AssetService) {
+	if h != nil {
+		h.assetService = service
+	}
+}
 
 // HandlerConfig holds configuration for the gRPC handler.
 type HandlerConfig struct {

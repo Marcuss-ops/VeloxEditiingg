@@ -322,6 +322,21 @@ func (w *Worker) resolveSingleVideoSource(ctx context.Context, payload map[strin
 		sourceURI := compiledRuntimeDriveSourceURIs(payload["runtime_assets"])[driveID]
 		w.rememberSourceLocator(identity, sourceURI)
 		uri = "velox-drive://" + identity
+	} else {
+		// Source-certification tasks carry the producer-signed ObjectStore
+		// locator in runtime_assets. Consume that task-scoped locator directly;
+		// otherwise a content-addressed asset falls back to velox-asset:// and
+		// the Master bridge is asked for bytes it never stored.
+		directSources, invalidSources := compiledRuntimeDirectSourceURIs(payload["runtime_assets"])
+		sourceURI := firstNonBlank(directSources[asset.AssetID], directSources[asset.AssetKey], directSources[asset.SHA256])
+		if sourceURI == "" {
+			invalid := firstNonBlank(invalidSources[asset.AssetID], invalidSources[asset.AssetKey], invalidSources[asset.SHA256])
+			if invalid != "" {
+				return nil, fmt.Errorf("%s: source %q declares an unusable direct locator %q", operation, asset.AssetID, invalid)
+			}
+		} else {
+			ctx = withAssetSourceURI(ctx, sourceURI)
+		}
 	}
 	resolvedPayload, err := w.resolveCommonAssetPayloadMutable(ctx, map[string]interface{}{
 		"assets": []interface{}{map[string]interface{}{
@@ -520,6 +535,9 @@ func compiledRuntimeDirectSourceURIs(raw interface{}) (map[string]string, map[st
 		AssetID     string `json:"asset_id"`
 		AssetKey    string `json:"asset_key"`
 		DriveFileID string `json:"drive_file_id"`
+		SHA256      string `json:"sha256"`
+		SourceSHA   string `json:"source_sha256"`
+		AssetSHA    string `json:"asset_sha256"`
 		SourceURI   string `json:"source_uri"`
 		URL         string `json:"url"`
 	}
@@ -538,7 +556,7 @@ func compiledRuntimeDirectSourceURIs(raw interface{}) (map[string]string, map[st
 			// handled by compiledRuntimeDriveSourceURIs.
 			continue
 		}
-		identities := []string{strings.TrimSpace(asset.AssetID), strings.TrimSpace(asset.AssetKey)}
+		identities := []string{strings.TrimSpace(asset.AssetID), strings.TrimSpace(asset.AssetKey), strings.TrimSpace(asset.SHA256), strings.TrimSpace(asset.SourceSHA), strings.TrimSpace(asset.AssetSHA)}
 		// The transfer policy is the sole authority for what the worker may
 		// fetch (HTTPS, port 443, exact host allowlist). A declared locator
 		// outside it is a contract violation, not a reason to fall back to the

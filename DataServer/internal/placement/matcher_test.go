@@ -1,6 +1,7 @@
 package placement
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -377,6 +378,56 @@ func TestMatcherWarmCacheDoesNotOverrideHigherPriority(t *testing.T) {
 	}
 }
 
+func TestMatcherWarmCacheMatchesWorkerSHA256Keys(t *testing.T) {
+	m := NewMatcher()
+	worker := newWorkerSnapshot(executorKeys(ExecutorKey{ID: "scene.composite.v1", Version: 1}), nil, true, false, 1, 1)
+	sha := strings.Repeat("a", 64)
+	// The worker workercache advertises content-addressed entries as
+	// sha256:<digest>; the plan declares the bare digest as its asset key.
+	worker.CachedAssetKeys = map[string]struct{}{"sha256:" + sha: {}}
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	result := m.Select(worker, []TaskCandidate{
+		{TaskID: "cold", Priority: 10, CreatedAt: now, Executor: ExecutorKey{ID: "scene.composite.v1", Version: 1}, RequiredAssetKeys: []string{strings.Repeat("b", 64)}},
+		{TaskID: "warm", Priority: 10, CreatedAt: now.Add(time.Minute), Executor: ExecutorKey{ID: "scene.composite.v1", Version: 1}, RequiredAssetKeys: []string{sha}},
+	})
+	if result.Candidate == nil || result.Candidate.TaskID != "warm" {
+		t.Fatalf("candidate=%v; want warm-cache task matched across sha256: prefix", result.Candidate)
+	}
+}
+
+func TestMatcherWarmCacheUsesPlanSHA256ForDriveKeyedAssets(t *testing.T) {
+	m := NewMatcher()
+	worker := newWorkerSnapshot(executorKeys(ExecutorKey{ID: "video.assemble.copy.v1", Version: 1}), nil, true, false, 1, 1)
+	sha := strings.Repeat("c", 64)
+	worker.CachedAssetKeys = map[string]struct{}{"sha256:" + sha: {}}
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	result := m.Select(worker, []TaskCandidate{
+		{TaskID: "cold", Priority: 10, CreatedAt: now, Executor: ExecutorKey{ID: "video.assemble.copy.v1", Version: 1}, RequiredAssetKeys: []string{"drive-cold"}},
+		{TaskID: "warm", Priority: 10, CreatedAt: now.Add(time.Minute), Executor: ExecutorKey{ID: "video.assemble.copy.v1", Version: 1}, RequiredAssetKeys: []string{"drive-warm"}, RequiredAssetHashes: []string{sha}},
+	})
+	if result.Candidate == nil || result.Candidate.TaskID != "warm" {
+		t.Fatalf("candidate=%v; want warm-cache task matched by plan sha256", result.Candidate)
+	}
+}
+
+func TestSelectWarmestWorkerUsesCachedFraction(t *testing.T) {
+	shaA, shaB := strings.Repeat("d", 64), strings.Repeat("e", 64)
+	cold := WorkerSnapshot{WorkerID: "w-cold"}
+	half := WorkerSnapshot{WorkerID: "w-half", CachedAssetKeys: map[string]struct{}{"sha256:" + shaA: {}}}
+	full := WorkerSnapshot{WorkerID: "w-full", CachedAssetKeys: map[string]struct{}{"sha256:" + shaA: {}, "sha256:" + shaB: {}}}
+	task := TaskCandidate{RequiredAssetHashes: []string{shaA, shaB}}
+	if got := WarmAffinityScore(cold, task); got != 0 {
+		t.Fatalf("cold score=%d, want 0", got)
+	}
+	if got := WarmAffinityScore(half, task); got != 500_000 {
+		t.Fatalf("half score=%d, want 500000", got)
+	}
+	best, score := SelectWarmestWorker([]WorkerSnapshot{cold, half, full}, task)
+	if best.WorkerID != "w-full" || score != 1_000_000 {
+		t.Fatalf("best=%+v score=%d, want w-full/1000000", best, score)
+	}
+}
+
 func TestMatcherKeepsFIFOWithinSamePriority(t *testing.T) {
 	m := NewMatcher()
 
@@ -707,5 +758,16 @@ func TestMatcherRejectsEmptyWorkerIdWhenPinIsSet(t *testing.T) {
 	}
 	if result.Rejections[0].Code != RejectPlacementPinExcluded {
 		t.Fatalf("expected RejectPlacementPinExcluded, got %s", result.Rejections[0].Code)
+	}
+}
+
+func TestMatcherPinnedWorker(t *testing.T) {
+	m := NewMatcher()
+	if got := m.PinnedWorker(); got != "" {
+		t.Fatalf("new matcher pin=%q, want empty", got)
+	}
+	m.SetPin("  w-target  ")
+	if got := m.PinnedWorker(); got != "w-target" {
+		t.Fatalf("pin=%q, want trimmed w-target", got)
 	}
 }

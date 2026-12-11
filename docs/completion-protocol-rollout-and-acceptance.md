@@ -45,6 +45,28 @@ to:
 CLI does **not** perform any ad-hoc finalization. Everything flows
 through `Coordinator`.
 
+If the worker already uploaded a verified artifact but its lease ended
+before `TaskCommitAck`, `recover-output commit-existing` can finish that
+same declared attempt without asking the worker to render or upload again.
+Run it from `DataServer/` on the Master host after confirming the job has no
+active tasks. It requires the observed job revision, the exact assembly
+task/attempt/commit IDs, and a request ID/reason; it checks the declaration,
+READY artifact, upload SHA/size, and sibling task states before calling
+`Coordinator.CommitAttempt`. It records the request and outcome in the
+completion audit stream. A mismatch fails closed and leaves the job untouched.
+
+```bash
+go run ./cmd/worker commit-existing \
+  --job-id <job-id> --task-id <assembly-task-id> \
+  --attempt-id <failed-attempt-id> --commit-id <declared-commit-id> \
+  --db <master-sqlite-path> --expected-revision <observed-revision> \
+  --request-id <unique-request-id> --reason '<operator reason>'
+```
+
+The command reads `VELOX_COMMIT_HMAC_KEY` from the Master environment. It
+does not upload bytes, re-render segments, or modify the database outside
+the coordinator's transactional completion path.
+
 ### 6.5 — Drain remaining legacy workers
 
 Production-soak of 1 upgraded worker + 1 legacy worker. Master logs:

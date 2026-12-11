@@ -246,11 +246,10 @@ func (r *DriveStreamRelay) GetVerifiedDriveRelay(ctx context.Context, artifactID
 	}, nil
 }
 
-// sendChunk takes the session by POINTER: NextOffset/InFlight/State are the
-// progressive-upload cursor, and a value receiver discarded every update, so
-// the next chunk restarted from the old offset and Drive rejected the
-// Content-Range. That turned a resumable relay into a full re-upload.
 func (r *DriveStreamRelay) sendChunk(ctx context.Context, session *deliveryrelay.Session, chunk repository.ChunkRecord, chunkStart, total int64, final bool) error {
+	if session == nil {
+		return fmt.Errorf("Drive relay session is required")
+	}
 	if chunk.StorageKey == "" || chunk.SizeBytes <= 0 {
 		return fmt.Errorf("Drive relay chunk %d has no durable bytes", chunk.ChunkIndex)
 	}

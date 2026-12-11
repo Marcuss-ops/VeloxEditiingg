@@ -20,6 +20,8 @@ import (
 	"syscall"
 )
 
+const MaxArtifactTmpfsBytes int64 = 256 * 1024 * 1024
+
 // ArtifactStagingConfig configures volatile tmpfs staging for
 // ARTIFACT_STAGING placements. The zero value (Enabled=false) disables the
 // feature entirely: every staging placement lands on durable ArtifactDir.
@@ -76,7 +78,8 @@ const (
 	FallbackStatfsError FallbackReason = "statfs_error"
 	// FallbackNoSpace means the tmpfs budget (free minus reserve headroom,
 	// capped by MaxPercent) cannot satisfy the estimated reservation.
-	FallbackNoSpace FallbackReason = "no_space"
+	FallbackNoSpace  FallbackReason = "no_space"
+	FallbackTooLarge FallbackReason = "artifact_too_large"
 )
 
 // StagingMetrics is the optional observability sink for ARTIFACT_STAGING
@@ -132,6 +135,9 @@ func (m *ArtifactStagingManager) reserve(rel string, estimatedBytes int64) (path
 	}
 	if estimatedBytes <= 0 {
 		return "", 0, FallbackUnknownSize, false
+	}
+	if estimatedBytes >= MaxArtifactTmpfsBytes {
+		return "", 0, FallbackTooLarge, false
 	}
 	total, avail, err := m.statfs(m.cfg.Dir)
 	if err != nil || total <= 0 || avail <= 0 {

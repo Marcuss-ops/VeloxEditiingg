@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"sync"
 
 	voiceoverassets "velox-server/internal/assets"
@@ -16,28 +17,31 @@ import (
 	"velox-server/internal/store"
 	"velox-server/internal/taskgraph"
 	"velox-server/internal/workers"
+	"velox-shared/controltransport"
 )
 
 // Handlers carries every dependency the pipeline HTTP layer needs.
 // Resolver and socialClient are built once at construction so target discovery
 // and job intake do not create transport clients per request.
 type Handlers struct {
-	cfg               *config.Config
-	enqueuer          *enqueue.Enqueuer
-	client            *remoteengine.Client
-	resolver          *creatorflow.Resolver
-	submission        *creatorflow.CanonicalJobSubmitter
-	socialClient      *socialclient.Client
-	targetResolver    *targetpublishing.TargetResolver
-	jobs              JobsDeps
-	store             *store.SQLiteStore
-	artifactBlobStore repository.BlobStore
-	intakeSink        CreatorIntakeSink
-	assetService      *voiceoverassets.AssetService
-	workerRegistry    *workers.Registry
-	stockFolderLister StockFolderLister
-	credentialVault   *credentials.Vault
-	finalizeMu        sync.Mutex
+	cfg                   *config.Config
+	enqueuer              *enqueue.Enqueuer
+	client                *remoteengine.Client
+	resolver              *creatorflow.Resolver
+	submission            *creatorflow.CanonicalJobSubmitter
+	socialClient          *socialclient.Client
+	targetResolver        *targetpublishing.TargetResolver
+	jobs                  JobsDeps
+	store                 *store.SQLiteStore
+	artifactBlobStore     repository.BlobStore
+	intakeSink            CreatorIntakeSink
+	assetService          *voiceoverassets.AssetService
+	workerRegistry        *workers.Registry
+	stockFolderLister     StockFolderLister
+	assetPrewarmer        AssetPrewarmDispatcher
+	assetPrewarmCertifier AssetPrewarmCertifier
+	credentialVault       *credentials.Vault
+	finalizeMu            sync.Mutex
 }
 
 // JobsDeps bundles the optional jobs-layer dependencies used by
@@ -149,6 +153,22 @@ func (h *Handlers) WithWorkerRegistry(registry *workers.Registry) *Handlers {
 func (h *Handlers) WithStockFolderLister(lister StockFolderLister) *Handlers {
 	h.stockFolderLister = lister
 	return h
+}
+
+// WithAssetPrewarmDispatcher wires the cache-only worker control path. The
+// endpoint stays unavailable when the dispatcher is not configured.
+func (h *Handlers) WithAssetPrewarmDispatcher(dispatcher AssetPrewarmDispatcher) *Handlers {
+	h.assetPrewarmer = dispatcher
+	return h
+}
+
+func (h *Handlers) WithAssetPrewarmCertifier(certifier AssetPrewarmCertifier) *Handlers {
+	h.assetPrewarmCertifier = certifier
+	return h
+}
+
+type AssetPrewarmDispatcher interface {
+	SendAssetPrewarm(context.Context, string, string, []controltransport.AssetPrewarmAsset) error
 }
 
 // NewRemoteClientFromConfig constructs the canonical remote-engine client.

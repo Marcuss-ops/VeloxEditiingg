@@ -592,8 +592,14 @@ type PrefetchLifecycleEvent struct {
 	CacheHit            bool                   `protobuf:"varint,20,opt,name=cache_hit,json=cacheHit,proto3" json:"cache_hit,omitempty"`
 	Origin              string                 `protobuf:"bytes,21,opt,name=origin,proto3" json:"origin,omitempty"` // prefetch | runtime_download | warm_cache
 	AssetKey            string                 `protobuf:"bytes,22,opt,name=asset_key,json=assetKey,proto3" json:"asset_key,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Independent cache-only prewarm receipts do not belong to a render job.
+	// request_id correlates their result with POST /api/v1/assets/prewarm.
+	RequestId string `protobuf:"bytes,23,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Present only for asset_prewarm_certified; the Master validates and
+	// persists this immutable source certificate in its canonical registry.
+	CertificateJson string `protobuf:"bytes,24,opt,name=certificate_json,json=certificateJson,proto3" json:"certificate_json,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *PrefetchLifecycleEvent) Reset() {
@@ -780,6 +786,20 @@ func (x *PrefetchLifecycleEvent) GetAssetKey() string {
 	return ""
 }
 
+func (x *PrefetchLifecycleEvent) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *PrefetchLifecycleEvent) GetCertificateJson() string {
+	if x != nil {
+		return x.CertificateJson
+	}
+	return ""
+}
+
 var File_velox_control_worker_events_proto protoreflect.FileDescriptor
 
 const file_velox_control_worker_events_proto_rawDesc = "" +
@@ -844,7 +864,7 @@ const file_velox_control_worker_events_proto_rawDesc = "" +
 	"\rhash_verified\x18\x1d \x01(\bR\fhashVerified\x12(\n" +
 	"\x10download_work_ms\x18\x1e \x01(\x03R\x0edownloadWorkMs\x12$\n" +
 	"\x0ehash_verify_ms\x18\x1f \x01(\x03R\fhashVerifyMs\x12#\n" +
-	"\rcontent_range\x18  \x01(\tR\fcontentRange\"\xe6\x06\n" +
+	"\rcontent_range\x18  \x01(\tR\fcontentRange\"\xb0\a\n" +
 	"\x16PrefetchLifecycleEvent\x12\x1d\n" +
 	"\n" +
 	"event_type\x18\x01 \x01(\tR\teventType\x12\x15\n" +
@@ -871,7 +891,10 @@ const file_velox_control_worker_events_proto_rawDesc = "" +
 	"\x16prefetch_ready_lead_ms\x18\x13 \x01(\x03R\x13prefetchReadyLeadMs\x12\x1b\n" +
 	"\tcache_hit\x18\x14 \x01(\bR\bcacheHit\x12\x16\n" +
 	"\x06origin\x18\x15 \x01(\tR\x06origin\x12\x1b\n" +
-	"\tasset_key\x18\x16 \x01(\tR\bassetKeyB\"Z velox-shared/controltransport/pbb\x06proto3"
+	"\tasset_key\x18\x16 \x01(\tR\bassetKey\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x17 \x01(\tR\trequestId\x12)\n" +
+	"\x10certificate_json\x18\x18 \x01(\tR\x0fcertificateJsonB\"Z velox-shared/controltransport/pbb\x06proto3"
 
 var (
 	file_velox_control_worker_events_proto_rawDescOnce sync.Once

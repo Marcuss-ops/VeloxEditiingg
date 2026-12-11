@@ -137,10 +137,24 @@ func buildTaskResult(r *taskResultReporter, pte *PendingTaskExecution, taskID, a
 		if artifactID == "" {
 			artifactID = ref.Hash
 		}
-		if value, err := structpb.NewStruct(map[string]interface{}{
+		output := map[string]interface{}{
 			"artifact_id": artifactID, "artifact_type": ref.Type,
 			"artifact_path": ref.URI, "size_bytes": ref.SizeBytes, "sha256": ref.Hash,
-		}); err == nil {
+		}
+		if ref.MediaMetadata != nil {
+			output["media_metadata"] = map[string]interface{}{
+				"video_duration_us": float64(ref.MediaMetadata.VideoDurationUS),
+				"audio_duration_us": float64(ref.MediaMetadata.AudioDurationUS),
+				"frame_count":       float64(ref.MediaMetadata.FrameCount),
+				"width":             float64(ref.MediaMetadata.Width), "height": float64(ref.MediaMetadata.Height),
+				"fps":     float64(ref.MediaMetadata.FPS),
+				"fps_num": float64(ref.MediaMetadata.FPSNum), "fps_den": float64(ref.MediaMetadata.FPSDen),
+				"overlay_segments_applied": float64(ref.MediaMetadata.OverlaySegmentsApplied),
+				"probe":                    ref.MediaMetadata.Probe,
+				"probe_status":             ref.MediaMetadata.ProbeStatus,
+			}
+		}
+		if value, err := structpb.NewStruct(output); err == nil {
 			result.OutputArtifacts = append(result.OutputArtifacts, value)
 		}
 	}

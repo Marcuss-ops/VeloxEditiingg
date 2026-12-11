@@ -99,6 +99,7 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		// deliberately no unscoped fallback path.
 		status := string(forwarding.Status)
 		var createdAt, completedAt, jobErrorMessage string
+		var jobErrorCode, cancelReason, cancelSource string
 		if h.store != nil {
 			job, gErr := h.store.GetJobForClient(ctx, jobID, clientID)
 			if gErr == nil && job == nil {
@@ -125,26 +126,15 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 				if s, ok := job["error_message"].(string); ok {
 					jobErrorMessage = s
 				}
-			}
-		}
-
-		// Cancellation provenance (ticket belen-stefano-postmortem/06). A
-		// terminal CANCELLED without a source is undiagnosable; the Producer
-		// needs it to distinguish a lane-busy deferral from an asset failure.
-		var cancelInfo gin.H
-		if h.store != nil && strings.EqualFold(strings.TrimSpace(status), "CANCELLED") {
-			meta, cErr := h.store.GetJobCancelForClient(ctx, jobID, clientID)
-			if cErr == nil && meta != nil {
-				reason, _ := meta["reason"].(string)
-				source, _ := meta["source"].(string)
-				at, _ := meta["at"].(string)
-				cancelInfo = gin.H{
-					"reason": reason,
-					"source": source,
-					"at":     nullableJobTimestamp(at),
+				if s, ok := job["error_code"].(string); ok {
+					jobErrorCode = s
 				}
-			} else if cErr != nil && !store.IsNoRows(cErr) {
-				logM2MPollEnrichmentFailure("cancel", jobID, cErr)
+				if s, ok := job["cancel_reason"].(string); ok {
+					cancelReason = s
+				}
+				if s, ok := job["cancel_source"].(string); ok {
+					cancelSource = s
+				}
 			}
 		}
 
@@ -208,6 +198,9 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 				attemptStatus = snap.Status
 				attemptErrorCode = snap.ErrorCode
 				attemptErrorMessage = snap.ErrorMessage
+				if jobErrorCode == "" {
+					jobErrorCode = snap.ErrorCode
+				}
 				if jobErrorMessage == "" {
 					jobErrorMessage = snap.ErrorMessage
 				}
@@ -255,23 +248,36 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		statusURL := "/api/v1/jobs/" + jobID
 
 		resp := gin.H{
-			"ok":           true,
-			"job_id":       jobID,
-			"status":       status,
-			"created":      created,
-			"status_url":   statusURL,
-			"worker_id":    workerID,
-			"artifact_url": artifactURL,
-			"sha256":       artifactSHA256,
-			"error":        jobErrorMessage,
-			"created_at":   nullableJobTimestamp(createdAt),
+			"ok":            true,
+			"job_id":        jobID,
+			"status":        status,
+			"created":       created,
+			"status_url":    statusURL,
+			"worker_id":     workerID,
+			"artifact_url":  artifactURL,
+			"sha256":        artifactSHA256,
+			"error":         jobErrorMessage,
+			"error_code":    jobErrorCode,
+			"cancel_reason": cancelReason,
+			"cancel_source": cancelSource,
+			"created_at":    nullableJobTimestamp(createdAt),
 			// Public job.started_at is the lease acquisition time. The worker's
 			// own execution start is separately reported in worker_timing.
 			"started_at":   nullableJobTimestamp(leaseAt),
 			"completed_at": nullableJobTimestamp(completedAt),
 		}
-		if cancelInfo != nil {
-			resp["cancel"] = cancelInfo
+		if h.store != nil && status == "SUCCEEDED" && artifactSHA256 != "" {
+			media, mediaErr := h.store.GetVerifiedOutputMediaMetadataForJob(ctx, jobID, artifactSHA256)
+			receipt := gin.H{"available": media != nil, "artifact_sha256": artifactSHA256}
+			if mediaErr != nil {
+				logM2MPollEnrichmentFailure("output_media_receipt", jobID, mediaErr)
+				receipt["reason"] = "receipt_lookup_failed"
+			} else if media == nil {
+				receipt["reason"] = "ffprobe_metadata_not_reported_for_verified_artifact"
+			} else {
+				receipt["metadata"] = media
+			}
+			resp["output_media_receipt"] = receipt
 		}
 		if workerTiming != nil {
 			resp["worker_timing"] = workerTiming

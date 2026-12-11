@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"velox-server/internal/taskattempts"
 	"velox-server/internal/taskgraph"
 	"velox-shared/contract"
 )
@@ -134,6 +135,95 @@ func (runtimeFinalizeTestPreparer) EnrichPlanWithSourceCertificates(_ context.Co
 	return plan, nil
 }
 
+func TestSourceCertificationPreparationWorkerPinsSingleWorker(t *testing.T) {
+	tasks := map[string]string{"source:a": "task-a", "source:b": "task-b"}
+	evidence := []taskattempts.SegmentTiming{
+		{TaskID: "task-a", WorkerID: "w-prep", SourceType: contract.VideoSourceCertificationExecutorID, Status: "succeeded"},
+		{TaskID: "task-b", WorkerID: "w-prep", SourceType: contract.VideoSourceCertificationExecutorID, Status: "succeeded"},
+	}
+	if got := sourceCertificationPreparationWorker(tasks, evidence); got != "w-prep" {
+		t.Fatalf("prepare worker=%q, want w-prep", got)
+	}
+}
+
+func TestSourceCertificationPreparationWorkerUsesPlurality(t *testing.T) {
+	tasks := map[string]string{"source:a": "task-a", "source:b": "task-b", "source:c": "task-c"}
+	evidence := []taskattempts.SegmentTiming{
+		{TaskID: "task-a", WorkerID: "w-warm", SourceType: contract.VideoSourceCertificationExecutorID, Status: "succeeded"},
+		{TaskID: "task-b", WorkerID: "w-warm", SourceType: contract.VideoSourceCertificationExecutorID, Status: "succeeded"},
+		{TaskID: "task-c", WorkerID: "w-other", SourceType: contract.VideoSourceCertificationExecutorID, Status: "succeeded"},
+	}
+	if got := sourceCertificationPreparationWorker(tasks, evidence); got != "w-warm" {
+		t.Fatalf("prepare worker=%q, want plurality holder w-warm", got)
+	}
+}
+
+func TestSourceCertificationPreparationWorkerRejectsTie(t *testing.T) {
+	tasks := map[string]string{"source:a": "task-a", "source:b": "task-b"}
+	evidence := []taskattempts.SegmentTiming{
+		{TaskID: "task-a", WorkerID: "w-a", SourceType: contract.VideoSourceCertificationExecutorID, Status: "succeeded"},
+		{TaskID: "task-b", WorkerID: "w-b", SourceType: contract.VideoSourceCertificationExecutorID, Status: "succeeded"},
+	}
+	if got := sourceCertificationPreparationWorker(tasks, evidence); got != "" {
+		t.Fatalf("prepare worker=%q, want no pin when the CAS is split evenly", got)
+	}
+}
+
+func TestSourceCertificationPreparationWorkerIgnoresFailedEvidence(t *testing.T) {
+	tasks := map[string]string{"source:a": "task-a"}
+	evidence := []taskattempts.SegmentTiming{
+		{TaskID: "task-a", WorkerID: "w-failed", SourceType: contract.VideoSourceCertificationExecutorID, Status: "failed"},
+		{TaskID: "task-a", WorkerID: "w-ok", SourceType: contract.VideoSourceCertificationExecutorID, Status: "succeeded"},
+	}
+	if got := sourceCertificationPreparationWorker(tasks, evidence); got != "w-ok" {
+		t.Fatalf("prepare worker=%q, want successful attempt w-ok", got)
+	}
+}
+
+func TestApplyAutomaticPreparationPin(t *testing.T) {
+	t.Run("sets on empty spec", func(t *testing.T) {
+		patch := map[string]interface{}{}
+		if !applyAutomaticPreparationPin(patch, map[string]interface{}{}, "w-prep") {
+			t.Fatal("automatic pin was not applied")
+		}
+		if patch[contract.PlacementPinWorkerIDPayloadKey] != "w-prep" || patch[contract.PlacementPinOriginPayloadKey] != contract.PlacementPinOriginPrepareFinalize {
+			t.Fatalf("patch=%+v", patch)
+		}
+	})
+	t.Run("operator pin wins", func(t *testing.T) {
+		patch := map[string]interface{}{}
+		current := map[string]interface{}{contract.PlacementPinWorkerIDPayloadKey: "w-operator"}
+		if applyAutomaticPreparationPin(patch, current, "w-prep") {
+			t.Fatal("automatic pin overrode an operator pin")
+		}
+		if len(patch) != 0 {
+			t.Fatalf("patch=%+v", patch)
+		}
+	})
+	t.Run("incoming operator pin wins", func(t *testing.T) {
+		patch := map[string]interface{}{contract.PlacementPinWorkerIDPayloadKey: "w-operator"}
+		if applyAutomaticPreparationPin(patch, map[string]interface{}{}, "w-prep") {
+			t.Fatal("automatic pin overrode the runtime operator pin")
+		}
+		if patch[contract.PlacementPinWorkerIDPayloadKey] != "w-operator" {
+			t.Fatalf("patch=%+v", patch)
+		}
+	})
+	t.Run("previous automatic pin is refreshed", func(t *testing.T) {
+		patch := map[string]interface{}{}
+		current := map[string]interface{}{
+			contract.PlacementPinWorkerIDPayloadKey: "w-old",
+			contract.PlacementPinOriginPayloadKey:   contract.PlacementPinOriginPrepareFinalize,
+		}
+		if !applyAutomaticPreparationPin(patch, current, "w-new") {
+			t.Fatal("automatic pin was not refreshed")
+		}
+		if patch[contract.PlacementPinWorkerIDPayloadKey] != "w-new" {
+			t.Fatalf("patch=%+v", patch)
+		}
+	})
+}
+
 func TestBindSourceCertificateIdentitiesUsesTypedBindingProjection(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	tasks := map[string]contract.VideoSourceCertificationTaskV1{
@@ -215,7 +305,7 @@ func TestRuntimeFinalizationPublishesArtifactFreeSourceCertification(t *testing.
 	}
 	request := contract.VideoSourceCertificationV1{
 		Version:         contract.VideoSourceCertificationVersion,
-		Source:          contract.AssetRefV2{AssetID: "source-a", SourceKind: "drive", DriveFileID: "drive-a", Kind: "video", SHA256: strings.Repeat("a", 64), SizeBytes: 2048},
+		Source:          contract.AssetRefV2{AssetID: "source-a", Kind: "video", SHA256: strings.Repeat("a", 64), SizeBytes: 2048},
 		OutputProfileID: profile.ProfileID, OutputProfileRevision: revision,
 	}
 	identity, err := contract.VideoSourceCertificationIdentity(request)
@@ -226,7 +316,7 @@ func TestRuntimeFinalizationPublishesArtifactFreeSourceCertification(t *testing.
 	notifier := &runtimeFinalizeTestNotifier{}
 	processor := &RuntimeFinalizationProcessor{expander: expander, notifier: notifier}
 	task := contract.VideoSourceCertificationTaskV1{Identity: identity, Request: request, AssetIDs: []string{"source-a"}}
-	if err := processor.publishSourceCertifications(context.Background(), taskgraph.RuntimeFinalizationCandidate{TaskID: "assembly-a", JobID: "job-a"}, []map[string]interface{}{{"asset_id": "source-a", "drive_file_id": "drive-a"}}, []contract.VideoSourceCertificationTaskV1{task}, `{"plan_version":2}`, strings.Repeat("b", 64), nil); err != nil {
+	if err := processor.publishSourceCertifications(context.Background(), taskgraph.RuntimeFinalizationCandidate{TaskID: "assembly-a", JobID: "job-a"}, []map[string]interface{}{{"asset_id": "runtime-binding-id", "sha256": strings.Repeat("a", 64), "source_uri": "https://objects.example/source.mp4"}}, []contract.VideoSourceCertificationTaskV1{task}, `{"plan_version":2}`, strings.Repeat("b", 64), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(expander.additions) != 1 || expander.additions[0].ExecutorID != contract.VideoSourceCertificationExecutorID || len(expander.dependencies) != 1 {
@@ -234,6 +324,9 @@ func TestRuntimeFinalizationPublishesArtifactFreeSourceCertification(t *testing.
 	}
 	if _, exists := expander.additions[0].Payload[contract.VideoSourceCertificationPayloadKey]; !exists {
 		t.Fatal("source certification request missing from task payload")
+	}
+	if got := expander.additions[0].Payload["runtime_assets"].([]map[string]interface{}); len(got) != 1 || got[0]["source_uri"] != "https://objects.example/source.mp4" {
+		t.Fatalf("source certification runtime locator = %#v, want matching signed HTTPS source", expander.additions[0].Payload["runtime_assets"])
 	}
 	if _, exists := expander.additions[0].Payload["outputs"]; exists {
 		t.Fatal("artifact-free source task unexpectedly declares outputs")

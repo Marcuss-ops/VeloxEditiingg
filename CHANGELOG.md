@@ -1,5 +1,18 @@
 ## [Unreleased] - 2026-11-26
 
+### Fixed — certify every copy-only source before final assembly
+
+- FINALIZE now asks a worker to inspect the complete bytes for every video
+  source missing current certificate evidence, including ordinary compiled
+  clips as well as Drive stock. This is a read-only probe; neither Master nor
+  worker normalizes, encodes, or re-encodes media.
+- Source-certification failures report affected segment IDs, source asset ID
+  and SHA-256, required profile, and the observed versus required H.264
+  signature. The worker's copy assembler retains its own fail-closed guard.
+- Removed the early plan-shape rejection of missing `extradata_sha256`;
+  missing evidence is resolved by probing actual bytes before FINALIZE, and an
+  incompatible source is rejected before assembly.
+
 ### Fixed — explain packet-copy source incompatibility
 
 - Source certification now reports the exact canonical-profile fields that do

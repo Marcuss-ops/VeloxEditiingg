@@ -26,19 +26,12 @@ const (
 	DefaultProgressivePartConcurrency               = 4
 	DefaultAssetChunkedDownloadThresholdBytes int64 = 64 * 1024 * 1024
 	DefaultAssetChunkedDownloadConcurrency          = 4
-	// DefaultPrefetchMaxConcurrent is the per-worker prefetch pool. Two
-	// serialized every asset of every prefetched job behind a 2-slot gate,
-	// while the worker still refused to start a claim until StrictPrefetch
-	// finished: raising the pool is the safe lever, not removing the strict
-	// boundary. Six is the audited first step (DefaultAssetDownloadConcurrency
-	// is 8; prefetch is metadata+asset work, not a full render).
-	DefaultPrefetchMaxConcurrent               = 6
-	DefaultPrefetchByteBudget            int64 = 20 * 1024 * 1024 * 1024
-	DefaultPrefetchRAMBudgetBytes        int64 = 512 * 1024 * 1024
-	DefaultPrefetchRAMMaxAssetBytes      int64 = 128 * 1024 * 1024
-	DefaultPrefetchDiskRestrictedPercent       = 70
-	DefaultPrefetchDiskCriticalPercent         = 85
-	DefaultPrefetchDiskRecoveryPercent         = 75
+	DefaultPrefetchByteBudget                 int64 = 20 * 1024 * 1024 * 1024
+	DefaultPrefetchRAMBudgetBytes             int64 = 512 * 1024 * 1024
+	DefaultPrefetchRAMMaxAssetBytes           int64 = 128 * 1024 * 1024
+	DefaultPrefetchDiskRestrictedPercent            = 70
+	DefaultPrefetchDiskCriticalPercent              = 85
+	DefaultPrefetchDiskRecoveryPercent              = 75
 )
 
 // Artifact tmpfs staging (ARTIFACT_STAGING) safe defaults. The feature is
@@ -223,13 +216,6 @@ func (c *WorkerConfig) applyDefaults() {
 	if c.AssetChunkedDownloadConcurrency <= 0 {
 		c.AssetChunkedDownloadConcurrency = DefaultAssetChunkedDownloadConcurrency
 	}
-	// A legacy config that never mentioned chunked download gets the
-	// parallel path (one TCP stream on a >=64 MiB asset was the bottleneck).
-	// An explicit JSON/env false is preserved via AssetChunkedDownloadSet.
-	if !c.AssetChunkedDownloadSet {
-		c.AssetChunkedDownloadEnabled = true
-		c.AssetChunkedDownloadSet = true
-	}
 	if c.PrefetchHorizonJobs <= 0 {
 		c.PrefetchHorizonJobs = 3
 	}
@@ -237,7 +223,7 @@ func (c *WorkerConfig) applyDefaults() {
 		c.PrefetchProtectionLookaheadJobs = 10
 	}
 	if c.PrefetchMaxConcurrent <= 0 {
-		c.PrefetchMaxConcurrent = DefaultPrefetchMaxConcurrent
+		c.PrefetchMaxConcurrent = 6
 	}
 	if c.PrefetchByteBudget <= 0 {
 		c.PrefetchByteBudget = DefaultPrefetchByteBudget

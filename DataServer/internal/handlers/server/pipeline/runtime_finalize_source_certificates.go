@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"velox-server/internal/taskattempts"
 	"velox-server/internal/taskgraph"
 	"velox-shared/contract"
 )
@@ -94,6 +95,7 @@ type runtimeSourceBindingIndex struct {
 	typed   []runtimeAssetBinding
 	byAsset map[string][]int
 	byDrive map[string][]int
+	bySHA   map[string][]int
 }
 
 func indexRuntimeSourceBindings(bindings []map[string]interface{}) runtimeSourceBindingIndex {
@@ -101,6 +103,7 @@ func indexRuntimeSourceBindings(bindings []map[string]interface{}) runtimeSource
 		typed:   make([]runtimeAssetBinding, len(bindings)),
 		byAsset: make(map[string][]int, len(bindings)),
 		byDrive: make(map[string][]int),
+		bySHA:   make(map[string][]int),
 	}
 	for pos, binding := range bindings {
 		value := decodeRuntimeAssetBinding(binding)
@@ -108,6 +111,9 @@ func indexRuntimeSourceBindings(bindings []map[string]interface{}) runtimeSource
 		index.byAsset[value.assetID] = append(index.byAsset[value.assetID], pos)
 		if value.driveFileID != "" {
 			index.byDrive[value.driveFileID] = append(index.byDrive[value.driveFileID], pos)
+		}
+		if value.sourceSHA256 != "" {
+			index.bySHA[value.sourceSHA256] = append(index.bySHA[value.sourceSHA256], pos)
 		}
 	}
 	return index
@@ -119,6 +125,9 @@ func (idx runtimeSourceBindingIndex) forSource(bindings []map[string]interface{}
 		first = matches[0]
 	}
 	if matches := idx.byDrive[source.DriveFileID]; len(matches) > 0 {
+		first = min(first, matches[0])
+	}
+	if matches := idx.bySHA[strings.ToLower(strings.TrimSpace(source.SHA256))]; len(matches) > 0 {
 		first = min(first, matches[0])
 	}
 	if first == len(bindings) {
@@ -229,7 +238,84 @@ func (p *RuntimeFinalizationProcessor) completeWorkerSourceCertifications(ctx co
 	patch["runtime_assets"] = certifiedBindings
 	patch[runtimeSourceCertTaskIDsKey] = nil
 	patch[runtimeSourceCertTasksKey] = nil
+	// Automatic PREPARE→FINALIZE affinity: the worker that certified the
+	// sources already holds them in its local CAS, so the assembly task must
+	// start there. Only a Master-derived pin is replaced; an explicit operator
+	// pin is never overridden.
+	if pin := sourceCertificationPreparationWorker(taskToIdentity, segmentEvidence); applyAutomaticPreparationPin(patch, current, pin) {
+		log.Printf("[PIPELINE] runtime FINALIZE pinned to PREPARE worker job_id=%s task_id=%s worker_id=%s", candidate.JobID, candidate.TaskID, pin)
+	}
 	return patch, nil
+}
+
+// applyAutomaticPreparationPin stores a PREPARE→FINALIZE pin in the FINALIZE
+// patch. An explicit operator pin (no automatic origin) always wins, both on
+// the durable spec and on the incoming runtime payload; a previous automatic
+// pin is replaced when the preparation evidence points at a different worker.
+func applyAutomaticPreparationPin(patch, current map[string]interface{}, pin string) bool {
+	if pin == "" {
+		return false
+	}
+	existingPin := runtimeBindingString(current, contract.PlacementPinWorkerIDPayloadKey)
+	existingOrigin := runtimeBindingString(current, contract.PlacementPinOriginPayloadKey)
+	if existingPin != "" && !contract.IsAutomaticPlacementPinOrigin(existingOrigin) {
+		return false
+	}
+	if runtimeBindingString(patch, contract.PlacementPinWorkerIDPayloadKey) != "" {
+		return false
+	}
+	patch[contract.PlacementPinWorkerIDPayloadKey] = pin
+	patch[contract.PlacementPinOriginPayloadKey] = contract.PlacementPinOriginPrepareFinalize
+	return true
+}
+
+// sourceCertificationPreparationWorker returns the worker that executed the
+// source-certification DAG for this FINALIZE, or "" when the evidence is
+// missing or split evenly enough that no single worker is the CAS holder.
+// The newest successful attempt per source task is authoritative (the
+// evidence reader already applies that rule).
+func sourceCertificationPreparationWorker(taskToIdentity map[string]string, evidence []taskattempts.SegmentTiming) string {
+	trackedTasks := make(map[string]struct{}, len(taskToIdentity))
+	for _, taskID := range taskToIdentity {
+		if taskID != "" {
+			trackedTasks[taskID] = struct{}{}
+		}
+	}
+	workerByTask := make(map[string]string, len(trackedTasks))
+	for _, segment := range evidence {
+		if _, tracked := trackedTasks[segment.TaskID]; !tracked {
+			continue
+		}
+		if segment.Status != "succeeded" || segment.SourceType != contract.VideoSourceCertificationExecutorID || segment.WorkerID == "" {
+			continue
+		}
+		if previous, seen := workerByTask[segment.TaskID]; seen && previous != segment.WorkerID {
+			// Conflicting worker evidence for one source task: never pin on
+			// ambiguity. The task itself already refuses incomplete evidence.
+			workerByTask[segment.TaskID] = ""
+			continue
+		}
+		workerByTask[segment.TaskID] = segment.WorkerID
+	}
+	counts := make(map[string]int, len(workerByTask))
+	for _, worker := range workerByTask {
+		if worker != "" {
+			counts[worker]++
+		}
+	}
+	best, bestCount, tied := "", 0, false
+	for worker, count := range counts {
+		switch {
+		case count > bestCount:
+			best, bestCount, tied = worker, count, false
+		case count == bestCount && worker != best:
+			tied = true
+		}
+	}
+	if tied {
+		return ""
+	}
+	return best
 }
 
 func bindSourceCertificateIdentities(bindings []map[string]interface{}, tasks map[string]contract.VideoSourceCertificationTaskV1, certificates map[string]contract.VideoSourceCertificateV1) ([]map[string]interface{}, error) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	voiceoverassets "velox-server/internal/assets"
 )
 
 func retiredCatalogHandler(c *gin.Context) {
@@ -46,17 +47,18 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 		panic("pipeline.RegisterRoutes: M2M publishing/job routes require m2mJobsAuth")
 	}
 
-	// Legacy discovery routes remain retired. The scoped channels endpoint is
-	// a live proxy to InstaEdit and never stores a second catalog in Velox.
+	// Legacy discovery routes remain retired. Catalog and status reads use
+	// their read-only scope; writes and retries stay jobs.submit-gated.
 	publishing := r.Group("/api/v1/publishing")
 	publishing.Use(m2mJobsAuth)
 	publishing.POST("/targets", retiredCatalogHandler)
 	publishing.POST("/catalog", retiredCatalogHandler)
-	r.GET("/api/v1/social/channels", m2mJobsAuth, h.PublishingChannels())
-	r.GET("/api/v1/social/channels/:destination_id/videos", m2mJobsAuth, h.PublishingChannelVideos())
+	socialReadAuth := NewM2MJwScopeAuthMiddleware(h.cfg, h.store, nil, "social.channels.read")
+	r.GET("/api/v1/social/channels", socialReadAuth, h.PublishingChannels())
+	r.GET("/api/v1/social/channels/:destination_id/videos", socialReadAuth, h.PublishingChannelVideos())
 	r.POST("/api/v1/social/publish", m2mJobsAuth, h.DirectSocialPublish())
-	r.GET("/api/v1/social/publications/:publication_id", m2mJobsAuth, h.DirectSocialPublication())
-	r.GET("/api/v1/social/publications/:publication_id/deliveries", m2mJobsAuth, h.DirectSocialPublicationDeliveries())
+	r.GET("/api/v1/social/publications/:publication_id", socialReadAuth, h.DirectSocialPublication())
+	r.GET("/api/v1/social/publications/:publication_id/deliveries", socialReadAuth, h.DirectSocialPublicationDeliveries())
 	r.POST("/api/v1/social/publications/:publication_id/retry", m2mJobsAuth, h.RetryDirectSocialPublication())
 	// InstaEdit's delivery worker downloads creator-uploaded MP4 bytes from
 	// this service-authenticated route after the direct publish request has
@@ -97,6 +99,7 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	// the handler runs.
 	if adminAuth != nil {
 		r.GET("/api/v1/admin/jobs/:job_id/prefetch", adminAuth, h.PrefetchDiagnostic())
+		r.POST("/api/v1/admin/jobs/:job_id/reconcile", adminAuth, h.AdminJobRecovery())
 	}
 
 	// Read-only media catalogue (M2M scope media.read): the Master is the
@@ -116,4 +119,18 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 
 	// The former /api/v1/pipeline-runs surface is retired. Job submission and
 	// polling use the canonical /api/v1/jobs endpoints above.
+}
+
+// RegisterAssetPrewarmRoute mounts the independently wired cache prewarm route.
+// It is registered after the worker control handler exists, before HTTP starts.
+func RegisterAssetPrewarmRoute(r *gin.Engine, dispatcher AssetPrewarmDispatcher, auth gin.HandlerFunc, assetServices ...*voiceoverassets.AssetService) {
+	if r == nil || dispatcher == nil || auth == nil {
+		panic("pipeline.RegisterAssetPrewarmRoute: router, dispatcher and auth are required")
+	}
+	h := &Handlers{assetPrewarmer: dispatcher}
+	if len(assetServices) > 0 {
+		h.assetService = assetServices[0]
+		h.assetPrewarmCertifier = assetServices[0]
+	}
+	r.POST("/api/v1/assets/prewarm", auth, h.AssetPrewarm())
 }

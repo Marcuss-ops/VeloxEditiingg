@@ -26,6 +26,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"velox-shared/contract"
 )
 
 // Querier is the minimal surface this package needs. Both *sql.DB
@@ -71,6 +73,12 @@ type Job struct {
 	// Retry/failover affinity must use a separate policy and must never
 	// overload the semantics of a placement pin.
 	PlacementPinWorkerID string
+
+	// PlacementPinOrigin identifies who created the pin. Operator pins leave
+	// it empty; contract.PlacementPinOriginPrepareFinalize marks the automatic
+	// PREPARE→FINALIZE affinity, which placement may relax when the named
+	// worker can no longer execute the task.
+	PlacementPinOrigin string
 }
 
 // listQuery is the canonical SELECT. Mirror of the SQL previously
@@ -194,11 +202,17 @@ func listNextDispatchableJobs(ctx context.Context, db Querier, query string, lim
 		}
 		if payloadStr.Valid && payloadStr.String != "" {
 			j.Payload = json.RawMessage(payloadStr.String)
-			// Extract per-job placement pin from the task spec payload.
+			// Extract the per-task placement pin and its origin from the task
+			// spec payload. The origin lets the scheduler distinguish an
+			// operator pin (never relaxed) from automatic PREPARE→FINALIZE
+			// affinity (relaxed when its worker is unavailable).
 			var payloadMap map[string]interface{}
 			if json.Unmarshal(j.Payload, &payloadMap) == nil {
-				if pin, ok := payloadMap["_placement_pin_worker_id"].(string); ok && pin != "" {
-					j.PlacementPinWorkerID = pin
+				if pin, ok := payloadMap[contract.PlacementPinWorkerIDPayloadKey].(string); ok {
+					j.PlacementPinWorkerID = strings.TrimSpace(pin)
+				}
+				if origin, ok := payloadMap[contract.PlacementPinOriginPayloadKey].(string); ok {
+					j.PlacementPinOrigin = strings.TrimSpace(origin)
 				}
 			}
 		}

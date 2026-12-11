@@ -301,7 +301,7 @@ func TestNew_ArtifactStagingFailClosed(t *testing.T) {
 
 func TestPlace_ArtifactStaging_DisabledFallsBackNvme(t *testing.T) {
 	r := mustResolver(t, testConfig(false)) // staging disabled
-	p, err := r.Place(ArtifactStaging, "job-1/final.mp4", 1<<30)
+	p, err := r.Place(ArtifactStaging, "job-1/final.mp4", 200<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,21 +323,21 @@ func TestPlace_ArtifactStaging_TmpfsReserveAndRelease(t *testing.T) {
 	r := mustResolver(t, testStagingConfig())
 	setStagingStatfs(t, r, 4<<30, 4<<30) // 4 GiB tmpfs, 4 GiB free
 
-	p, err := r.Place(ArtifactStaging, "job-1/final.mp4", 1<<30)
+	p, err := r.Place(ArtifactStaging, "job-1/final.mp4", 200<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Backing != BackingTmpfs {
-		t.Fatalf("backing = %s, want tmpfs (1 GiB fits in 65%% of 4 GiB)", p.Backing)
+		t.Fatalf("backing = %s, want tmpfs (200 MiB fits under the small-artifact cap)", p.Backing)
 	}
 	if want := filepath.Join("/dev/shm/velox-artifacts", "job-1/final.mp4"); p.Path != want {
 		t.Errorf("path = %q, want %q", p.Path, want)
 	}
-	if p.ReservedBytes != 1<<30 {
-		t.Errorf("reserved = %d, want %d", p.ReservedBytes, int64(1<<30))
+	if p.ReservedBytes != 200<<20 {
+		t.Errorf("reserved = %d, want %d", p.ReservedBytes, int64(200<<20))
 	}
-	if got := r.ReservedTmpfsBytes(); got != 1<<30 {
-		t.Errorf("ReservedTmpfsBytes = %d, want %d", got, int64(1<<30))
+	if got := r.ReservedTmpfsBytes(); got != 200<<20 {
+		t.Errorf("ReservedTmpfsBytes = %d, want %d", got, int64(200<<20))
 	}
 
 	r.ReleaseArtifact(p)
@@ -352,10 +352,12 @@ func TestPlace_ArtifactStaging_TmpfsReserveAndRelease(t *testing.T) {
 }
 
 func TestPlace_ArtifactStaging_SecondOversizedReservationFallsBack(t *testing.T) {
-	r := mustResolver(t, testStagingConfig())
-	setStagingStatfs(t, r, 4<<30, 4<<30)
+	cfg := testStagingConfig()
+	cfg.ArtifactStaging.ReserveBytes = 16 << 20
+	r := mustResolver(t, cfg)
+	setStagingStatfs(t, r, 512<<20, 512<<20)
 
-	p1, err := r.Place(ArtifactStaging, "job-1/final.mp4", 2<<30)
+	p1, err := r.Place(ArtifactStaging, "job-1/final.mp4", 200<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,9 +365,9 @@ func TestPlace_ArtifactStaging_SecondOversizedReservationFallsBack(t *testing.T)
 		t.Fatalf("first placement = %s, want tmpfs", p1.Backing)
 	}
 
-	// 65% of 4 GiB ≈ 2.6 GiB; 2 GiB already reserved, so a further 1 GiB
-	// does not fit → durable NVMe fallback.
-	p2, err := r.Place(ArtifactStaging, "job-2/final.mp4", 1<<30)
+	// 65% of 512 MiB ≈ 332 MiB; 200 MiB already reserved, so a further
+	// 150 MiB does not fit → durable NVMe fallback.
+	p2, err := r.Place(ArtifactStaging, "job-2/final.mp4", 150<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,11 +388,11 @@ func TestPlace_ArtifactStaging_SecondOversizedReservationFallsBack(t *testing.T)
 // the estimate), the placement lands on durable NVMe and reserves nothing.
 func TestPlace_ArtifactStaging_InsufficientRAMFallsBackNvme(t *testing.T) {
 	r := mustResolver(t, testStagingConfig())
-	// 4 GiB tmpfs, 1 GiB free, 512 MiB reserve → ~512 MiB budget. A 1 GiB
+	// 4 GiB tmpfs, 600 MiB free, 512 MiB reserve → ~88 MiB budget. A 200 MiB
 	// estimate does not fit → NVMe fallback.
-	setStagingStatfs(t, r, 4<<30, 1<<30)
+	setStagingStatfs(t, r, 4<<30, 600<<20)
 
-	p, err := r.Place(ArtifactStaging, "job-1/final.mp4", 1<<30)
+	p, err := r.Place(ArtifactStaging, "job-1/final.mp4", 200<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,11 +418,11 @@ func TestPlace_ArtifactStaging_ReportsFallbackAndReservedToMetrics(t *testing.T)
 	m := &recordingStagingMetrics{}
 	cfg.StagingMetrics = m
 	r := mustResolver(t, cfg)
-	// 4 GiB tmpfs, 1 GiB free, 512 MiB reserve → ~512 MiB budget.
-	setStagingStatfs(t, r, 4<<30, 1<<30)
+	// 4 GiB tmpfs, 600 MiB free, 512 MiB reserve → ~88 MiB budget.
+	setStagingStatfs(t, r, 4<<30, 600<<20)
 
-	// 1 GiB estimate does not fit → NVMe fallback reported with no_space.
-	p, err := r.Place(ArtifactStaging, "job-1/final.mp4", 1<<30)
+	// 200 MiB estimate does not fit → NVMe fallback reported with no_space.
+	p, err := r.Place(ArtifactStaging, "job-1/final.mp4", 200<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,6 +466,21 @@ func TestPlace_ArtifactStaging_UnknownSizeFallsBackNvme(t *testing.T) {
 	}
 	if got := r.ReservedTmpfsBytes(); got != 0 {
 		t.Errorf("unknown size must not reserve, got %d", got)
+	}
+}
+
+func TestPlace_ArtifactStaging_LargeArtifactAlwaysFallsBackNvme(t *testing.T) {
+	r := mustResolver(t, testStagingConfig())
+	setStagingStatfs(t, r, 8<<30, 8<<30)
+	p, err := r.Place(ArtifactStaging, "job-1/final.mp4", MaxArtifactTmpfsBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Backing != BackingNvme || p.FallbackReason != FallbackTooLarge {
+		t.Fatalf("placement = %+v, want NVMe/artifact_too_large", p)
+	}
+	if got := r.ReservedTmpfsBytes(); got != 0 {
+		t.Fatalf("large artifact reserved %d tmpfs bytes, want 0", got)
 	}
 }
 

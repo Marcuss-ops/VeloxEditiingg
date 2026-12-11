@@ -20,18 +20,22 @@ import (
 // dropped from jobs table (migration 048). Runtime state lives on
 // job_attempts + tasks now; lease identity flows through result_json.
 type JobRecord struct {
-	JobID       string         `json:"job_id"`
-	Status      jobs.JobStatus `json:"status"`
-	VideoName   string         `json:"video_name,omitempty"`
-	ProjectID   string         `json:"project_id,omitempty"`
-	Revision    int            `json:"revision"`
-	MaxRetries  int            `json:"max_retries"`
-	CreatedAt   string         `json:"created_at,omitempty"`
-	UpdatedAt   string         `json:"updated_at,omitempty"`
-	StartedAt   string         `json:"started_at,omitempty"`
-	CompletedAt string         `json:"completed_at,omitempty"`
-	RunID       string         `json:"run_id,omitempty"`
-	PayloadJSON string         `json:"-"`
+	JobID        string         `json:"job_id"`
+	Status       jobs.JobStatus `json:"status"`
+	VideoName    string         `json:"video_name,omitempty"`
+	ProjectID    string         `json:"project_id,omitempty"`
+	Revision     int            `json:"revision"`
+	MaxRetries   int            `json:"max_retries"`
+	CreatedAt    string         `json:"created_at,omitempty"`
+	UpdatedAt    string         `json:"updated_at,omitempty"`
+	StartedAt    string         `json:"started_at,omitempty"`
+	CompletedAt  string         `json:"completed_at,omitempty"`
+	RunID        string         `json:"run_id,omitempty"`
+	PayloadJSON  string         `json:"-"`
+	ErrorCode    string         `json:"error_code,omitempty"`
+	ErrorMessage string         `json:"error_message,omitempty"`
+	CancelReason string         `json:"cancel_reason,omitempty"`
+	CancelSource string         `json:"cancel_source,omitempty"`
 
 	// PR #6: per-job placement needs (canonical). All 5 fields live in
 	// dedicated columns; no JSON fallback exists anymore.

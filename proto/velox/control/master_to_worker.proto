@@ -76,6 +76,10 @@ message MasterToWorkerEnvelope {
     // Low-latency cancellation hint. The next FutureAssetPlan remains the
     // reconciliation source of truth when this message is lost.
     CancelPrefetch cancel_prefetch = 37;
+    // Cache-only warming request. Unlike FutureAssetPlan this is additive:
+    // workers resolve each asset into the canonical CAS without reconciling
+    // or replacing any job's prefetch schedule.
+    AssetPrewarm asset_prewarm = 40;
   }
 
   reserved 21, 22, 23, 34;
@@ -186,4 +190,23 @@ message CancelPrefetch {
   string reservation_id = 2;
   uint64 plan_version = 3;
   string reason = 4;
+}
+
+message AssetPrewarm {
+  string request_id = 1;
+  repeated AssetPrewarmItem assets = 2;
+}
+
+message AssetPrewarmItem {
+  string sha256 = 1;
+  string drive_file_id = 2;
+  int64 size_bytes = 3;
+  string kind = 4;
+  string mime_type = 5;
+  // Optional signed locator for ObjectStore or another worker-direct source.
+  string source_uri = 6;
+  // Optional canonical source-certification request. When present, the
+  // worker resolves the same verified cache entry and runs the existing
+  // video.source.certify.v1 executor before returning its certificate.
+  string certification_request_json = 7;
 }

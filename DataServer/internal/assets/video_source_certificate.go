@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"velox-server/internal/identity"
@@ -12,6 +13,88 @@ import (
 
 func sourceCertificateReference(sha, revision string) string {
 	return "certified-video-source:" + sha + ":" + revision
+}
+
+// BuildStandaloneVideoSourceCertification constructs the same immutable
+// certificate request used by plan-driven FINALIZE without requiring a
+// CompiledRenderPlanV2 or timeline placement. The result is suitable for the
+// cache-only prewarm control message and is persisted through the same source
+// certificate registry after the worker returns its evidence.
+func (s *AssetService) BuildStandaloneVideoSourceCertification(source contract.AssetRefV2) (contract.VideoSourceCertificationV1, string, error) {
+	if s == nil || s.videoWindowVerifier == nil {
+		return contract.VideoSourceCertificationV1{}, "", fmt.Errorf("video source certification is unavailable")
+	}
+	source.Kind = "video"
+	if source.MIME == "" {
+		source.MIME = "video/mp4"
+	}
+	request := contract.VideoSourceCertificationV1{
+		Version:               contract.VideoSourceCertificationVersion,
+		Source:                source,
+		OutputProfileID:       s.videoWindowVerifier.profile.ProfileID,
+		OutputProfileRevision: s.videoWindowVerifier.preparationRevision(),
+	}
+	if err := request.Validate(); err != nil {
+		return contract.VideoSourceCertificationV1{}, "", err
+	}
+	identity, err := contract.VideoSourceCertificationIdentity(request)
+	if err != nil {
+		return contract.VideoSourceCertificationV1{}, "", err
+	}
+	return request, identity, nil
+}
+
+// HasVideoSourceCertificate reports whether valid evidence for this immutable
+// source and the current preparation revision is already registered.
+func (s *AssetService) HasVideoSourceCertificate(ctx context.Context, sha string) (bool, error) {
+	if s == nil || s.repo == nil || s.videoWindowVerifier == nil {
+		return false, fmt.Errorf("video source certificate registry is unavailable")
+	}
+	revision := s.videoWindowVerifier.preparationRevision()
+	reference := sourceCertificateReference(strings.ToLower(strings.TrimSpace(sha)), revision)
+	if registry, ok := s.repo.(sourceCertificateRegistry); ok {
+		rows, err := registry.GetVideoSourceCertificates(ctx, []string{reference})
+		if err != nil {
+			return false, err
+		}
+		raw := rows[reference]
+		if raw == "" {
+			return false, nil
+		}
+		var certificate contract.VideoSourceCertificateV1
+		if err := json.Unmarshal([]byte(raw), &certificate); err != nil || certificate.Validate() != nil || certificate.SHA256 != strings.ToLower(strings.TrimSpace(sha)) || certificate.PreparationRevision != revision {
+			return false, fmt.Errorf("stored video source certificate is invalid")
+		}
+		return true, nil
+	}
+	if reader, ok := s.repo.(assetSourceAssetReader); ok {
+		asset, err := reader.GetBySourceReference(ctx, reference)
+		if err != nil || asset == nil || asset.Status != AssetStatusReady {
+			return false, err
+		}
+		var certificate contract.VideoSourceCertificateV1
+		if json.Unmarshal([]byte(asset.MetadataJSON), &certificate) != nil || certificate.Validate() != nil || certificate.SHA256 != strings.ToLower(strings.TrimSpace(sha)) || certificate.PreparationRevision != revision {
+			return false, fmt.Errorf("stored video source certificate is invalid")
+		}
+		return true, nil
+	}
+	return false, fmt.Errorf("video source certificate reverse index is unavailable")
+}
+
+// RegisterVideoSourceCertificate stores worker-produced evidence through the
+// canonical immutable registry shared with ordinary runtime finalization.
+func (s *AssetService) RegisterVideoSourceCertificate(ctx context.Context, certificate contract.VideoSourceCertificateV1) error {
+	if s == nil || s.repo == nil || s.videoWindowVerifier == nil {
+		return fmt.Errorf("video source certificate registry is unavailable")
+	}
+	if _, ok := s.repo.(sourceCertificateRegistry); !ok {
+		return fmt.Errorf("canonical video source certificate registry is unavailable")
+	}
+	if certificate.ProfileID != s.videoWindowVerifier.profile.ProfileID || certificate.PreparationRevision != s.videoWindowVerifier.preparationRevision() {
+		return fmt.Errorf("video source certificate does not match the active preparation profile")
+	}
+	_, err := s.registerSourceCertificate(ctx, nil, &certificate)
+	return err
 }
 
 // Source facts are indexed independently by immutable source identity. Older

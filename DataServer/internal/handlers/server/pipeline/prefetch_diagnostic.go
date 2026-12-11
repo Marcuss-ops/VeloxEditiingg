@@ -62,8 +62,26 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "prefetch_diagnostic_store_failure"})
 			return
 		}
+		eventFailures := prefetchAssetFailures(events)
 		items := buildPrefetchAssets(job.assets, downloads, events)
 		ready, queued, downloading, failed, notScheduled := prefetchCounts(items)
+		progressRows, err := h.store.ListAssetDownloadProgressForJob(c.Request.Context(), jobID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "prefetch_diagnostic_store_failure"})
+			return
+		}
+		progressReady, progressFailed, progressHashVerified := 0, 0, 0
+		for _, row := range progressRows {
+			switch strings.ToUpper(strings.TrimSpace(row.State)) {
+			case "READY", "CACHE_HIT":
+				progressReady++
+			case "FAILED":
+				progressFailed++
+			}
+			if row.HashVerified {
+				progressHashVerified++
+			}
+		}
 
 		// The FutureAssetPlan can address artifacts that are produced by the job
 		// itself (final_audio/final_video by content hash). Those are not part
@@ -79,21 +97,26 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 		}
 		planFailures := make([]prefetchPlanFailure, 0, 10)
 		planAssets, planFailed := 0, 0
+		planDownloadIDs := make(map[string]struct{}, len(downloads))
+		planFailedIDs := make(map[string]struct{}, len(downloads))
 		for id, download := range downloads {
 			if _, ok := declared[id]; ok {
 				continue
 			}
 			planAssets++
+			planDownloadIDs[id] = struct{}{}
 			if download.state != "FAILED" {
 				continue
 			}
 			planFailed++
+			planFailedIDs[id] = struct{}{}
 			if len(planFailures) == cap(planFailures) {
 				continue
 			}
 			planFailures = append(planFailures, prefetchPlanFailure{
 				AssetID:      id,
 				State:        download.state,
+				Error:        firstNonEmpty(download.errorDetail, download.errorCode),
 				ErrorCode:    download.errorCode,
 				ErrorDetail:  download.errorDetail,
 				WorkerID:     download.workerID,
@@ -101,6 +124,26 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 				HTTPStatus:   download.httpStatus,
 				ContentRange: download.contentRange,
 			})
+		}
+		for id, failure := range eventFailures {
+			if _, ok := declared[id]; ok {
+				continue
+			}
+			if _, ok := planFailedIDs[id]; ok {
+				continue
+			}
+			if _, ok := planDownloadIDs[id]; !ok {
+				planAssets++
+			}
+			planFailed++
+			if len(planFailures) < cap(planFailures) {
+				planFailures = append(planFailures, prefetchPlanFailure{
+					AssetID: id, SHA256: failure.sha256, SourceURI: failure.sourceURI, State: "FAILED",
+					Error:     firstNonEmpty(failure.error, failure.errorDetail, failure.errorCode),
+					ErrorCode: failure.errorCode, ErrorDetail: failure.errorDetail,
+					UpdatedAt: failure.updatedAt, HTTPStatus: failure.httpStatus,
+				})
+			}
 		}
 		sort.SliceStable(planFailures, func(i, j int) bool {
 			return planFailures[i].AssetID < planFailures[j].AssetID
@@ -177,8 +220,27 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 			"plan_assets":   planAssets,
 			"plan_failed":   planFailed,
 			"plan_failures": planFailures,
-			"blocking":      blocking,
-			"items":         items,
+			"manifests": gin.H{
+				"job_input": gin.H{
+					"source":      "jobs.request_json.runtime_assets",
+					"asset_count": len(job.assets),
+				},
+				"task_spec": job.task,
+				"plan_download_records": gin.H{
+					"source":      "job_asset_refs + worker_asset_downloads outside the job input aliases",
+					"asset_count": planAssets,
+					"failed":      planFailed,
+				},
+				"worker_download_progress": gin.H{
+					"source":             "job_asset_refs joined to worker_asset_downloads",
+					"record_count":       len(progressRows),
+					"ready_or_cache_hit": progressReady,
+					"failed":             progressFailed,
+					"hash_verified":      progressHashVerified,
+				},
+			},
+			"blocking": blocking,
+			"items":    items,
 		})
 	}
 }
@@ -191,6 +253,7 @@ type prefetchJob struct {
 	workerName           string
 	runtimeAssetsPending bool
 	assets               []prefetchPayloadAsset
+	task                 *store.PrefetchDiagnosticTask
 }
 
 type prefetchPayloadAsset = store.PrefetchDiagnosticAsset
@@ -211,18 +274,23 @@ type prefetchDownload struct {
 // prefetchPlanFailure is a resolved download for an artifact the plan asked for
 // but the payload never declared (typically an output of a previous stage).
 type prefetchPlanFailure struct {
+	Error        string `json:"error,omitempty"`
 	AssetID      string `json:"asset_id"`
+	SHA256       string `json:"sha256"`
+	SourceURI    string `json:"source_uri"`
 	State        string `json:"prefetch_state"`
 	ErrorCode    string `json:"error_code,omitempty"`
 	ErrorDetail  string `json:"error_detail,omitempty"`
 	WorkerID     string `json:"worker_id,omitempty"`
 	UpdatedAt    string `json:"updated_at,omitempty"`
-	HTTPStatus   int    `json:"http_status,omitempty"`
+	HTTPStatus   int    `json:"http_status"`
 	ContentRange string `json:"content_range,omitempty"`
 }
 
 type prefetchAssetView struct {
 	AssetID         string `json:"asset_id"`
+	SHA256          string `json:"sha256"`
+	SourceURI       string `json:"source_uri"`
 	Kind            string `json:"kind,omitempty"`
 	Role            string `json:"role,omitempty"`
 	SizeBytes       int64  `json:"size_bytes,omitempty"`
@@ -233,9 +301,10 @@ type prefetchAssetView struct {
 	BytesTotal      int64  `json:"bytes_total,omitempty"`
 	ErrorCode       string `json:"error_code,omitempty"`
 	ErrorDetail     string `json:"error_detail,omitempty"`
+	Error           string `json:"error,omitempty"`
 	WorkerID        string `json:"worker_id,omitempty"`
 	UpdatedAt       string `json:"updated_at,omitempty"`
-	HTTPStatus      int    `json:"http_status,omitempty"`
+	HTTPStatus      int    `json:"http_status"`
 	ContentRange    string `json:"content_range,omitempty"`
 }
 
@@ -251,7 +320,7 @@ func (h *Handlers) loadPrefetchJob(ctx context.Context, jobID string) (*prefetch
 		status: projection.Status, createdAt: projection.CreatedAt,
 		startedAt: projection.StartedAt, assignedAt: projection.AssignedAt,
 		workerName: projection.WorkerName, runtimeAssetsPending: projection.RuntimeAssetsPending,
-		assets: projection.Assets,
+		assets: projection.Assets, task: projection.Task,
 	}, nil
 }
 
@@ -301,11 +370,14 @@ func (h *Handlers) loadPrefetchDownloads(ctx context.Context, jobID string) (map
 // that is the state the old terminal API could not distinguish from progress.
 func buildPrefetchAssets(assets []prefetchPayloadAsset, downloads map[string]prefetchDownload, events []store.JobEvent) []prefetchAssetView {
 	eventState := prefetchAssetStates(events)
+	eventFailures := prefetchAssetFailures(events)
 	items := make([]prefetchAssetView, 0, len(assets))
 	for _, asset := range assets {
 		id := firstNonEmpty(asset.AssetID, asset.AssetKey)
 		item := prefetchAssetView{
 			AssetID:    id,
+			SHA256:     asset.SHA256,
+			SourceURI:  asset.SourceURI,
 			Kind:       asset.Kind,
 			Role:       asset.Role,
 			SizeBytes:  asset.SizeBytes,
@@ -319,6 +391,7 @@ func buildPrefetchAssets(assets []prefetchPayloadAsset, downloads map[string]pre
 			item.BytesTotal = download.bytesTotal
 			item.ErrorCode = download.errorCode
 			item.ErrorDetail = download.errorDetail
+			item.Error = firstNonEmpty(download.errorDetail, download.errorCode)
 			item.WorkerID = download.workerID
 			item.UpdatedAt = download.updatedAt
 			item.HTTPStatus = download.httpStatus
@@ -326,6 +399,18 @@ func buildPrefetchAssets(assets []prefetchPayloadAsset, downloads map[string]pre
 		}
 		if state, ok := eventState[id]; ok && item.State == "NOT_SCHEDULED" {
 			item.State = state
+		}
+		if failure, ok := eventFailures[id]; ok {
+			item.State = "FAILED"
+			item.ErrorCode = firstNonEmpty(failure.errorCode, item.ErrorCode)
+			item.ErrorDetail = firstNonEmpty(failure.errorDetail, item.ErrorDetail)
+			item.Error = firstNonEmpty(failure.error, item.Error, item.ErrorDetail, item.ErrorCode)
+			if failure.httpStatus > 0 {
+				item.HTTPStatus = failure.httpStatus
+			}
+			if failure.updatedAt != "" {
+				item.UpdatedAt = failure.updatedAt
+			}
 		}
 		if item.State == "" {
 			item.State = "UNKNOWN"
@@ -349,8 +434,8 @@ func prefetchAssetStates(events []store.JobEvent) map[string]string {
 		if !strings.HasPrefix(event.Event, "prefetch.") {
 			continue
 		}
-		var raw map[string]any
-		if json.Unmarshal([]byte(event.RawJSON), &raw) != nil {
+		raw, ok := prefetchEventPayload(event.RawJSON)
+		if !ok {
 			continue
 		}
 		key := firstNonEmpty(prefetchStringField(raw, "asset_id"), prefetchStringField(raw, "asset_key"))
@@ -374,6 +459,57 @@ func prefetchAssetStates(events []store.JobEvent) map[string]string {
 		}
 	}
 	return out
+}
+
+type prefetchAssetFailure struct {
+	error       string
+	errorCode   string
+	errorDetail string
+	updatedAt   string
+	httpStatus  int
+	sha256      string
+	sourceURI   string
+}
+
+func prefetchAssetFailures(events []store.JobEvent) map[string]prefetchAssetFailure {
+	out := map[string]prefetchAssetFailure{}
+	// Events are newest first; oldest-to-newest makes the latest terminal
+	// watchdog/failure evidence win for each asset alias.
+	for i := len(events) - 1; i >= 0; i-- {
+		event := events[i]
+		if event.Event != "prefetch.asset_failed" {
+			continue
+		}
+		raw, ok := prefetchEventPayload(event.RawJSON)
+		if !ok {
+			continue
+		}
+		failure := prefetchAssetFailure{
+			error: prefetchStringField(raw, "error"), errorCode: prefetchStringField(raw, "error_code"),
+			errorDetail: prefetchStringField(raw, "error_detail"), updatedAt: prefetchStringField(raw, "timestamp"),
+			sha256: prefetchStringField(raw, "sha256"), sourceURI: prefetchStringField(raw, "source_uri"),
+		}
+		if status, ok := raw["http_status"].(float64); ok {
+			failure.httpStatus = int(status)
+		}
+		for _, key := range []string{prefetchStringField(raw, "asset_id"), prefetchStringField(raw, "asset_key")} {
+			if key = strings.TrimSpace(key); key != "" {
+				out[key] = failure
+			}
+		}
+	}
+	return out
+}
+
+func prefetchEventPayload(rawJSON string) (map[string]any, bool) {
+	var raw map[string]any
+	if json.Unmarshal([]byte(rawJSON), &raw) != nil {
+		return nil, false
+	}
+	if payload, ok := raw["payload"].(map[string]any); ok {
+		return payload, true
+	}
+	return raw, true
 }
 
 func prefetchCounts(items []prefetchAssetView) (ready, queued, downloading, failed, notScheduled int) {

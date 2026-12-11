@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	neturl "net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -59,6 +61,37 @@ func testResolverStore(t *testing.T) *Store {
 	policy.AllowPrivateNetworks = true
 	store.SetSecurityPolicy(policy)
 	return store
+}
+
+func TestResolverRegistry_UnboundedResolutionIsLocalAndRetainsPathChecks(t *testing.T) {
+	store := testResolverStore(t)
+	resolver := &localFileResolver{store: store}
+	registry := NewResolverRegistry(resolver)
+	path := filepath.Join(store.tmpDir, "large-direct-upload.txt")
+	if err := os.MkdirAll(store.tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), int(store.maxBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source, err := registry.ResolveLocalFileWithoutSizeLimit(context.Background(), path)
+	if err != nil {
+		t.Fatalf("ResolveLocalFileWithoutSizeLimit: %v", err)
+	}
+	defer source.Reader.Close()
+	data, err := io.ReadAll(source.Reader)
+	if err != nil || int64(len(data)) != store.maxBytes+1 {
+		t.Fatalf("unbounded source size = %d, err=%v", len(data), err)
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), int(store.maxBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.ResolveByInference(context.Background(), path); err == nil {
+		t.Fatal("bounded local resolution accepted a file above policy size")
+	}
+	if _, err := registry.ResolveLocalFileWithoutSizeLimit(context.Background(), "https://example.test/large.mp4"); err == nil {
+		t.Fatal("unbounded resolution accepted a remote URL")
+	}
 }
 
 func TestPublicDriveDownloadURL_FileLink(t *testing.T) {
@@ -185,8 +218,11 @@ func TestDriveResolver_Open_PublicDriveHTMLWithoutAuth(t *testing.T) {
 func TestDriveResolver_Open_PublicDriveFailsWithAuthAvailable(t *testing.T) {
 	t.Parallel()
 
-	// Public download fails with 403.
+	// An authenticated Drive client must be used directly; public endpoints
+	// should not receive a probe before the OAuth-backed download.
+	publicRequests := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		publicRequests++
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte("Forbidden"))
 	}))
@@ -209,8 +245,6 @@ func TestDriveResolver_Open_PublicDriveFailsWithAuthAvailable(t *testing.T) {
 
 	resolver := &driveResolver{store: store, drive: drive, http: client}
 
-	// When authenticated Drive is available, the resolver should fall back to it
-	// after the public download fails.
 	src, err := resolver.Open(context.Background(), "https://drive.google.com/file/d/public-file-id/view?usp=drive_link")
 	if err != nil {
 		t.Fatalf("Open: expected fallback to authenticated Drive, got error: %v", err)
@@ -219,6 +253,9 @@ func TestDriveResolver_Open_PublicDriveFailsWithAuthAvailable(t *testing.T) {
 
 	if src.SourceType != "drive" {
 		t.Fatalf("SourceType = %q, want drive (authenticated fallback)", src.SourceType)
+	}
+	if publicRequests != 0 {
+		t.Fatalf("public Drive requests = %d, want 0 when OAuth is available", publicRequests)
 	}
 }
 

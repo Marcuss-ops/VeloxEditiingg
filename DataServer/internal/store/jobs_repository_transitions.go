@@ -94,12 +94,13 @@ func (b *baseJobRepository) Fail(ctx context.Context, id, reason string) error {
 		   SET status = 'FAILED',
 		       updated_at = `+p.Placeholder(1)+`,
 		       revision = COALESCE(revision, 0) + 1,
+		       completed_at = `+p.Placeholder(3)+`, error_code = 'JOB_FAILED_GENERIC',
 		       error_message = `+p.Placeholder(2)+`,
 		       failed_at = `+p.Placeholder(3)+`,
 		       failed_by = ''
 		 WHERE job_id = `+p.Placeholder(4)+`
 		   AND `+p.CoalesceStatus()+` NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')`,
-		now, reason, now, id)
+		now, now, reason, now, id)
 	if err != nil {
 		return fmt.Errorf("fail update: %w", err)
 	}
@@ -189,12 +190,13 @@ func (b *baseJobRepository) FailWithCode(ctx context.Context, id, errorCode, rea
 		   SET status = 'FAILED',
 		       updated_at = `+p.Placeholder(1)+`,
 		       revision = COALESCE(revision, 0) + 1,
+		       completed_at = `+p.Placeholder(3)+`, error_code = `+p.Placeholder(4)+`,
 		       error_message = `+p.Placeholder(2)+`,
 		       failed_at = `+p.Placeholder(3)+`,
 		       failed_by = ''
-		 WHERE job_id = `+p.Placeholder(4)+`
+		 WHERE job_id = `+p.Placeholder(5)+`
 		   AND `+p.CoalesceStatus()+` NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')`,
-		now, reason, now, id)
+		now, now, errorCode, reason, now, id)
 	if err != nil {
 		return fmt.Errorf("failwithcode update: %w", err)
 	}
@@ -233,28 +235,35 @@ func (b *baseJobRepository) FailWithCode(ctx context.Context, id, errorCode, rea
 	return nil
 }
 
-// Cancel is the backward-compatible owner cancellation.
 func (b *baseJobRepository) Cancel(ctx context.Context, id, reason string, revision int) error {
-	return b.CancelWithReason(ctx, id, jobs.CancelCommand{
-		Reason: reason,
-		Source: jobs.CancelSourceOwner,
-	}, revision)
+	return b.CancelWithSource(ctx, id, reason, revision, "jobs.writer")
 }
 
-// CancelWithReason persists the reason and source of the cancellation in the
-// same transaction as the status flip, and stamps completed_at. The Producer
-// uses both to stop polling and to decide whether the job can be retried.
+// CancelWithReason is the typed cancellation surface introduced on the local
+// branch. origin/main split the same idea into CancelWithSource; this adapter
+// keeps one implementation: validate the reason, default the source to the
+// owner, delegate.
 func (b *baseJobRepository) CancelWithReason(ctx context.Context, id string, cmd jobs.CancelCommand, revision int) error {
-	if id == "" {
-		return fmt.Errorf("job repository: empty jobID in Cancel")
-	}
 	reason := strings.TrimSpace(cmd.Reason)
 	if reason == "" {
-		return fmt.Errorf("job repository: empty cancel reason")
+		return fmt.Errorf("job repository: empty cancellation reason for %s", id)
 	}
 	source := strings.TrimSpace(cmd.Source)
 	if source == "" {
 		source = jobs.CancelSourceOwner
+	}
+	return b.CancelWithSource(ctx, id, reason, revision, source)
+}
+
+// CancelWithSource records the caller that initiated a terminal cancellation.
+// The ordinary Writer contract keeps its historical signature and records a
+// stable default source; API adapters can use this richer store method.
+func (b *baseJobRepository) CancelWithSource(ctx context.Context, id, reason string, revision int, source string) error {
+	if id == "" {
+		return fmt.Errorf("job repository: empty jobID in Cancel")
+	}
+	if strings.TrimSpace(source) == "" {
+		source = "jobs.writer"
 	}
 	p := b.dialect
 	now := nowStrISO()
@@ -277,6 +286,12 @@ func (b *baseJobRepository) CancelWithReason(ctx context.Context, id string, cmd
 	}
 	switch current {
 	case "CANCELLED":
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET completed_at=COALESCE(NULLIF(completed_at,''),?),
+			cancel_reason=COALESCE(NULLIF(cancel_reason,''),?), cancel_source=COALESCE(NULLIF(cancel_source,''),?),
+			error_code=COALESCE(NULLIF(error_code,''),'JOB_CANCELLED'), error_message=COALESCE(NULLIF(error_message,''),?)
+			WHERE job_id=?`, now, reason, source, reason, id); err != nil {
+			return fmt.Errorf("cancel metadata on idempotent retry: %w", err)
+		}
 		// Re-run the child-task convergence on an idempotent retry. A
 		// cancellation request may have committed the parent row before a
 		// worker stopped renewing its lease; returning immediately here would
@@ -296,18 +311,6 @@ func (b *baseJobRepository) CancelWithReason(ctx context.Context, id string, cmd
 			 WHERE job_id=? AND status NOT IN ('SUCCEEDED','FAILED','CANCELLED','TIMED_OUT')`, now, now, id); err != nil {
 			return fmt.Errorf("cancel task attempts on idempotent retry: %w", err)
 		}
-		// Backfill the provenance on rows cancelled before the columns
-		// existed, and stamp completed_at so the Producer can stop now.
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE jobs
-			   SET cancel_reason = CASE WHEN COALESCE(cancel_reason,'') = '' THEN ? ELSE cancel_reason END,
-			       cancel_source = CASE WHEN COALESCE(cancel_source,'') = '' THEN ? ELSE cancel_source END,
-			       cancelled_at = CASE WHEN COALESCE(cancelled_at,'') = '' THEN ? ELSE cancelled_at END,
-			       completed_at = CASE WHEN COALESCE(completed_at,'') = '' THEN ? ELSE completed_at END,
-			       updated_at = ?
-			 WHERE job_id = ?`, reason, source, now, now, now, id); err != nil {
-			return fmt.Errorf("cancel metadata on idempotent retry: %w", err)
-		}
 		return tx.Commit()
 	case "SUCCEEDED", "FAILED":
 		return fmt.Errorf("cancel %s: cannot cancel terminal job (%s)", id, current)
@@ -319,32 +322,30 @@ func (b *baseJobRepository) CancelWithReason(ctx context.Context, id string, cmd
 			`UPDATE jobs
 			   SET status = 'CANCELLED',
 			       updated_at = `+p.Placeholder(1)+`,
+			       completed_at = `+p.Placeholder(1)+`,
+			       error_code = 'JOB_CANCELLED', error_message = `+p.Placeholder(2)+`,
+			       cancel_reason = `+p.Placeholder(2)+`, cancel_source = `+p.Placeholder(3)+`,
 			       revision = COALESCE(revision, 0) + 1,
 			       claimed_at = '',
-			       assigned_at = '',
-			       cancel_reason = `+p.Placeholder(2)+`,
-			       cancel_source = `+p.Placeholder(3)+`,
-			       cancelled_at = `+p.Placeholder(4)+`,
-			       completed_at = COALESCE(NULLIF(completed_at, ''), `+p.Placeholder(5)+`)
-			 WHERE job_id = `+p.Placeholder(6)+`
+			       assigned_at = ''
+			 WHERE job_id = `+p.Placeholder(4)+`
 			   AND `+p.CoalesceStatus()+` NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
-			   AND COALESCE(revision, 0) = `+p.Placeholder(7),
-			now, reason, source, now, now, id, revision)
+			   AND COALESCE(revision, 0) = `+p.Placeholder(5),
+			now, now, reason, reason, source, id, revision)
 	} else {
 		res, err = tx.ExecContext(ctx,
 			`UPDATE jobs
 			   SET status = 'CANCELLED',
 			       updated_at = `+p.Placeholder(1)+`,
+			       completed_at = `+p.Placeholder(1)+`,
+			       error_code = 'JOB_CANCELLED', error_message = `+p.Placeholder(2)+`,
+			       cancel_reason = `+p.Placeholder(2)+`, cancel_source = `+p.Placeholder(3)+`,
 			       revision = COALESCE(revision, 0) + 1,
 			       claimed_at = '',
-			       assigned_at = '',
-			       cancel_reason = `+p.Placeholder(2)+`,
-			       cancel_source = `+p.Placeholder(3)+`,
-			       cancelled_at = `+p.Placeholder(4)+`,
-			       completed_at = COALESCE(NULLIF(completed_at, ''), `+p.Placeholder(5)+`)
-			 WHERE job_id = `+p.Placeholder(6)+`
+			       assigned_at = ''
+			 WHERE job_id = `+p.Placeholder(4)+`
 			   AND `+p.CoalesceStatus()+` NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')`,
-			now, reason, source, now, now, id)
+			now, now, reason, reason, source, id)
 	}
 	if err != nil {
 		return fmt.Errorf("cancel update: %w", err)
@@ -382,10 +383,7 @@ func (b *baseJobRepository) CancelWithReason(ctx context.Context, id string, cmd
 	if err := p.InsertHistoryTx(ctx, tx, id, "CANCELLED", "" /* workerID */, "Cancelled: "+reason); err != nil {
 		return fmt.Errorf("cancel history: %w", err)
 	}
-	if err := p.InsertEventTx(ctx, tx, id, "job_cancelled", map[string]interface{}{
-		"reason": reason,
-		"source": source,
-	}); err != nil {
+	if err := p.InsertEventTx(ctx, tx, id, "job_cancelled", map[string]interface{}{"reason": reason, "source": source}); err != nil {
 		return fmt.Errorf("cancel event: %w", err)
 	}
 	// Stop local deliveries that have not created a remote object yet. A

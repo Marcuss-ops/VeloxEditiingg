@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPhase6_ArtifactContractJobPromotesFromRunning(t *testing.T) {
@@ -12,6 +13,15 @@ func TestPhase6_ArtifactContractJobPromotesFromRunning(t *testing.T) {
 	fence := validFence("task-artifact-gate", "attempt-artifact-gate")
 	jobID := "job-artifact-gate"
 	seedCompleteUploadFixture(t, db, "up-artifact-gate", "art-artifact-gate", jobID, strings.Repeat("a", 64))
+	// A previous failed upload leaves a DECLARED attempt_commit with no
+	// ready outputs. It must not block the durable, verified retry below.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec(`INSERT INTO task_attempts(id,task_id,attempt_number,worker_id,lease_id,status,created_at,updated_at) VALUES('attempt-artifact-gate-old','task-artifact-gate',0,'worker-task-artifact-gate','lease-attempt-artifact-gate-old','FAILED',?,?)`, now, now); err != nil {
+		t.Fatalf("seed prior failed attempt: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO attempt_commits(commit_id,task_id,attempt_id,job_id,worker_id,lease_id,task_revision,status,required_output_count,ready_output_count,commit_token_hash,commit_deadline_at,last_progress_at,created_at,updated_at) VALUES('commit-artifact-gate-old','task-artifact-gate','attempt-artifact-gate-old',?,'worker-task-artifact-gate','lease-attempt-artifact-gate-old',1,'DECLARED',1,0,'old-token-hash',?,?,?,?)`, jobID, now, now, now, now); err != nil {
+		t.Fatalf("seed prior incomplete attempt commit: %v", err)
+	}
 
 	if _, err := c.DeclareOutputs(context.Background(), DeclareOutputsCommand{
 		Fence: fence, JobID: jobID, OutputManifests: validManifests(),

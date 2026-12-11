@@ -124,6 +124,7 @@ func (w *Worker) capabilityReport(hostname string) controltransport.CapabilityRe
 		controltransport.CapabilityTaskCommitAckV1,
 		controltransport.CapabilityCanonicalPayloadV2,
 		controltransport.CapabilityFutureAssetPrefetchV1,
+		controltransport.CapabilityAssetPrewarmV1,
 		controltransport.CapabilityArtifactProgressiveUploadV1,
 	}
 	if w.clipCache != nil {

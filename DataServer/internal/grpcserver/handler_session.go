@@ -243,9 +243,6 @@ func (s *workerSession) setCapacityCooldown(until time.Time) {
 	s.capacityCooldownUntilUnixNano.Store(until.UnixNano())
 }
 
-// clearCapacityCooldown releases the reject/reoffer gate. A capacity_full
-// rejection is only authoritative until the condition that produced it
-// changes; a terminal TaskResult is that change.
 func (s *workerSession) clearCapacityCooldown() {
 	if s == nil {
 		return

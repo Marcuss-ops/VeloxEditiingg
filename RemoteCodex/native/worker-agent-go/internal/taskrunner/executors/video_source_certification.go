@@ -106,7 +106,7 @@ func (e *videoSourceCertificationExecutor) Execute(ctx context.Context, execCtx 
 	asset.SHA256 = source.SHA256
 	certificate, err := sourceCertificateFromProbe(probe, asset, request.OutputProfileID, request.OutputProfileRevision, e.inspector.profile)
 	if err != nil {
-		return fail(contract.VideoSourceCertificationIncompatibleErrorCode, sourceCertificationDiagnosis(spec.JobID, asset, request.OutputProfileID, err))
+		return fail(contract.VideoSourceCertificationIncompatibleErrorCode, sourceCertificationDiagnosis(spec.JobID, asset, request.OutputProfileID, request.SegmentIDs, err))
 	}
 	chunks, err := e.inspector.certifySourceChunks(ctx, source.Path, source.SHA256, source.Size, probe, source.SourceChunks)
 	if err != nil {
@@ -136,17 +136,22 @@ func (e *videoSourceCertificationExecutor) Execute(ctx context.Context, execCtx 
 // operator-actionable error. The task result is surfaced by the Master to the
 // job submitter, so it must identify the exact immutable input and say what
 // must change before retrying.
-func sourceCertificationDiagnosis(jobID string, asset contract.AssetRefV2, profileID string, cause error) error {
-	var job, locator string
+func sourceCertificationDiagnosis(jobID string, asset contract.AssetRefV2, profileID string, segmentIDs []string, cause error) error {
+	var job, locator, segments string
 	if jobID != "" {
 		job = fmt.Sprintf(" job_id=%q", jobID)
 	}
 	if asset.DriveFileID != "" {
 		locator = fmt.Sprintf("\nSource location: Drive file ID %q (https://drive.google.com/file/d/%s/view)", asset.DriveFileID, asset.DriveFileID)
 	}
+	if len(segmentIDs) > 0 {
+		segments = fmt.Sprintf("\nAffected timeline segments: %q", segmentIDs)
+	} else {
+		segments = "\nAffected timeline segments: unavailable in source certification request"
+	}
 	return fmt.Errorf(
-		"SOURCE_CERTIFICATION_INCOMPATIBLE: Velox stopped this job before video assembly because one source clip cannot be used by the packet-copy renderer.%s\nSource: asset_id=%q%s\nSource identity: sha256=%q, size_bytes=%d\nRequired profile: %q\nObserved vs required: %v\n\nWhat this means: the source is readable video, but its encoded H.264 stream configuration does not match the canonical profile required for packet copy. In particular, codec extradata must match exactly; packet copy cannot convert it while assembling the final video. This is an input-media compatibility failure, not a worker outage or an audio, subtitle, or timeline failure.\n\nHow to fix it:\n1. Open the exact Drive file identified above (or locate asset_id in the submitted plan if no Drive file ID is shown).\n2. Replace or re-encode that source using the Velox canonical video profile, preserving the intended visual content. A container remux or renaming the file does not change H.264 extradata and will not fix this mismatch.\n3. Upload the corrected file as a new/replaced source so its content SHA-256 changes; do not reuse a cached or immutable reference to the old bytes.\n4. Run source certification/preflight again and submit a new job only after that exact source passes.\n\nDo not retry this job with the unchanged file, disable source certification, or ask the final assembler to transcode it: those actions cannot make this source packet-copy compatible.",
-		job, asset.AssetID, locator, asset.SHA256, asset.SizeBytes, profileID, cause,
+		"SOURCE_CERTIFICATION_INCOMPATIBLE: Velox stopped this job before video assembly; no encoding or re-encoding was attempted.%s%s\nSource: asset_id=%q, kind=%q%s\nSource identity: sha256=%q, size_bytes=%d\nRequired profile: %q\nObserved vs required H.264 signature (codec/profile/level/dimensions/pixel format/avcC): %v\n\nThe source bytes do not satisfy the packet-copy profile. The Master and worker must refuse this plan; neither should transcode it. Replace the source upstream with bytes already matching the required profile, publish the new SHA-256, and rerun source certification before submitting assembly. Do not retry with this SHA or disable certification.",
+		job, segments, asset.AssetID, asset.Kind, locator, asset.SHA256, asset.SizeBytes, profileID, cause,
 	)
 }
 

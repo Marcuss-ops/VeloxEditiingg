@@ -71,6 +71,7 @@ type MasterToWorkerEnvelope struct {
 	//	*MasterToWorkerEnvelope_TaskResultAck
 	//	*MasterToWorkerEnvelope_FutureAssetPlan
 	//	*MasterToWorkerEnvelope_CancelPrefetch
+	//	*MasterToWorkerEnvelope_AssetPrewarm
 	Msg           isMasterToWorkerEnvelope_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -290,6 +291,15 @@ func (x *MasterToWorkerEnvelope) GetCancelPrefetch() *CancelPrefetch {
 	return nil
 }
 
+func (x *MasterToWorkerEnvelope) GetAssetPrewarm() *AssetPrewarm {
+	if x != nil {
+		if x, ok := x.Msg.(*MasterToWorkerEnvelope_AssetPrewarm); ok {
+			return x.AssetPrewarm
+		}
+	}
+	return nil
+}
+
 type isMasterToWorkerEnvelope_Msg interface {
 	isMasterToWorkerEnvelope_Msg()
 }
@@ -372,6 +382,13 @@ type MasterToWorkerEnvelope_CancelPrefetch struct {
 	CancelPrefetch *CancelPrefetch `protobuf:"bytes,37,opt,name=cancel_prefetch,json=cancelPrefetch,proto3,oneof"`
 }
 
+type MasterToWorkerEnvelope_AssetPrewarm struct {
+	// Cache-only warming request. Unlike FutureAssetPlan this is additive:
+	// workers resolve each asset into the canonical CAS without reconciling
+	// or replacing any job's prefetch schedule.
+	AssetPrewarm *AssetPrewarm `protobuf:"bytes,40,opt,name=asset_prewarm,json=assetPrewarm,proto3,oneof"`
+}
+
 func (*MasterToWorkerEnvelope_HelloAck) isMasterToWorkerEnvelope_Msg() {}
 
 func (*MasterToWorkerEnvelope_TaskOffer) isMasterToWorkerEnvelope_Msg() {}
@@ -401,6 +418,8 @@ func (*MasterToWorkerEnvelope_TaskResultAck) isMasterToWorkerEnvelope_Msg() {}
 func (*MasterToWorkerEnvelope_FutureAssetPlan) isMasterToWorkerEnvelope_Msg() {}
 
 func (*MasterToWorkerEnvelope_CancelPrefetch) isMasterToWorkerEnvelope_Msg() {}
+
+func (*MasterToWorkerEnvelope_AssetPrewarm) isMasterToWorkerEnvelope_Msg() {}
 
 type HelloAck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1392,11 +1411,159 @@ func (x *CancelPrefetch) GetReason() string {
 	return ""
 }
 
+type AssetPrewarm struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Assets        []*AssetPrewarmItem    `protobuf:"bytes,2,rep,name=assets,proto3" json:"assets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssetPrewarm) Reset() {
+	*x = AssetPrewarm{}
+	mi := &file_velox_control_master_to_worker_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssetPrewarm) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssetPrewarm) ProtoMessage() {}
+
+func (x *AssetPrewarm) ProtoReflect() protoreflect.Message {
+	mi := &file_velox_control_master_to_worker_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssetPrewarm.ProtoReflect.Descriptor instead.
+func (*AssetPrewarm) Descriptor() ([]byte, []int) {
+	return file_velox_control_master_to_worker_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *AssetPrewarm) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *AssetPrewarm) GetAssets() []*AssetPrewarmItem {
+	if x != nil {
+		return x.Assets
+	}
+	return nil
+}
+
+type AssetPrewarmItem struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Sha256      string                 `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	DriveFileId string                 `protobuf:"bytes,2,opt,name=drive_file_id,json=driveFileId,proto3" json:"drive_file_id,omitempty"`
+	SizeBytes   int64                  `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	Kind        string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	MimeType    string                 `protobuf:"bytes,5,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
+	// Optional signed locator for ObjectStore or another worker-direct source.
+	SourceUri string `protobuf:"bytes,6,opt,name=source_uri,json=sourceUri,proto3" json:"source_uri,omitempty"`
+	// Optional canonical source-certification request. When present, the
+	// worker resolves the same verified cache entry and runs the existing
+	// video.source.certify.v1 executor before returning its certificate.
+	CertificationRequestJson string `protobuf:"bytes,7,opt,name=certification_request_json,json=certificationRequestJson,proto3" json:"certification_request_json,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *AssetPrewarmItem) Reset() {
+	*x = AssetPrewarmItem{}
+	mi := &file_velox_control_master_to_worker_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssetPrewarmItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssetPrewarmItem) ProtoMessage() {}
+
+func (x *AssetPrewarmItem) ProtoReflect() protoreflect.Message {
+	mi := &file_velox_control_master_to_worker_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssetPrewarmItem.ProtoReflect.Descriptor instead.
+func (*AssetPrewarmItem) Descriptor() ([]byte, []int) {
+	return file_velox_control_master_to_worker_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *AssetPrewarmItem) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *AssetPrewarmItem) GetDriveFileId() string {
+	if x != nil {
+		return x.DriveFileId
+	}
+	return ""
+}
+
+func (x *AssetPrewarmItem) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *AssetPrewarmItem) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *AssetPrewarmItem) GetMimeType() string {
+	if x != nil {
+		return x.MimeType
+	}
+	return ""
+}
+
+func (x *AssetPrewarmItem) GetSourceUri() string {
+	if x != nil {
+		return x.SourceUri
+	}
+	return ""
+}
+
+func (x *AssetPrewarmItem) GetCertificationRequestJson() string {
+	if x != nil {
+		return x.CertificationRequestJson
+	}
+	return ""
+}
+
 var File_velox_control_master_to_worker_proto protoreflect.FileDescriptor
 
 const file_velox_control_master_to_worker_proto_rawDesc = "" +
 	"\n" +
-	"$velox/control/master_to_worker.proto\x12\rvelox.control\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\"velox/control/control_common.proto\"\xaa\n" +
+	"$velox/control/master_to_worker.proto\x12\rvelox.control\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\"velox/control/control_common.proto\"\xee\n" +
 	"\n" +
 	"\x16MasterToWorkerEnvelope\x12\x1d\n" +
 	"\n" +
@@ -1423,7 +1590,8 @@ const file_velox_control_master_to_worker_proto_rawDesc = "" +
 	"\x0ftask_commit_ack\x18! \x01(\v2\x1c.velox.control.TaskCommitAckH\x00R\rtaskCommitAck\x12F\n" +
 	"\x0ftask_result_ack\x18# \x01(\v2\x1c.velox.control.TaskResultAckH\x00R\rtaskResultAck\x12L\n" +
 	"\x11future_asset_plan\x18$ \x01(\v2\x1e.velox.control.FutureAssetPlanH\x00R\x0ffutureAssetPlan\x12H\n" +
-	"\x0fcancel_prefetch\x18% \x01(\v2\x1d.velox.control.CancelPrefetchH\x00R\x0ecancelPrefetchB\x05\n" +
+	"\x0fcancel_prefetch\x18% \x01(\v2\x1d.velox.control.CancelPrefetchH\x00R\x0ecancelPrefetch\x12B\n" +
+	"\rasset_prewarm\x18( \x01(\v2\x1b.velox.control.AssetPrewarmH\x00R\fassetPrewarmB\x05\n" +
 	"\x03msgJ\x04\b\x15\x10\x16J\x04\b\x16\x10\x17J\x04\b\x17\x10\x18J\x04\b\"\x10#\"\n" +
 	"\n" +
 	"\bHelloAck\"\x9f\x04\n" +
@@ -1508,7 +1676,21 @@ const file_velox_control_master_to_worker_proto_rawDesc = "" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12%\n" +
 	"\x0ereservation_id\x18\x02 \x01(\tR\rreservationId\x12!\n" +
 	"\fplan_version\x18\x03 \x01(\x04R\vplanVersion\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reasonB\"Z velox-shared/controltransport/pbb\x06proto3"
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"f\n" +
+	"\fAssetPrewarm\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x127\n" +
+	"\x06assets\x18\x02 \x03(\v2\x1f.velox.control.AssetPrewarmItemR\x06assets\"\xfb\x01\n" +
+	"\x10AssetPrewarmItem\x12\x16\n" +
+	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12\"\n" +
+	"\rdrive_file_id\x18\x02 \x01(\tR\vdriveFileId\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x03 \x01(\x03R\tsizeBytes\x12\x12\n" +
+	"\x04kind\x18\x04 \x01(\tR\x04kind\x12\x1b\n" +
+	"\tmime_type\x18\x05 \x01(\tR\bmimeType\x12\x1d\n" +
+	"\n" +
+	"source_uri\x18\x06 \x01(\tR\tsourceUri\x12<\n" +
+	"\x1acertification_request_json\x18\a \x01(\tR\x18certificationRequestJsonB\"Z velox-shared/controltransport/pbb\x06proto3"
 
 var (
 	file_velox_control_master_to_worker_proto_rawDescOnce sync.Once
@@ -1522,7 +1704,7 @@ func file_velox_control_master_to_worker_proto_rawDescGZIP() []byte {
 	return file_velox_control_master_to_worker_proto_rawDescData
 }
 
-var file_velox_control_master_to_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_velox_control_master_to_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_velox_control_master_to_worker_proto_goTypes = []any{
 	(*MasterToWorkerEnvelope)(nil),  // 0: velox.control.MasterToWorkerEnvelope
 	(*HelloAck)(nil),                // 1: velox.control.HelloAck
@@ -1539,15 +1721,17 @@ var file_velox_control_master_to_worker_proto_goTypes = []any{
 	(*PrefetchAsset)(nil),           // 12: velox.control.PrefetchAsset
 	(*ProtectedFutureAsset)(nil),    // 13: velox.control.ProtectedFutureAsset
 	(*CancelPrefetch)(nil),          // 14: velox.control.CancelPrefetch
-	(*timestamppb.Timestamp)(nil),   // 15: google.protobuf.Timestamp
-	(*ArtifactEarlyUploadPlan)(nil), // 16: velox.control.ArtifactEarlyUploadPlan
-	(*ArtifactUploadPlan)(nil),      // 17: velox.control.ArtifactUploadPlan
-	(*TaskCommitAck)(nil),           // 18: velox.control.TaskCommitAck
-	(*TaskResultAck)(nil),           // 19: velox.control.TaskResultAck
-	(*structpb.Struct)(nil),         // 20: google.protobuf.Struct
+	(*AssetPrewarm)(nil),            // 15: velox.control.AssetPrewarm
+	(*AssetPrewarmItem)(nil),        // 16: velox.control.AssetPrewarmItem
+	(*timestamppb.Timestamp)(nil),   // 17: google.protobuf.Timestamp
+	(*ArtifactEarlyUploadPlan)(nil), // 18: velox.control.ArtifactEarlyUploadPlan
+	(*ArtifactUploadPlan)(nil),      // 19: velox.control.ArtifactUploadPlan
+	(*TaskCommitAck)(nil),           // 20: velox.control.TaskCommitAck
+	(*TaskResultAck)(nil),           // 21: velox.control.TaskResultAck
+	(*structpb.Struct)(nil),         // 22: google.protobuf.Struct
 }
 var file_velox_control_master_to_worker_proto_depIdxs = []int32{
-	15, // 0: velox.control.MasterToWorkerEnvelope.sent_at:type_name -> google.protobuf.Timestamp
+	17, // 0: velox.control.MasterToWorkerEnvelope.sent_at:type_name -> google.protobuf.Timestamp
 	1,  // 1: velox.control.MasterToWorkerEnvelope.hello_ack:type_name -> velox.control.HelloAck
 	2,  // 2: velox.control.MasterToWorkerEnvelope.task_offer:type_name -> velox.control.TaskOffer
 	3,  // 3: velox.control.MasterToWorkerEnvelope.task_lease_granted:type_name -> velox.control.TaskLeaseGranted
@@ -1557,30 +1741,32 @@ var file_velox_control_master_to_worker_proto_depIdxs = []int32{
 	7,  // 7: velox.control.MasterToWorkerEnvelope.configuration_update:type_name -> velox.control.ConfigurationUpdate
 	8,  // 8: velox.control.MasterToWorkerEnvelope.lease_revoked:type_name -> velox.control.LeaseRevoked
 	9,  // 9: velox.control.MasterToWorkerEnvelope.ping:type_name -> velox.control.Ping
-	16, // 10: velox.control.MasterToWorkerEnvelope.artifact_early_upload_plan:type_name -> velox.control.ArtifactEarlyUploadPlan
-	17, // 11: velox.control.MasterToWorkerEnvelope.artifact_upload_plan:type_name -> velox.control.ArtifactUploadPlan
-	18, // 12: velox.control.MasterToWorkerEnvelope.task_commit_ack:type_name -> velox.control.TaskCommitAck
-	19, // 13: velox.control.MasterToWorkerEnvelope.task_result_ack:type_name -> velox.control.TaskResultAck
+	18, // 10: velox.control.MasterToWorkerEnvelope.artifact_early_upload_plan:type_name -> velox.control.ArtifactEarlyUploadPlan
+	19, // 11: velox.control.MasterToWorkerEnvelope.artifact_upload_plan:type_name -> velox.control.ArtifactUploadPlan
+	20, // 12: velox.control.MasterToWorkerEnvelope.task_commit_ack:type_name -> velox.control.TaskCommitAck
+	21, // 13: velox.control.MasterToWorkerEnvelope.task_result_ack:type_name -> velox.control.TaskResultAck
 	10, // 14: velox.control.MasterToWorkerEnvelope.future_asset_plan:type_name -> velox.control.FutureAssetPlan
 	14, // 15: velox.control.MasterToWorkerEnvelope.cancel_prefetch:type_name -> velox.control.CancelPrefetch
-	20, // 16: velox.control.TaskOffer.task_spec:type_name -> google.protobuf.Struct
-	15, // 17: velox.control.TaskOffer.lease_deadline:type_name -> google.protobuf.Timestamp
-	20, // 18: velox.control.TaskOffer.requirements:type_name -> google.protobuf.Struct
-	20, // 19: velox.control.TaskOffer.output_contract:type_name -> google.protobuf.Struct
-	15, // 20: velox.control.Command.timestamp:type_name -> google.protobuf.Timestamp
-	20, // 21: velox.control.Command.params:type_name -> google.protobuf.Struct
-	20, // 22: velox.control.ConfigurationUpdate.configuration:type_name -> google.protobuf.Struct
-	15, // 23: velox.control.FutureAssetPlan.generated_at:type_name -> google.protobuf.Timestamp
-	15, // 24: velox.control.FutureAssetPlan.expires_at:type_name -> google.protobuf.Timestamp
-	11, // 25: velox.control.FutureAssetPlan.prefetch_jobs:type_name -> velox.control.PrefetchJob
-	13, // 26: velox.control.FutureAssetPlan.protect_assets:type_name -> velox.control.ProtectedFutureAsset
-	11, // 27: velox.control.FutureAssetPlan.deferred_prefetch_jobs:type_name -> velox.control.PrefetchJob
-	12, // 28: velox.control.PrefetchJob.assets:type_name -> velox.control.PrefetchAsset
-	29, // [29:29] is the sub-list for method output_type
-	29, // [29:29] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	15, // 16: velox.control.MasterToWorkerEnvelope.asset_prewarm:type_name -> velox.control.AssetPrewarm
+	22, // 17: velox.control.TaskOffer.task_spec:type_name -> google.protobuf.Struct
+	17, // 18: velox.control.TaskOffer.lease_deadline:type_name -> google.protobuf.Timestamp
+	22, // 19: velox.control.TaskOffer.requirements:type_name -> google.protobuf.Struct
+	22, // 20: velox.control.TaskOffer.output_contract:type_name -> google.protobuf.Struct
+	17, // 21: velox.control.Command.timestamp:type_name -> google.protobuf.Timestamp
+	22, // 22: velox.control.Command.params:type_name -> google.protobuf.Struct
+	22, // 23: velox.control.ConfigurationUpdate.configuration:type_name -> google.protobuf.Struct
+	17, // 24: velox.control.FutureAssetPlan.generated_at:type_name -> google.protobuf.Timestamp
+	17, // 25: velox.control.FutureAssetPlan.expires_at:type_name -> google.protobuf.Timestamp
+	11, // 26: velox.control.FutureAssetPlan.prefetch_jobs:type_name -> velox.control.PrefetchJob
+	13, // 27: velox.control.FutureAssetPlan.protect_assets:type_name -> velox.control.ProtectedFutureAsset
+	11, // 28: velox.control.FutureAssetPlan.deferred_prefetch_jobs:type_name -> velox.control.PrefetchJob
+	12, // 29: velox.control.PrefetchJob.assets:type_name -> velox.control.PrefetchAsset
+	16, // 30: velox.control.AssetPrewarm.assets:type_name -> velox.control.AssetPrewarmItem
+	31, // [31:31] is the sub-list for method output_type
+	31, // [31:31] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_velox_control_master_to_worker_proto_init() }
@@ -1605,6 +1791,7 @@ func file_velox_control_master_to_worker_proto_init() {
 		(*MasterToWorkerEnvelope_TaskResultAck)(nil),
 		(*MasterToWorkerEnvelope_FutureAssetPlan)(nil),
 		(*MasterToWorkerEnvelope_CancelPrefetch)(nil),
+		(*MasterToWorkerEnvelope_AssetPrewarm)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1612,7 +1799,7 @@ func file_velox_control_master_to_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_velox_control_master_to_worker_proto_rawDesc), len(file_velox_control_master_to_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

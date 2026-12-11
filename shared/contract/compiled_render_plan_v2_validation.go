@@ -390,8 +390,9 @@ func validateSegment(violations *CompiledRenderPlanV2ValidationErrors, path stri
 		if !deferredDriveVideo && segment.SHA256 != asset.SHA256 {
 			violations.add(path+".sha256", "asset_hash_mismatch", asset.SHA256, segment.SHA256)
 		}
-		if sourceEnd, ok := nonNegativeSum(segment.SourceInUS, segment.SourceDurationUS); !ok || sourceEnd > asset.DurationUS {
-			violations.add(path, "source_range_out_of_bounds", fmt.Sprintf("source_in_us + source_duration_us <= %d", asset.DurationUS), fmt.Sprintf("%d + %d", segment.SourceInUS, segment.SourceDurationUS))
+		sourceDurationBound := assetSourceDurationUpperBoundUS(asset)
+		if sourceEnd, ok := nonNegativeSum(segment.SourceInUS, segment.SourceDurationUS); !ok || sourceEnd > sourceDurationBound {
+			violations.add(path, "source_range_out_of_bounds", fmt.Sprintf("source_in_us + source_duration_us <= %d", sourceDurationBound), fmt.Sprintf("%d + %d", segment.SourceInUS, segment.SourceDurationUS))
 		}
 	}
 	if segment.TimelineStartFrame < 0 {
@@ -411,6 +412,43 @@ func validateSegment(violations *CompiledRenderPlanV2ValidationErrors, path stri
 	} else if totalFramesOK && endFrame > totalFrames {
 		violations.add(path, "timeline_out_of_bounds", fmt.Sprintf("timeline end <= %d frames", totalFrames), fmt.Sprint(endFrame))
 	}
+}
+
+// assetSourceDurationUpperBoundUS preserves the exact frame boundary for a
+// certified CFR source. DurationUS is stored as floor(frame_count / fps),
+// while segment windows may be rounded up to the next integer microsecond.
+// Permit that representation-only microsecond only when the source
+// certificate proves the frame count and rational frame rate. Uncertified
+// assets retain the strict integer duration bound.
+func assetSourceDurationUpperBoundUS(asset AssetRefV2) int64 {
+	certificate := asset.SourceCertificate
+	if certificate == nil || certificate.Validate() != nil || asset.Kind != "video" ||
+		certificate.SHA256 != asset.SHA256 || certificate.SizeBytes != asset.SizeBytes ||
+		certificate.DurationUS != asset.DurationUS || certificate.Evidence.FrameCount != asset.FrameCount {
+		return asset.DurationUS
+	}
+	frameRateNum := certificate.Evidence.FPSNum
+	frameRateDen := certificate.Evidence.FPSDen
+	if frameRateNum <= 0 || frameRateDen <= 0 {
+		return asset.DurationUS
+	}
+
+	numerator := new(big.Int).Mul(big.NewInt(certificate.Evidence.FrameCount), big.NewInt(int64(frameRateDen)))
+	numerator.Mul(numerator, big.NewInt(1_000_000))
+	denominator := big.NewInt(int64(frameRateNum))
+	quotient, remainder := new(big.Int), new(big.Int)
+	quotient.QuoRem(numerator, denominator, remainder)
+	if remainder.Sign() != 0 {
+		quotient.Add(quotient, big.NewInt(1))
+	}
+	if !quotient.IsInt64() {
+		return asset.DurationUS
+	}
+	upperBound := quotient.Int64()
+	if upperBound < asset.DurationUS || upperBound-asset.DurationUS > 1 {
+		return asset.DurationUS
+	}
+	return upperBound
 }
 
 func validateStockPoolSlot(violations *CompiledRenderPlanV2ValidationErrors, path string, segment VideoSegmentV2, totalFrames int64, totalFramesOK bool, segmentIDs map[string]struct{}) {

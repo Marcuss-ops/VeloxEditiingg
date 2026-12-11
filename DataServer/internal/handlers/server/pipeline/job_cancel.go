@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -62,10 +63,15 @@ func (h *Handlers) CancelSubmittedJob() gin.HandlerFunc {
 			c.JSON(http.StatusOK, gin.H{"ok": true, "job_id": jobID, "status": string(current.Status), "terminal": true, "status_url": "/api/v1/jobs/" + jobID})
 			return
 		}
-		if err := h.jobs.Writer.CancelWithReason(c.Request.Context(), jobID, jobs.CancelCommand{
-			Reason: "cancelled by job owner",
-			Source: jobs.CancelSourceOwner,
-		}, -1); err != nil {
+		var cancelErr error
+		if sourced, ok := h.jobs.Writer.(interface {
+			CancelWithSource(context.Context, string, string, int, string) error
+		}); ok {
+			cancelErr = sourced.CancelWithSource(c.Request.Context(), jobID, "cancelled by job owner", -1, "m2m_api")
+		} else {
+			cancelErr = h.jobs.Writer.Cancel(c.Request.Context(), jobID, "cancelled by job owner", -1)
+		}
+		if cancelErr != nil {
 			// The render may have completed between the status read and cancel
 			// CAS. Re-read the authority and return that terminal outcome so the
 			// caller can reconcile a successful artifact instead of guessing.
