@@ -173,10 +173,13 @@ CREATE TABLE task_attempt_metrics (
 -- also provide the pre-146 jobs table that migration 146 extends (plain
 -- ADD COLUMN + index). The production chain creates this table in 001 and
 -- ALTERs it through 145; the fixture mirrors a compatible shape so 146
--- applies exactly as it would on a real upgraded database.
+-- applies exactly as it would on a real upgraded database. Migration 191
+-- backfills cancelled_at from completed_at, so include that production
+-- column in this sparse legacy shape as well.
 CREATE TABLE jobs (
   job_id     TEXT PRIMARY KEY,
   status     TEXT,
+  completed_at TEXT,
   created_at TEXT,
   updated_at TEXT
 );
@@ -362,4 +365,13 @@ CREATE TABLE worker_runtime_snapshots (
 	err = migrated.DB().QueryRow(`SELECT version FROM schema_migrations WHERE version = 154`).Scan(&migrationVersion)
 	require.NoError(t, err)
 	require.Equal(t, 154, migrationVersion)
+
+	// Migration 191 adds the cancellation timestamp to existing job schemas
+	// and backfills terminal cancellation rows from their completion time.
+	err = migrated.DB().QueryRow(`SELECT version FROM schema_migrations WHERE version = 191`).Scan(&migrationVersion)
+	require.NoError(t, err)
+	require.Equal(t, 191, migrationVersion)
+	rows, err := migrated.DB().Query(`SELECT cancelled_at FROM jobs LIMIT 0`)
+	require.NoError(t, err, "upgraded jobs table missing cancelled_at from migration 191")
+	require.NoError(t, rows.Close())
 }

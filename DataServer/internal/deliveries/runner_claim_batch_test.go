@@ -2,6 +2,7 @@ package deliveries
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync/atomic"
@@ -14,8 +15,7 @@ import (
 )
 
 // fastDriveTestProvider is a monolithic "drive" provider that succeeds
-// immediately, so a tick can drain a burst without touching the real
-// Drive adapter or the credential vault.
+// immediately, without touching the real Drive adapter or credential vault.
 type fastDriveTestProvider struct {
 	delivered int32
 }
@@ -107,11 +107,10 @@ func seedDriveDeliveryTriple(t *testing.T, db *store.SQLiteStore, destID, artifa
 }
 
 // TestTick_ClaimBatchExceedsConcurrency_AbsorbsBurst proves the amended
-// P0-02 contract: ClaimBatch may exceed Concurrency because a queued lease
-// is renewed while waiting on the semaphore. Six PENDING deliveries are
-// claimed in one tick (ClaimBatch=6) despite Concurrency=2, and every one
-// of them is drained to SUCCEEDED without deadlock.
-func TestTick_ClaimBatchExceedsConcurrency_AbsorbsBurst(t *testing.T) {
+// ClaimBatch may exceed Concurrency, but each tick only claims currently free
+// slots. A completed delivery wakes the runner so it can claim the next work
+// without waiting for the rest of the original batch.
+func TestRunner_ClaimBatchExceedsConcurrency_RefillsFreedSlots(t *testing.T) {
 	ctx := context.Background()
 	db := openDeliveryTestDB(t)
 
@@ -138,21 +137,37 @@ func TestTick_ClaimBatchExceedsConcurrency_AbsorbsBurst(t *testing.T) {
 		BackoffSchedule: []time.Duration{0},
 	}, registry, db.Delivery(), db, "claim-batch-runner")
 
-	done := make(chan struct{})
-	go func() {
-		_ = runner.tick(ctx)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		// No deadlock.
-	case <-time.After(30 * time.Second):
-		t.Fatal("tick did not complete (semaphore may not have been released)")
+	runCtx, cancel := context.WithCancel(ctx)
+	runDone := make(chan error, 1)
+	go func() { runDone <- runner.Run(runCtx) }()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		var succeeded int
+		if err := db.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM job_deliveries WHERE status='SUCCEEDED'`).Scan(&succeeded); err != nil {
+			t.Fatalf("count succeeded deliveries: %v", err)
+		}
+		if succeeded == n {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-
 	if got := int(atomic.LoadInt32(&provider.delivered)); got != n {
+		cancel()
+		<-runDone
 		t.Fatalf("provider delivered %d, want %d", got, n)
+	}
+	var succeeded int
+	if err := db.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM job_deliveries WHERE status='SUCCEEDED'`).Scan(&succeeded); err != nil {
+		t.Fatalf("count succeeded deliveries: %v", err)
+	}
+	if succeeded != n {
+		cancel()
+		<-runDone
+		t.Fatalf("succeeded deliveries %d, want %d", succeeded, n)
+	}
+	cancel()
+	if err := <-runDone; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("runner exited with error: %v", err)
 	}
 
 	// All n deliveries must be SUCCEEDED (not claimable): a second claim

@@ -50,7 +50,8 @@ func (d sqliteDialect) ProjectionColumns() string {
 		COALESCE(job_required_cacheable, 0),
 		COALESCE(job_required_min_bandwidth_mbps, 0.0),
 		COALESCE(error_code, ''), COALESCE(error_message, ''),
-		COALESCE(cancel_reason, ''), COALESCE(cancel_source, '')`
+		COALESCE(cancel_reason, ''), COALESCE(cancel_source, ''),
+		COALESCE(cancelled_at, '')`
 }
 
 func (d sqliteDialect) ScanJob(row interface{ Scan(...interface{}) error }) (*jobs.Job, error) {
@@ -62,7 +63,7 @@ func (d sqliteDialect) ScanJob(row interface{ Scan(...interface{}) error }) (*jo
 		&j.RunID, &j.PayloadJSON,
 		&j.RequiredResourceClass, &j.RequiredTemporalMode,
 		&j.RequiredDeterministic, &j.RequiredCacheable, &j.RequiredMinBandwidthMbps,
-		&j.ErrorCode, &j.ErrorMessage, &j.CancelReason, &j.CancelSource,
+		&j.ErrorCode, &j.ErrorMessage, &j.CancelReason, &j.CancelSource, &j.CancelledAt,
 	)
 	if err != nil {
 		return nil, err
@@ -79,6 +80,7 @@ func (d sqliteDialect) ScanJob(row interface{ Scan(...interface{}) error }) (*jo
 		MaxRetries:  j.MaxRetries,
 		StartedAt:   parseTimeOrZero(j.StartedAt),
 		CompletedAt: parseTimeOrZero(j.CompletedAt),
+		CancelledAt: parseTimeOrZero(j.CancelledAt),
 		CreatedAt:   parseTimeOrZero(j.CreatedAt),
 		UpdatedAt:   parseTimeOrZero(j.UpdatedAt),
 		Payload:     j.PayloadJSON,

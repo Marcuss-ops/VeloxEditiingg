@@ -24,7 +24,6 @@ package assetreconcile
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -37,6 +36,7 @@ import (
 
 	"velox-server/internal/audittrail"
 	"velox-server/internal/platform/clock"
+	"velox-server/internal/store"
 )
 
 // Persisted asset states admitted by the assets CHECK constraint.
@@ -104,9 +104,18 @@ type ScanResult struct {
 // reference. It only depends on database/sql, audittrail and clock so the
 // assets registry stays free of this maintenance concern.
 type Reconciler struct {
-	db        *sql.DB
+	repo      AssetStorageRepository
 	assetsDir string
 	clock     clock.Clock
+}
+
+// AssetStorageRepository is the existing store boundary used by the
+// reconciler. It keeps filesystem inspection here and all SQL ownership in
+// internal/store.
+type AssetStorageRepository interface {
+	CountReadyLocalAssets(context.Context) (int, error)
+	ListReadyLocalAssetRows(context.Context, string, string, int, bool) ([]store.AssetStorageRow, error)
+	ReconcileLocalAsset(context.Context, store.AssetStorageReconciliation) (bool, error)
 }
 
 const pageSize = 500
@@ -114,9 +123,9 @@ const pageSize = 500
 // New builds a Reconciler pinned to the canonical asset directory. A nil
 // clock falls back to the system clock; a nil database or empty directory
 // is a hard configuration error.
-func New(db *sql.DB, assetsDir string, c clock.Clock) (*Reconciler, error) {
-	if db == nil {
-		return nil, errors.New("assetreconcile: nil database")
+func New(repo AssetStorageRepository, assetsDir string, c clock.Clock) (*Reconciler, error) {
+	if repo == nil {
+		return nil, errors.New("assetreconcile: nil store repository")
 	}
 	dir := strings.TrimSpace(assetsDir)
 	if dir == "" {
@@ -125,7 +134,7 @@ func New(db *sql.DB, assetsDir string, c clock.Clock) (*Reconciler, error) {
 	if c == nil {
 		c = clock.System{}
 	}
-	return &Reconciler{db: db, assetsDir: filepath.Clean(dir), clock: c}, nil
+	return &Reconciler{repo: repo, assetsDir: filepath.Clean(dir), clock: c}, nil
 }
 
 // AssetsDir returns the canonical directory this reconciler verifies.
@@ -155,66 +164,14 @@ var ephemeralKinds = map[string]struct{}{
 	"prepared_video_fragment": {},
 }
 
-type assetRow struct {
-	AssetID     string
-	Kind        string
-	StorageKey  string
-	SizeBytes   int64
-	CreatedAt   string
-	SourceTypes string
-}
-
-const selectReadyLocalAscending = `
-	SELECT a.asset_id, a.kind, a.storage_key, a.size_bytes, a.created_at,
-	       COALESCE((SELECT group_concat(DISTINCT s.source_type)
-	                   FROM asset_sources s WHERE s.asset_id = a.asset_id), '')
-	  FROM assets a
-	 WHERE a.status = 'READY'
-	   AND a.storage_provider = 'local'
-	   AND a.storage_key <> ''
-	   AND (a.created_at > ? OR (a.created_at = ? AND a.asset_id > ?))
-	 ORDER BY a.created_at ASC, a.asset_id ASC
-	 LIMIT ?`
-
-const selectReadyLocalFirstPage = `
-	SELECT a.asset_id, a.kind, a.storage_key, a.size_bytes, a.created_at,
-	       COALESCE((SELECT group_concat(DISTINCT s.source_type)
-	                   FROM asset_sources s WHERE s.asset_id = a.asset_id), '')
-	  FROM assets a
-	 WHERE a.status = 'READY'
-	   AND a.storage_provider = 'local'
-	   AND a.storage_key <> ''
-	 ORDER BY a.created_at ASC, a.asset_id ASC
-	 LIMIT ?`
+type assetRow = store.AssetStorageRow
 
 func (r *Reconciler) fetchPage(ctx context.Context, afterCreated, afterID string) ([]assetRow, error) {
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if afterCreated == "" {
-		rows, err = r.db.QueryContext(ctx, selectReadyLocalFirstPage, pageSize)
-	} else {
-		rows, err = r.db.QueryContext(ctx, selectReadyLocalAscending,
-			afterCreated, afterCreated, afterID, pageSize)
-	}
+	rows, err := r.repo.ListReadyLocalAssetRows(ctx, afterCreated, afterID, pageSize, false)
 	if err != nil {
 		return nil, fmt.Errorf("assetreconcile: list ready local assets: %w", err)
 	}
-	defer rows.Close()
-	page := make([]assetRow, 0, pageSize)
-	for rows.Next() {
-		var row assetRow
-		if err := rows.Scan(&row.AssetID, &row.Kind, &row.StorageKey,
-			&row.SizeBytes, &row.CreatedAt, &row.SourceTypes); err != nil {
-			return nil, fmt.Errorf("assetreconcile: scan ready local asset: %w", err)
-		}
-		page = append(page, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("assetreconcile: list ready local assets rows: %w", err)
-	}
-	return page, nil
+	return rows, nil
 }
 
 // Scan is SELECT-only plus read-only filesystem stats. It never writes the
@@ -366,52 +323,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, limit int, apply bool, actor
 }
 
 func (r *Reconciler) applyFinding(ctx context.Context, f Finding, actor string) (bool, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-
 	now := r.clock.Now().UTC()
 	nowStr := now.Format(time.RFC3339Nano)
-	var result sql.Result
-	if f.ProposedStatus == StatusDeleted {
-		result, err = tx.ExecContext(ctx, `
-			UPDATE assets
-			   SET status = 'DELETED', deleted_at = ?
-			 WHERE asset_id = ? AND status = 'READY'
-			   AND storage_provider = 'local' AND storage_key = ?`,
-			nowStr, f.AssetID, f.StorageKey)
-	} else {
-		result, err = tx.ExecContext(ctx, `
-			UPDATE assets
-			   SET status = 'QUARANTINED'
-			 WHERE asset_id = ? AND status = 'READY'
-			   AND storage_provider = 'local' AND storage_key = ?`,
-			f.AssetID, f.StorageKey)
-	}
-	if err != nil {
-		return false, err
-	}
-	changed, err := rowsAffected(result)
-	if err != nil {
-		return false, err
-	}
-	if changed != 1 {
-		// A concurrent reconcile (or a lifecycle transition) already moved
-		// this row out of READY. Accept only that terminal observation.
-		return false, nil
-	}
-	if err := appendAuditTx(ctx, tx, f, actor, now); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func appendAuditTx(ctx context.Context, tx *sql.Tx, f Finding, actor string, now time.Time) error {
 	metadata, err := json.Marshal(map[string]any{
 		"category":        f.Category,
 		"reason":          f.Reason,
@@ -426,20 +339,16 @@ func appendAuditTx(ctx context.Context, tx *sql.Tx, f Finding, actor string, now
 		"observed_at":     f.ObservedAt.UTC().Format(time.RFC3339Nano),
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	digest := sha256.Sum256([]byte(string(f.Category) + ":" + f.AssetID + ":" + f.StorageKey + ":" + f.OldStatus))
-	_, err = tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO audit_events
-		    (id, occurred_at, actor_type, actor_id, action, resource_type, resource_id,
-		     request_id, trace_id, before_hash, after_hash, metadata_json)
-		VALUES (?, ?, 'operator', ?, 'ASSET_STORAGE_RECONCILED', 'asset', ?,
-		        '', '', ?, ?, ?)`,
-		"asset-storage-reconcile-"+hex.EncodeToString(digest[:16]),
-		now.UTC().Format(time.RFC3339Nano), actor, f.AssetID,
-		hashText(f.OldStatus), hashText(f.ProposedStatus),
-		audittrail.RedactMetadata(string(metadata)))
-	return err
+	return r.repo.ReconcileLocalAsset(ctx, store.AssetStorageReconciliation{
+		AssetID: f.AssetID, StorageKey: f.StorageKey, ProposedStatus: f.ProposedStatus,
+		OccurredAt: nowStr, ActorID: actor,
+		EventID:    "asset-storage-reconcile-" + hex.EncodeToString(digest[:16]),
+		BeforeHash: hashText(f.OldStatus), AfterHash: hashText(f.ProposedStatus),
+		MetadataJSON: audittrail.RedactMetadata(string(metadata)),
+	})
 }
 
 func summarize(findings []Finding) map[string]int {
@@ -485,14 +394,6 @@ func isEphemeral(kind string, sources []string) bool {
 		}
 	}
 	return true
-}
-
-func rowsAffected(result sql.Result) (int64, error) {
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("assetreconcile: rows affected: %w", err)
-	}
-	return affected, nil
 }
 
 func statReason(err error) string {

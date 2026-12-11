@@ -144,7 +144,7 @@ func buildAssets(cfg *config.Config, p *persistenceDeps, j *jobsDeps) (*assetDep
 	// The probe is read-only and bounded; apply is the explicit
 	// `velox-admin reconcile-local-storage --apply` path.
 	assetReconciler, assetRecErr := assetreconcile.New(
-		p.SQLite.DB(),
+		p.SQLite,
 		assetreconcile.CanonicalAssetsDir(cfg.Runtime.StorageDir),
 		nil,
 	)

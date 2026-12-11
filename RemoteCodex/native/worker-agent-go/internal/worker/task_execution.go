@@ -77,6 +77,7 @@ func (w *Worker) executeTask(ctx context.Context, pte *PendingTaskExecution, tas
 		executorID = contract.VideoAssemblyCopyExecutorID // conservative render default
 	}
 	taskPhase := classifyExecutor(executorID)
+	accountedPhase := taskPhase
 	if err := w.concurrencyLimiter.Acquire(ctx, pte.JobID, 0); err != nil {
 		w.logger.Warn("[CONCURRENCY] Failed to acquire slot for job %s: %v", pte.JobID, err)
 		return
@@ -86,7 +87,7 @@ func (w *Worker) executeTask(ctx context.Context, pte *PendingTaskExecution, tas
 	phaseAccounted = true
 	defer func() {
 		if phaseAccounted {
-			w.decrementPhase(taskPhase)
+			w.decrementPhase(accountedPhase)
 		}
 		if acquired {
 			w.concurrencyLimiter.Release()
@@ -203,6 +204,14 @@ func (w *Worker) executeTask(ctx context.Context, pte *PendingTaskExecution, tas
 			}
 		}
 		w.UpdateOperationalPhase(taskID, PhasePublishing)
+		// Keep the task and its lease visible throughout publication, but stop
+		// charging render/prefetch capacity as soon as execution is complete.
+		// The deferred cleanup follows accountedPhase, so each phase counter is
+		// released exactly once on both success and failure paths.
+		if phaseAccounted {
+			w.transitionPhase(accountedPhase, PhasePublisher)
+			accountedPhase = PhasePublisher
+		}
 		waterfall.Transition("upload", time.Now().UTC())
 		// Publish admission: when RSS is above 88%, log a backpressure signal
 		// but do NOT reject — the upload has already succeeded and the output

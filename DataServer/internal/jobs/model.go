@@ -33,6 +33,7 @@ type Job struct {
 	MaxRetries   int       `json:"max_retries"`            // configured retry budget
 	StartedAt    time.Time `json:"started_at,omitempty"`   // when work began
 	CompletedAt  time.Time `json:"completed_at,omitempty"` // when work finished
+	CancelledAt  time.Time `json:"cancelled_at,omitempty"` // when cancellation became terminal
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 	Payload      string    `json:"-"` // opaque JSON blob (Ondata 3 PR3 final)

@@ -113,7 +113,11 @@ type DeliveryRunner struct {
 	store         deliveryWorkflowStore
 	vault         *credentials.Vault
 
-	sem chan struct{} // bounded concurrency
+	sem          chan struct{} // bounded concurrency
+	claimMu      sync.Mutex    // serializes claim admission and semaphore reservation
+	activeWG     sync.WaitGroup
+	capacityWake chan struct{}
+	asyncErrors  chan error
 
 	mu        sync.Mutex
 	stopCh    chan struct{}
@@ -183,6 +187,15 @@ func NewDeliveryRunner(cfg *RunnerConfig, registry *Registry, deliveryStore *del
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = 4
 	}
+	if cfg.ClaimBatch <= 0 {
+		cfg.ClaimBatch = 20
+	}
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = 5 * time.Second
+	}
+	if cfg.LeaseDuration <= 0 {
+		cfg.LeaseDuration = 5 * time.Minute
+	}
 	var delivery DeliveryStore
 	if deliveryStore != nil {
 		delivery = deliveryStore
@@ -199,6 +212,8 @@ func NewDeliveryRunner(cfg *RunnerConfig, registry *Registry, deliveryStore *del
 		identity:      identity,
 		logger:        logging.NewLogger("deliveries.runner"),
 		sem:           make(chan struct{}, cfg.Concurrency),
+		capacityWake:  make(chan struct{}, 1),
+		asyncErrors:   make(chan error, cfg.Concurrency),
 		stopCh:        make(chan struct{}),
 		stoppedCh:     make(chan struct{}),
 	}
@@ -224,6 +239,7 @@ func (r *DeliveryRunner) Run(ctx context.Context) error {
 		return errors.New("deliveries: nil runner")
 	}
 	defer close(r.stoppedCh)
+	defer r.activeWG.Wait()
 	if r.deliveryStore == nil || r.store == nil {
 		return errors.New("deliveries: runner store is not configured")
 	}
@@ -242,6 +258,18 @@ func (r *DeliveryRunner) Run(ctx context.Context) error {
 			return ctx.Err()
 		case <-r.stopCh:
 			return nil
+		case err := <-r.asyncErrors:
+			classified := supervisor.ClassifyError(err)
+			if escalated := tracker.Record(classified); escalated != nil {
+				return fmt.Errorf("delivery runner: %w", escalated)
+			}
+		case <-r.capacityWake:
+			if err := r.tick(ctx); err != nil {
+				classified := supervisor.ClassifyError(err)
+				if escalated := tracker.Record(classified); escalated != nil {
+					return fmt.Errorf("delivery runner: %w", escalated)
+				}
+			}
 		case <-ticker.C:
 			if err := r.tick(ctx); err == nil {
 				tracker.Reset()
@@ -268,7 +296,8 @@ func (r *DeliveryRunner) Run(ctx context.Context) error {
 	}
 }
 
-// Stop signals the runner to exit after the in-flight tick completes.
+// Stop signals the runner to exit after claimed deliveries have been cancelled
+// and their goroutines have completed.
 func (r *DeliveryRunner) Stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -280,13 +309,21 @@ func (r *DeliveryRunner) Stop() {
 	<-r.stoppedCh
 }
 
-// tick performs one poll: claim up to ClaimBatch claimable deliveries,
-// then process each one with bounded concurrency. ClaimBatch may exceed
-// Concurrency: a lease waiting on the semaphore is renewed by a wait-phase
-// heartbeat so it cannot expire before it starts; once a slot is acquired,
-// processLease takes over with its own renewal loop.
+// tick claims only currently free delivery slots and dispatches each claim to
+// the bounded pool. Completion returns a slot and wakes the runner to claim
+// more work immediately; no batch-wide wait holds the polling loop back.
 func (r *DeliveryRunner) tick(ctx context.Context) error {
-	leases, err := r.deliveryStore.ClaimDeliveries(ctx, r.identity, r.cfg.LeaseDuration, r.cfg.ClaimBatch)
+	r.claimMu.Lock()
+	defer r.claimMu.Unlock()
+	free := cap(r.sem) - len(r.sem)
+	if free <= 0 {
+		return nil
+	}
+	batch := r.cfg.ClaimBatch
+	if batch > free {
+		batch = free
+	}
+	leases, err := r.deliveryStore.ClaimDeliveries(ctx, r.identity, r.cfg.LeaseDuration, batch)
 	if err != nil {
 		return fmt.Errorf("claim deliveries: %w", err)
 	}
@@ -294,51 +331,26 @@ func (r *DeliveryRunner) tick(ctx context.Context) error {
 		return nil
 	}
 
-	var wg sync.WaitGroup
-	stateErrors := make(chan error, len(leases))
 	for _, lease := range leases {
-		wg.Add(1)
+		r.sem <- struct{}{}
+		r.activeWG.Add(1)
 		go func(l deliverystore.DeliveryLease) {
-			defer wg.Done()
-
-			// Wait-phase renewal (P0-02 amended): ClaimBatch may exceed
-			// Concurrency, so a claimed lease can sit behind the semaphore.
-			// Renew it here so it cannot expire before it starts. The loop
-			// stops as soon as a slot is acquired and processLease starts
-			// its own renewal loop, so there is no double renewal.
-			waitCtx, cancelWait := context.WithCancel(ctx)
-			waitDone := make(chan struct{})
-			go r.renewDeliveryLeaseLoop(waitCtx, waitDone, l,
-				func(err error) {
-					r.logWarn(ctx, logging.CodeDeliveryLeaseRenewalFail, logging.F("delivery", l.DeliveryID, "err", err))
-					cancelWait()
-				})
-
-			// Acquire semaphore (bounded concurrency); abandon the lease if
-			// it is lost (re-claimed) while queued.
-			select {
-			case r.sem <- struct{}{}:
-			case <-waitCtx.Done():
-				r.logWarn(ctx, logging.CodeDeliveryLeaseAbandoned, logging.F("delivery", l.DeliveryID))
-				return
-			}
-			cancelWait()
-			<-waitDone
-			defer func() { <-r.sem }()
+			defer r.activeWG.Done()
+			defer func() {
+				<-r.sem
+				select {
+				case r.capacityWake <- struct{}{}:
+				default:
+				}
+			}()
 
 			if err := r.processLease(ctx, l); err != nil {
 				r.logError(ctx, logging.CodeDeliveryProcessFailed, logging.F("delivery", l.DeliveryID, "err", err))
 				if errors.Is(err, errDeliveryStatePersistence) {
-					stateErrors <- err
+					r.asyncErrors <- err
 				}
 			}
 		}(lease)
-	}
-	wg.Wait()
-	select {
-	case err := <-stateErrors:
-		return fmt.Errorf("delivery state persistence: %w", err)
-	default:
 	}
 	return nil
 }

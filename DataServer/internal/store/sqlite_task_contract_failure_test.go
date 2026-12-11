@@ -64,7 +64,7 @@ func TestCancelWithSourcePersistsTerminalMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if job == nil || job.Status != "CANCELLED" || job.CompletedAt.IsZero() || job.ErrorCode != "JOB_CANCELLED" || job.ErrorMessage != "operator requested stop" || job.CancelReason != "operator requested stop" || job.CancelSource != "m2m_api" {
+	if job == nil || job.Status != "CANCELLED" || job.CompletedAt.IsZero() || job.CancelledAt.IsZero() || job.ErrorCode != "JOB_CANCELLED" || job.ErrorMessage != "operator requested stop" || job.CancelReason != "operator requested stop" || job.CancelSource != "m2m_api" {
 		t.Fatalf("cancelled job projection = %#v", job)
 	}
 }

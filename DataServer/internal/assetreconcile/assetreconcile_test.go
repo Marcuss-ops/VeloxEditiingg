@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"velox-server/internal/store"
+
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -65,6 +67,71 @@ type fixture struct {
 	seq        int
 }
 
+type assetReconcileTestRepo struct{ db *sql.DB }
+
+func (r assetReconcileTestRepo) CountReadyLocalAssets(ctx context.Context) (int, error) {
+	var count int
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM assets WHERE status='READY' AND storage_provider='local' AND storage_key<>''`).Scan(&count)
+	return count, err
+}
+
+func (r assetReconcileTestRepo) ListReadyLocalAssetRows(ctx context.Context, afterCreated, afterID string, limit int, descending bool) ([]store.AssetStorageRow, error) {
+	query := `SELECT a.asset_id,a.kind,a.storage_key,a.size_bytes,a.created_at,COALESCE((SELECT group_concat(DISTINCT source_type) FROM asset_sources WHERE asset_id=a.asset_id),'') FROM assets a WHERE a.status='READY' AND a.storage_provider='local' AND a.storage_key<>''`
+	args := []any{}
+	if descending {
+		query += ` ORDER BY a.created_at DESC,a.asset_id DESC LIMIT ?`
+		args = append(args, limit)
+	} else if afterCreated != "" {
+		query += ` AND (a.created_at>? OR (a.created_at=? AND a.asset_id>?)) ORDER BY a.created_at ASC,a.asset_id ASC LIMIT ?`
+		args = append(args, afterCreated, afterCreated, afterID, limit)
+	} else {
+		query += ` ORDER BY a.created_at ASC,a.asset_id ASC LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var assets []store.AssetStorageRow
+	for rows.Next() {
+		var row store.AssetStorageRow
+		if err := rows.Scan(&row.AssetID, &row.Kind, &row.StorageKey, &row.SizeBytes, &row.CreatedAt, &row.SourceTypes); err != nil {
+			return nil, err
+		}
+		assets = append(assets, row)
+	}
+	return assets, rows.Err()
+}
+
+func (r assetReconcileTestRepo) ReconcileLocalAsset(ctx context.Context, p store.AssetStorageReconciliation) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var res sql.Result
+	if p.ProposedStatus == StatusDeleted {
+		res, err = tx.ExecContext(ctx, `UPDATE assets SET status='DELETED',deleted_at=? WHERE asset_id=? AND status='READY' AND storage_provider='local' AND storage_key=?`, p.OccurredAt, p.AssetID, p.StorageKey)
+	} else {
+		res, err = tx.ExecContext(ctx, `UPDATE assets SET status='QUARANTINED' WHERE asset_id=? AND status='READY' AND storage_provider='local' AND storage_key=?`, p.AssetID, p.StorageKey)
+	}
+	if err != nil {
+		return false, err
+	}
+	changed, err := res.RowsAffected()
+	if err != nil || changed != 1 {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO audit_events (id,occurred_at,actor_type,actor_id,action,resource_type,resource_id,request_id,trace_id,before_hash,after_hash,metadata_json) VALUES (?,?,'operator',?,'ASSET_STORAGE_RECONCILED','asset',?,'','',?,?,?)`, p.EventID, p.OccurredAt, p.ActorID, p.AssetID, p.BeforeHash, p.AfterHash, p.MetadataJSON); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "assets.db"))
@@ -80,7 +147,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("create assets dir: %v", err)
 	}
 	clock := fixedClock{now: time.Date(2026, 12, 3, 20, 0, 0, 0, time.UTC)}
-	reconciler, err := New(db, assetsDir, clock)
+	reconciler, err := New(assetReconcileTestRepo{db: db}, assetsDir, clock)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

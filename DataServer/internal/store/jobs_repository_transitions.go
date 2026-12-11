@@ -271,9 +271,10 @@ func (b *baseJobRepository) CancelWithSource(ctx context.Context, id, reason str
 	switch current {
 	case "CANCELLED":
 		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET completed_at=COALESCE(NULLIF(completed_at,''),?),
+			cancelled_at=COALESCE(NULLIF(cancelled_at,''),?),
 			cancel_reason=COALESCE(NULLIF(cancel_reason,''),?), cancel_source=COALESCE(NULLIF(cancel_source,''),?),
 			error_code=COALESCE(NULLIF(error_code,''),'JOB_CANCELLED'), error_message=COALESCE(NULLIF(error_message,''),?)
-			WHERE job_id=?`, now, reason, source, reason, id); err != nil {
+			WHERE job_id=?`, now, now, reason, source, reason, id); err != nil {
 			return fmt.Errorf("cancel metadata on idempotent retry: %w", err)
 		}
 		// Re-run the child-task convergence on an idempotent retry. A
@@ -307,6 +308,7 @@ func (b *baseJobRepository) CancelWithSource(ctx context.Context, id, reason str
 			   SET status = 'CANCELLED',
 			       updated_at = `+p.Placeholder(1)+`,
 			       completed_at = `+p.Placeholder(1)+`,
+			       cancelled_at = `+p.Placeholder(1)+`,
 			       error_code = 'JOB_CANCELLED', error_message = `+p.Placeholder(2)+`,
 			       cancel_reason = `+p.Placeholder(2)+`, cancel_source = `+p.Placeholder(3)+`,
 			       revision = COALESCE(revision, 0) + 1,
@@ -315,13 +317,14 @@ func (b *baseJobRepository) CancelWithSource(ctx context.Context, id, reason str
 			 WHERE job_id = `+p.Placeholder(4)+`
 			   AND `+p.CoalesceStatus()+` NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
 			   AND COALESCE(revision, 0) = `+p.Placeholder(5),
-			now, now, reason, reason, source, id, revision)
+			now, now, now, reason, reason, source, id, revision)
 	} else {
 		res, err = tx.ExecContext(ctx,
 			`UPDATE jobs
 			   SET status = 'CANCELLED',
 			       updated_at = `+p.Placeholder(1)+`,
 			       completed_at = `+p.Placeholder(1)+`,
+			       cancelled_at = `+p.Placeholder(1)+`,
 			       error_code = 'JOB_CANCELLED', error_message = `+p.Placeholder(2)+`,
 			       cancel_reason = `+p.Placeholder(2)+`, cancel_source = `+p.Placeholder(3)+`,
 			       revision = COALESCE(revision, 0) + 1,
@@ -329,7 +332,7 @@ func (b *baseJobRepository) CancelWithSource(ctx context.Context, id, reason str
 			       assigned_at = ''
 			 WHERE job_id = `+p.Placeholder(4)+`
 			   AND `+p.CoalesceStatus()+` NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')`,
-			now, now, reason, reason, source, id)
+			now, now, now, reason, reason, source, id)
 	}
 	if err != nil {
 		return fmt.Errorf("cancel update: %w", err)

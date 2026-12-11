@@ -32,33 +32,17 @@ func (r *Reconciler) Probe(ctx context.Context, sample int) (ProbeResult, error)
 		sample = DefaultProbeSample
 	}
 	result := ProbeResult{GeneratedAt: r.clock.Now().UTC().Format(time.RFC3339Nano)}
-	if err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM assets
-		 WHERE status = 'READY' AND storage_provider = 'local' AND storage_key <> ''`,
-	).Scan(&result.ReadyLocal); err != nil {
+	readyLocal, err := r.repo.CountReadyLocalAssets(ctx)
+	if err != nil {
 		return result, fmt.Errorf("assetreconcile: count ready local assets: %w", err)
 	}
+	result.ReadyLocal = readyLocal
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT a.asset_id, a.kind, a.storage_key, a.size_bytes, a.created_at,
-		       COALESCE((SELECT group_concat(DISTINCT s.source_type)
-		                   FROM asset_sources s WHERE s.asset_id = a.asset_id), '')
-		  FROM assets a
-		 WHERE a.status = 'READY'
-		   AND a.storage_provider = 'local'
-		   AND a.storage_key <> ''
-		 ORDER BY a.created_at DESC, a.asset_id DESC
-		 LIMIT ?`, sample)
+	rows, err := r.repo.ListReadyLocalAssetRows(ctx, "", "", sample, true)
 	if err != nil {
 		return result, fmt.Errorf("assetreconcile: probe ready local assets: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var row assetRow
-		if err := rows.Scan(&row.AssetID, &row.Kind, &row.StorageKey,
-			&row.SizeBytes, &row.CreatedAt, &row.SourceTypes); err != nil {
-			return result, fmt.Errorf("assetreconcile: probe scan: %w", err)
-		}
+	for _, row := range rows {
 		result.Sampled++
 		finding, ok := r.inspect(row)
 		if !ok {
@@ -69,9 +53,6 @@ func (r *Reconciler) Probe(ctx context.Context, sample int) (ProbeResult, error)
 		} else {
 			result.SampleMissing++
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return result, fmt.Errorf("assetreconcile: probe rows: %w", err)
 	}
 	result.DriftDetected = result.SampleMissing+result.SampleSizeDrift > 0
 	return result, nil

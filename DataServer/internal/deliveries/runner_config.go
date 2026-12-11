@@ -21,10 +21,9 @@ type RunnerConfig struct {
 	LeaseDuration time.Duration
 	// MaxAttempts per delivery before declaring FAILED.
 	MaxAttempts int
-	// ClaimBatch limits how many deliveries the runner can claim in a
-	// single tick. It may exceed Concurrency to absorb a burst in one poll:
-	// queued leases are renewed while waiting for a concurrency slot (see
-	// DeliveryRunner.tick), so they cannot expire before they start.
+	// ClaimBatch limits how many deliveries the runner can claim in one tick.
+	// The effective batch is capped by currently free concurrency slots so
+	// claimed leases never wait in an unbounded in-memory queue.
 	ClaimBatch int
 	// Concurrency limits how many deliveries are processed concurrently.
 	// Each delivery gets its own lease renewal goroutine; a bounded pool

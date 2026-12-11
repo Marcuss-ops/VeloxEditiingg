@@ -258,7 +258,7 @@ func runLocalStorageReconcile(args []string, stdout, stderr io.Writer) error {
 	}
 	defer db.Close()
 
-	reconciler, err := assetreconcile.New(db.DB(), dir, nil)
+	reconciler, err := assetreconcile.New(db, dir, nil)
 	if err != nil {
 		return err
 	}

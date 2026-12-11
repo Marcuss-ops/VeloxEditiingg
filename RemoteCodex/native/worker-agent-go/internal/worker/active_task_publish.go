@@ -112,7 +112,13 @@ func (w *Worker) publishArtifactsV1(ctx context.Context, pte *PendingTaskExecuti
 			continue
 		}
 		if report.Outputs[i].Hash == "" {
-			manifest, manifestErr := publisher.ComputeLocalManifest(ctx, entry.LocalPath)
+			var manifest *publisher.OutputManifest
+			var manifestErr error
+			if isFinalVideoOutput(report.Outputs[i].Type) {
+				manifest, manifestErr = publisher.ComputeLocalManifest(ctx, entry.LocalPath)
+			} else {
+				manifest, manifestErr = publisher.ComputeLocalManifestLight(ctx, entry.LocalPath)
+			}
 			if manifestErr != nil {
 				return fmt.Errorf("worker artifact upload: fallback manifest: %w", manifestErr)
 			}

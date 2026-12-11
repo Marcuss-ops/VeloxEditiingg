@@ -30,6 +30,7 @@ type JobRecord struct {
 	UpdatedAt    string         `json:"updated_at,omitempty"`
 	StartedAt    string         `json:"started_at,omitempty"`
 	CompletedAt  string         `json:"completed_at,omitempty"`
+	CancelledAt  string         `json:"cancelled_at,omitempty"`
 	RunID        string         `json:"run_id,omitempty"`
 	PayloadJSON  string         `json:"-"`
 	ErrorCode    string         `json:"error_code,omitempty"`
