@@ -18,7 +18,7 @@ export WORKER_ID="$WORKER"
 export RW_UPDATE_TARGET_IMAGE="$IMAGE"
 export RW_UPDATE_TARGET_DIGEST="$DIGEST"
 export RW_UPDATE_REASON="offline certification test"
-export RW_UPDATE_LEASE_TIMEOUT_S=1
+export RW_UPDATE_LEASE_TIMEOUT_S=3
 export RW_UPDATE_LEASE_POLL_INTERVAL_S=1
 export RW_OPERATION_TIMEOUT_S=1
 export RW_OPERATION_POLL_INTERVAL_S=1
@@ -33,6 +33,7 @@ OP_BODY='{"operation_id":"op-update","op":"update","status":"SUCCEEDED","started
 resume_required=0
 resume_requests=0
 resume_completed=0
+drain_counter_file="$(mktemp)"
 captured_update_payload=''
 
 rw_worker_snapshot_ok() { return 0; }
@@ -43,10 +44,6 @@ rw_worker_heartbeat_epoch() {
   [[ "$1" == "2026-08-06T12:00:00Z" ]] && printf '100' || printf '200'
 }
 rw_worker_poll_connected() { printf '%s' "$POST_BODY"; }
-rw_update_poll_idle() {
-  RW_UPDATE_IDLE_BODY="$DRAIN_BODY"
-  return 0
-}
 rw_lifecycle_operation_matches() { return 0; }
 rw_lifecycle_poll_operation() {
   RW_LIFECYCLE_POLL_BODY="$OP_BODY"
@@ -56,7 +53,17 @@ rw_worker_admin_get() {
   case "$1" in
     "/api/v1/workers/${WORKER_ID}") printf '%s' "$PRE_BODY" ;;
     "/api/v1/admin/workers/${WORKER_ID}")
-      if (( resume_required && !resume_completed )); then printf '%s' "$DRAIN_BODY"; else printf '%s' "$POST_BODY"; fi
+      if (( resume_required && !resume_completed )); then
+        printf '%s' "$DRAIN_BODY"
+      elif [[ "$(cat "$drain_counter_file")" == "0" ]]; then
+        printf '1' >"$drain_counter_file"
+        printf '%s' "$POST_BODY"
+      elif [[ "$(cat "$drain_counter_file")" == "1" ]]; then
+        printf '2' >"$drain_counter_file"
+        printf '%s' "$DRAIN_BODY"
+      else
+        printf '%s' "$POST_BODY"
+      fi
       ;;
     *) printf '%s' "$POST_BODY" ;;
   esac
@@ -87,6 +94,7 @@ run_case() {
   resume_required="$expected_resume"
   resume_requests=0
   resume_completed=0
+  printf '0' >"$drain_counter_file"
   captured_update_payload=''
   output_file="$(mktemp)"
   if rw_update_checks >"$output_file"; then
@@ -116,6 +124,7 @@ run_case() {
 
 run_case 0
 run_case 1
+rm -f -- "$drain_counter_file"
 
 # A deployed v1.4.61 worker has a signed, immutable image digest and the
 # remaining release fields, but predates source_commit/source_hash on the

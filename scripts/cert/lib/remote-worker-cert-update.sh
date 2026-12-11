@@ -22,22 +22,29 @@ rw_update_active_lease_count() {
 }
 
 rw_update_poll_idle() {
-  local deadline=$(( $(date +%s) + RW_UPDATE_LEASE_TIMEOUT_S )) body="" active="" detail=""
+  local deadline=$(( $(date +%s) + RW_UPDATE_LEASE_TIMEOUT_S )) body="" active="" detail="" scheduling state drained
   RW_UPDATE_IDLE_BODY=""
   RW_UPDATE_IDLE_ERROR=""
-  while (( $(date +%s) < deadline )); do      # The admin card's active_jobs/active_slots values are hydrated from
-      # the authoritative lease projection; the diagnostic endpoint's
-      # active_tasks value is heartbeat telemetry only.
+  while (( $(date +%s) < deadline )); do
+    # The admin card's active_jobs/active_slots values are hydrated from the
+    # authoritative lease projection; the diagnostic endpoint's active_tasks
+    # value is heartbeat telemetry only.
       body="$(rw_worker_admin_get "/api/v1/admin/workers/${WORKER_ID}" 2>/dev/null || true)"
       active="$(rw_update_active_lease_count "$body" 2>/dev/null || true)"
-    if [[ "$active" =~ ^[0-9]+$ && "$active" == "0" ]]; then
+    scheduling="$(jq -r '.scheduling // .scheduling_state // empty' <<<"$body" 2>/dev/null || true)"
+    state="$(jq -r '.status // empty' <<<"$body" 2>/dev/null || true)"
+    drained=false
+    if [[ "$scheduling" == "DRAINING" || "$state" == "DRAINING" || "$(jq -r '.drain // false' <<<"$body" 2>/dev/null || true)" == "true" ]]; then
+      drained=true
+    fi
+    if [[ "$active" =~ ^[0-9]+$ && "$active" == "0" && "$drained" == true ]]; then
       RW_UPDATE_IDLE_BODY="$body"
       return 0
     fi
     sleep "$RW_UPDATE_LEASE_POLL_INTERVAL_S"
   done
   detail="$(rw_update_active_lease_count "$body" 2>&1 || true)"
-  RW_UPDATE_IDLE_ERROR="active lease check timed out after ${RW_UPDATE_LEASE_TIMEOUT_S}s: active_tasks=${detail:-<missing>}${body:+; last worker snapshot received}"
+  RW_UPDATE_IDLE_ERROR="drain/idle check timed out after ${RW_UPDATE_LEASE_TIMEOUT_S}s: active_tasks=${detail:-<missing>}, scheduling=${scheduling:-<missing>}, status=${state:-<missing>}${body:+; last worker snapshot received}"
   export RW_UPDATE_IDLE_ERROR
   printf '%s' "$RW_UPDATE_IDLE_ERROR"
   return 1
@@ -197,9 +204,6 @@ rw_update_checks() {
       [[ "$active_count" == "0" ]] || diagnostic="active lease count after drain is ${active_count}, expected 0"
       scheduling="$(jq -r '.scheduling // .scheduling_state // empty' <<<"$RW_UPDATE_IDLE_BODY" 2>/dev/null || true)"
       state="$(jq -r '.status // empty' <<<"$RW_UPDATE_IDLE_BODY" 2>/dev/null || true)"
-      if [[ "$scheduling" != "DRAINING" && "$state" != "DRAINING" && "$(jq -r '.drain // false' <<<"$RW_UPDATE_IDLE_BODY" 2>/dev/null || true)" != "true" ]]; then
-        diagnostic="automatic drain was not observable before idle: status=${state:-<empty>}; scheduling=${scheduling:-<empty>}"
-      fi
     else
       diagnostic="${RW_UPDATE_IDLE_ERROR:-active lease check failed}"
     fi

@@ -16,6 +16,7 @@ DEPLOY = ROOT / ".github" / "workflows" / "deploy.yml"
 WORKER_BUILD = ACTIONS / "worker-build" / "action.yml"
 WORKER_SIGN = ACTIONS / "worker-sign" / "action.yml"
 WORKER_CERTIFY = ACTIONS / "worker-certify" / "action.yml"
+WORKER_DOCKERFILE = ROOT / "RemoteCodex" / "native" / "worker-agent-go" / "Dockerfile"
 
 
 def read(path: Path) -> str:
@@ -107,6 +108,16 @@ def test_worker_release_guard_runs_before_build() -> None:
     assert guard < build
 
 
+def test_worker_image_contains_exact_build_identity() -> None:
+    workflow = read(WORKFLOW)
+    dockerfile = read(WORKER_DOCKERFILE)
+    assert "Generate exact image release identity" in workflow
+    assert 'GIT_COMMIT: ${{ github.sha }}' in workflow
+    assert 'SOURCE_DATE_EPOCH: \'0\'' in workflow
+    assert "bash scripts/generate-build-info.sh" in workflow
+    assert "COPY RemoteCodex/BUILD_INFO.json /app/RemoteCodex/BUILD_INFO.json" in dockerfile
+
+
 def test_operator_pinner_requires_commit_bound_cosign_verification() -> None:
     pinner = read(ROOT / "scripts" / "cert" / "pin-worker-digest.sh")
     assert "--commit <full-github-commit-sha>" in pinner
@@ -131,5 +142,6 @@ if __name__ == "__main__":
     test_deploy_worker_signature_is_commit_bound()
     test_deploy_requires_explicit_release_commit_for_manual_dispatch()
     test_worker_release_guard_runs_before_build()
+    test_worker_image_contains_exact_build_identity()
     test_operator_pinner_requires_commit_bound_cosign_verification()
     print("test-worker-image-freshness: PASS")

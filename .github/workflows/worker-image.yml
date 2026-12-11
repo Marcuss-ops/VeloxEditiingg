@@ -137,6 +137,12 @@ jobs:
         with:
           build-dir: ${{ env.BUILD_DIR }}
 
+      - name: Generate exact image release identity
+        env:
+          GIT_COMMIT: ${{ github.sha }}
+          SOURCE_DATE_EPOCH: '0'
+        run: bash scripts/generate-build-info.sh
+
       # This action owns Buildx, GHCR login, explicit non-latest tags, image
       # publication, digest extraction, registry digest verification, and the
       # worker-image-digest artifact. The Dockerfile's engine build runs the

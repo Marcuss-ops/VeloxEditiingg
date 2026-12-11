@@ -244,6 +244,7 @@ COPY --from=go-builder /out/velox-cache-evict /usr/local/bin/velox-cache-evict
 COPY --from=go-builder /out/velox-benchmark /usr/local/bin/velox-benchmark
 COPY --from=go-builder /out/velox-fixture-gen /usr/local/bin/velox-fixture-gen
 COPY --from=go-builder /out/velox-fixture-gate /usr/local/bin/velox-fixture-gate
+COPY RemoteCodex/BUILD_INFO.json /app/RemoteCodex/BUILD_INFO.json
 
 # Derive the runtime bundle identity from the exact binaries that crossed
 # the builder/runtime boundary. The source-tree BUNDLE_HASH.txt is not used
