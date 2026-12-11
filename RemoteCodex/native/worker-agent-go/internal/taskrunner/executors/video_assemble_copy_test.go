@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"velox-shared/contract"
 	"velox-worker-agent/internal/chunkfactory"
@@ -260,6 +261,59 @@ func TestValidateCopyOnlyPlan_AllowsSamePreparedAssetAtMultiplePlacements(t *tes
 	plan.Assets[0].TimelineStartFrame = 48 // not a placement that references this asset
 	if err := validateCopyOnlyPlan(plan); !errors.Is(err, ErrCopyOnlyCertification) {
 		t.Fatalf("validateCopyOnlyPlan error = %v, want certification failure for unreferenced manifest placement", err)
+	}
+}
+
+func TestValidateCopyOnlyPlan_SharedAsset500Segments(t *testing.T) {
+	const placements = 500
+	videoSHA, audioSHA := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	plan := copyOnlyPlan(videoSHA, audioSHA, 100, 100)
+	segments := make([]contract.VideoSegmentV2, 0, placements)
+	for index := 0; index < placements; index++ {
+		segments = append(segments, contract.VideoSegmentV2{
+			SegmentID: fmt.Sprintf("fragment-%04d", index+1), AssetID: "video", SHA256: videoSHA,
+			TimelineStartFrame: int64(index * 24), FrameCount: 24, SourceInUS: 0, SourceDurationUS: 1_000_000,
+		})
+	}
+	plan.VideoTracks[0].Segments = segments
+	plan.DurationUS = placements * 1_000_000
+	plan.FinalAudio.DurationUS = plan.DurationUS
+	plan.Assets[0].TimelineStartFrame = int64((placements - 1) * 24)
+
+	started := time.Now()
+	if err := validateCopyOnlyPlan(plan); err != nil {
+		t.Fatalf("validateCopyOnlyPlan rejected %d placements of one prepared asset: %v", placements, err)
+	}
+	// This is a functional ceiling, not a complexity proof: it fails a plan
+	// that walks the timeline quadratically hard enough to matter at 500
+	// placements, while the benchmark below is the regression gate that makes
+	// an O(n^2) merge visible.
+	if elapsed := time.Since(started); elapsed > 20*time.Millisecond {
+		t.Fatalf("validateCopyOnlyPlan took %s for %d placements, want < 20ms", elapsed, placements)
+	}
+}
+
+func BenchmarkValidateCopyOnlyPlan_SharedAsset1000Segments(b *testing.B) {
+	const segmentCount = 1000
+	videoSHA, audioSHA := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	plan := copyOnlyPlan(videoSHA, audioSHA, 1024, 512)
+	segments := make([]contract.VideoSegmentV2, segmentCount)
+	for i := range segments {
+		segments[i] = contract.VideoSegmentV2{
+			SegmentID: fmt.Sprintf("segment-%04d", i), AssetID: "video", SHA256: videoSHA,
+			TimelineStartFrame: int64(i * 24), FrameCount: 24, SourceInUS: 0, SourceDurationUS: 1_000_000,
+		}
+	}
+	plan.VideoTracks[0].Segments = segments
+	plan.Assets[0].TimelineStartFrame = int64((segmentCount - 1) * 24)
+	plan.DurationUS = segmentCount * 1_000_000
+	plan.FinalAudio.DurationUS = plan.DurationUS
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := validateCopyOnlyPlan(plan); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
