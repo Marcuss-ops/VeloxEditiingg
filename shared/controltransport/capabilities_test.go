@@ -20,6 +20,7 @@ func TestCapabilities_KnownConstants(t *testing.T) {
 		"task.commit.ack.v1",
 		"payload.contract.v2",
 		"prefetch.plan.v1",
+		"asset.prewarm.v1",
 		"artifact.progressive-upload.v1",
 		"stock_window_preparation",
 		"video_source_certification.v1",
@@ -52,6 +53,7 @@ func TestCapabilities_IsKnownCapability(t *testing.T) {
 		{CapabilityArtifactUploadCompletedV1, true},
 		{CapabilityTaskCommitAckV1, true},
 		{CapabilityCanonicalPayloadV2, true},
+		{CapabilityAssetPrewarmV1, true},
 		{"", false},
 		{"artifact.commit.v0", false},      // deprecated-by-naming
 		{"artifact.commit.v2.beta", false}, // not yet a constant
@@ -80,6 +82,7 @@ func TestCapabilities_KnownCapabilitiesIsClosedSet(t *testing.T) {
 		CapabilityArtifactUploadCompletedV1: true, CapabilityTaskCommitAckV1: true,
 		CapabilityCanonicalPayloadV2:          true,
 		CapabilityFutureAssetPrefetchV1:       true,
+		CapabilityAssetPrewarmV1:              true,
 		CapabilityArtifactProgressiveUploadV1: true,
 		CapabilityStockWindowPreparationV1:    true,
 		CapabilityVideoSourceCertificationV1:  true,
