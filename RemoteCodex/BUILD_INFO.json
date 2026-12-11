@@ -1,11 +1,11 @@
 {
   "version": "v1.4.62",
-  "git_commit": "b7b31ce1",
+  "git_commit": "6f7cf849",
   "source_hash": "21547285f7d8b43b534f2d6b3fdcb4b31261581b2fe6e809e8e3736a92762c3f",
   "protocol_version": "v3",
   "capability_schema": 1,
   "engine_version": "v1.4.62",
   "platform": "linux",
   "arch": "x86_64",
-  "built_at": "2026-12-11T09:33:56Z"
+  "built_at": "2026-12-11T09:40:42Z"
 }
