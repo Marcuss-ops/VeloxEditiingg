@@ -415,6 +415,19 @@ func validateCopyOnlyPlan(plan *contract.CompiledRenderPlanV2) error {
 	// fragment was first certified; each segment carries its own placement.
 	// Require the manifest placement to be one of the placements that actually
 	// references this asset, while allowing the other uses to share it.
+	//
+	// Index the plan's placements once: the previous nested scan was O(n^2) on
+	// a long timeline (194 reused placements already cost 37k comparisons) and
+	// a merge conflict silently reintroduced it. One pass keeps the check
+	// linear no matter how many times a certified fragment is reused.
+	type anchorPlacement struct {
+		assetID    string
+		startFrame int64
+	}
+	usedPlacements := make(map[anchorPlacement]struct{}, len(plan.VideoTracks[0].Segments))
+	for _, use := range plan.VideoTracks[0].Segments {
+		usedPlacements[anchorPlacement{assetID: use.AssetID, startFrame: use.TimelineStartFrame}] = struct{}{}
+	}
 	for _, segment := range plan.VideoTracks[0].Segments {
 		asset := assets[segment.AssetID]
 		if asset.Kind != "prepared_video_fragment" {
@@ -423,14 +436,7 @@ func validateCopyOnlyPlan(plan *contract.CompiledRenderPlanV2) error {
 		if asset.TimelineStartFrame == segment.TimelineStartFrame {
 			continue
 		}
-		matched := false
-		for _, use := range plan.VideoTracks[0].Segments {
-			if use.AssetID == segment.AssetID && use.TimelineStartFrame == asset.TimelineStartFrame {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if _, ok := usedPlacements[anchorPlacement{assetID: segment.AssetID, startFrame: asset.TimelineStartFrame}]; !ok {
 			return fmt.Errorf("%w: asset %q manifest placement is not used by the plan", ErrCopyOnlyCertification, segment.AssetID)
 		}
 	}
