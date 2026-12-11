@@ -103,11 +103,15 @@ func (c *Config) Validate() error {
 	if c.Compatibility.Mode != "compat" && c.Compatibility.Mode != "strict" {
 		return fmt.Errorf("config: VELOX_COMPATIBILITY_MODE must be compat or strict, got %q", c.Compatibility.Mode)
 	}
+	// These defaults mirror config_runtime.go: an unset promote or direct
+	// assembly mode means enforce. Validate() used to rewrite an empty value
+	// back to shadow, silently reverting the runtime default for every caller
+	// that built a typed Config directly (tests, bootstrap, embedders).
 	if c.Runtime.PromoteMode == "" {
-		c.Runtime.PromoteMode = "shadow"
+		c.Runtime.PromoteMode = "enforce"
 	}
 	if c.Runtime.DirectAssemblyMode == "" {
-		c.Runtime.DirectAssemblyMode = "shadow"
+		c.Runtime.DirectAssemblyMode = "enforce"
 	}
 	if c.Runtime.PromoteMode != "off" && c.Runtime.PromoteMode != "shadow" && c.Runtime.PromoteMode != "enforce" {
 		return fmt.Errorf("config: VELOX_PROMOTE_MODE must be off, shadow, or enforce, got %q", c.Runtime.PromoteMode)

@@ -138,6 +138,32 @@ func TestValidate_RejectsPostgresBeforeSQLitePathValidation(t *testing.T) {
 	}
 }
 
+// TestValidate_RuntimeModesDefaultToEnforce pins the single truth between
+// FromEnv (config_runtime.go) and Validate: an unset promote/direct-assembly
+// mode must resolve to enforce, never back to shadow. A shadow default here
+// silently re-enabled the four-write copy path for every typed Config.
+func TestValidate_RuntimeModesDefaultToEnforce(t *testing.T) {
+	cfg := &Config{
+		Database: DatabaseConfig{DBPath: t.TempDir() + "/velox.db"},
+		Workers:  WorkersConfig{AllowedWorkerIDs: []string{"worker-a", "worker-b"}},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+	if cfg.Runtime.PromoteMode != "enforce" {
+		t.Fatalf("default promote mode = %q, want enforce", cfg.Runtime.PromoteMode)
+	}
+	if cfg.Runtime.DirectAssemblyMode != "enforce" {
+		t.Fatalf("default direct assembly mode = %q, want enforce", cfg.Runtime.DirectAssemblyMode)
+	}
+
+	cfg.Runtime.PromoteMode = "shadow"
+	cfg.Runtime.DirectAssemblyMode = "shadow"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("explicit shadow rollback must remain valid: %v", err)
+	}
+}
+
 func TestValidate_RelativeDBPath(t *testing.T) {
 	cfg := &Config{
 		Database: DatabaseConfig{DBPath: "relative/path/velox.db"},
