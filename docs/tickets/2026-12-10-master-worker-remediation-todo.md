@@ -260,3 +260,34 @@ implemented here as new atomic commits.
   Those operational proofs require the corresponding real workloads. No
   missing asset was fabricated and neither canary was inferred from unit
   tests.
+
+## Follow-up — linear placement validation (2026-12-11)
+
+- Cherry-picked only `b1ace8682` from `origin/integration/20261211` onto
+  `main` as `12578a30850d529a4edc011beb7d063d954d3559`. This restores the
+  linear placement index in `validateCopyOnlyPlan`, the final-output staging
+  helpers, and the 500/1,000-placement regression coverage. The focused test
+  passed (`0.012s`); the 1,000-placement benchmark measured `169118 ns/op`,
+  `82480 B/op`, 7 allocs/op. The commit is pushed to `origin/main`.
+- Worker image release workflow `48857734819` completed successfully for
+  that exact source commit. Worker race tests, image build, signature
+  verification, and certification passed. Published image digest:
+  `sha256:b80bebb7d06cca8ab444ebddac2637101cc1cced7b050802626eb9deccba0dd0`
+  (version `1.4.62`). This proves the artifact is releasable; it does not
+  prove Worker 57 is running it.
+- Worker 57 deployment and the three real Belén video canaries remain
+  pending. The Producer live-auth probe `make auth-check` fails closed because
+  `/etc/pipelinegen/pipelinegen.env` is unavailable in this environment. No
+  production update or job submission was attempted.
+- Do not cherry-pick `9239abdb` yet: `main` still defaults both
+  `VELOX_PROMOTE_MODE` and `VELOX_CHUNKED_DIRECT_ASSEMBLY` to `shadow`, and
+  the required live video canaries have not run. Keep `PlacementTag` in the
+  Producer until the Worker 57 deployment and 10x canary have passed.
+- Keep `origin/integration/20261211`: the residual diff includes
+  `internal/publisher/probe_error.go` and a shared-transport change in
+  `internal/worker/asset_transferer.go` (159 changed lines total across those
+  files). They were inspected and remain uncherry-picked pending separate
+  review; deleting the branch would discard useful work.
+- The requested `refactored/docs/tickets/cross-repo-waste-audit-20261211/`
+  ticket paths are not present in this checkout. This existing Master/Worker
+  ticket remains the current record; no external ticket is marked closed.
