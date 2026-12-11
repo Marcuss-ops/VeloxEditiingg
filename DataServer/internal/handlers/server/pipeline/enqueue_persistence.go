@@ -128,6 +128,26 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 			}
 		}
 
+		// Cancellation provenance (ticket belen-stefano-postmortem/06). A
+		// terminal CANCELLED without a source is undiagnosable; the Producer
+		// needs it to distinguish a lane-busy deferral from an asset failure.
+		var cancelInfo gin.H
+		if h.store != nil && strings.EqualFold(strings.TrimSpace(status), "CANCELLED") {
+			meta, cErr := h.store.GetJobCancelForClient(ctx, jobID, clientID)
+			if cErr == nil && meta != nil {
+				reason, _ := meta["reason"].(string)
+				source, _ := meta["source"].(string)
+				at, _ := meta["at"].(string)
+				cancelInfo = gin.H{
+					"reason": reason,
+					"source": source,
+					"at":     nullableJobTimestamp(at),
+				}
+			} else if cErr != nil && !store.IsNoRows(cErr) {
+				logM2MPollEnrichmentFailure("cancel", jobID, cErr)
+			}
+		}
+
 		// Enrich with artifact info (best-effort; nil store tolerated).
 		var artifactURL, artifactSHA256 string
 		var artifactSizeBytes int64
@@ -249,6 +269,9 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 			// own execution start is separately reported in worker_timing.
 			"started_at":   nullableJobTimestamp(leaseAt),
 			"completed_at": nullableJobTimestamp(completedAt),
+		}
+		if cancelInfo != nil {
+			resp["cancel"] = cancelInfo
 		}
 		if workerTiming != nil {
 			resp["worker_timing"] = workerTiming

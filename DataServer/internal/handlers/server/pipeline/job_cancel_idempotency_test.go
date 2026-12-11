@@ -40,6 +40,9 @@ func (s *cancelIdempotencyJobs) Cancel(context.Context, string, string, int) err
 	}
 	return s.cancelErr
 }
+func (s *cancelIdempotencyJobs) CancelWithReason(ctx context.Context, id string, cmd jobs.CancelCommand, revision int) error {
+	return s.Cancel(ctx, id, cmd.Reason, revision)
+}
 func (s *cancelIdempotencyJobs) Delete(context.Context, string) error { return nil }
 
 func TestCancelSubmittedJobReturnsTerminalMasterStateIdempotently(t *testing.T) {

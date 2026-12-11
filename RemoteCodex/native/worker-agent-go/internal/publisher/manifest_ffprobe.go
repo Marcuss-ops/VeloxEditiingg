@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -78,14 +79,47 @@ type ffprobeFormat struct {
 // ProbeMediaDetails calls ffprobe if it is on PATH and parses every stream.
 // Returns an error when ffprobe is missing, non-zero-exits, or emits invalid
 // JSON. Callers decide whether missing media streams are a quality failure.
+//
+// A probe killed by a signal (SIGKILL from the host OOM killer, an external
+// supervisor, or a memory cgroup) says nothing about the artifact, so it gets
+// ONE low-memory second chance before the environment verdict is returned. The
+// 2026-12-08/09 final jobs lost a complete 31-minute MP4 to a killed probe;
+// retrying with a smaller scan window keeps a transient memory spike from
+// turning a valid deliverable into FINAL_OUTPUT_INVALID.
 func ProbeMediaDetails(ctx context.Context, path string) (MediaProbe, error) {
 	if _, lookErr := exec.LookPath("ffprobe"); lookErr != nil {
 		return MediaProbe{}, fmt.Errorf("ffprobe missing on PATH")
 	}
 
-	// The probe has its own budget: the operation context can outlive the
-	// publish queue by minutes, and a probe that inherits it is the reason a
-	// killed artifact used to be reported as invalid instead of retryable.
+	probe, err := probeMediaDetailsAttempt(ctx, path, probeMaxAllocBytes(), "5M", false)
+	if err == nil {
+		return probe, nil
+	}
+	var probeErr *ProbeError
+	if !errors.As(err, &probeErr) || probeErr.Kind != ProbeFailureKilled {
+		return MediaProbe{}, err
+	}
+	// One retry with the smallest scan window and a single decoding thread.
+	// Keep the FIRST classification when the retry fails too: it is the most
+	// faithful description of the host state that killed both attempts.
+	if retry, retryErr := probeMediaDetailsAttempt(ctx, path, probeLowMemoryProbesize(), "1M", true); retryErr == nil {
+		return retry, nil
+	}
+	return MediaProbe{}, err
+}
+
+// probeLowMemoryProbesize is the retry window after a killed probe: small
+// enough that ffprobe's packet buffer cannot be the OOM cause, large enough to
+// describe an MP4 header and its first frames.
+func probeLowMemoryProbesize() string {
+	return "4M"
+}
+
+// probeMediaDetailsAttempt runs one bounded probe. The budget is per attempt:
+// the operation context can outlive the publish queue by minutes, and a probe
+// that inherits it is the reason a killed artifact used to be reported as
+// invalid instead of retryable.
+func probeMediaDetailsAttempt(ctx context.Context, path, probesize, analyze string, singleThread bool) (MediaProbe, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, probeBudget())
 	defer cancel()
 
@@ -95,14 +129,19 @@ func ProbeMediaDetails(ctx context.Context, path string) (MediaProbe, error) {
 		// probesize/analyzeduration are the two knobs that stop it from
 		// buffering an entire multi-GB source, and the frame count is never
 		// counted here (no -count_frames).
-		"-probesize", probeMaxAllocBytes(),
-		"-analyzeduration", "5M",
+		"-probesize", probesize,
+		"-analyzeduration", analyze,
+	}
+	if singleThread {
+		args = append(args, "-threads", "1")
+	}
+	args = append(args,
 		"-show_data_hash", "sha256",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
 		path,
-	}
+	)
 	cmd := exec.CommandContext(probeCtx, "ffprobe", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

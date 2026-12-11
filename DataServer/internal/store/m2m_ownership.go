@@ -178,6 +178,32 @@ func (s *SQLiteStore) GetJobForClient(ctx context.Context, jobID, clientID strin
 	return scanJobRow(row)
 }
 
+// GetJobCancelForClient exposes the cancellation provenance without widening
+// the shared jobColumns projection used by every job read. A missing column
+// (pre-migration schema) is returned as an error the polling handler treats
+// as "no cancel metadata", never as a 500.
+func (s *SQLiteStore) GetJobCancelForClient(ctx context.Context, jobID, clientID string) (map[string]any, error) {
+	if jobID == "" || requireM2MClient(clientID) != nil {
+		return nil, sql.ErrNoRows
+	}
+	row := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(j.cancel_reason, ''), COALESCE(j.cancel_source, ''), COALESCE(j.cancelled_at, '')
+		 FROM jobs j
+		 WHERE j.job_id = ?
+		   AND EXISTS (SELECT 1 FROM creator_forwardings cf
+		               WHERE cf.target_job_id = j.job_id
+		                 AND cf.external_client_id = ?)`, jobID, strings.TrimSpace(clientID))
+	var reason, source, at string
+	if err := row.Scan(&reason, &source, &at); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"reason": reason,
+		"source": source,
+		"at":     at,
+	}, nil
+}
+
 func (s *SQLiteStore) GetArtifactsByJobForClient(ctx context.Context, jobID, clientID string, limit int) ([]Artifact, error) {
 	if jobID == "" || requireM2MClient(clientID) != nil {
 		return nil, storecore.ErrCreatorForwardingNoRow

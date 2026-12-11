@@ -27,6 +27,26 @@ type Reader interface {
 	Counts(ctx context.Context) (Counts, error)
 }
 
+// CancelSource names the authority that cancelled a job. It is persisted so
+// the Producer can distinguish a temporary lane-busy deferral from a
+// deterministic asset failure.
+const (
+	CancelSourceOwner            = "owner"
+	CancelSourceLaneBusy         = "lane_busy"
+	CancelSourceWorkerShutdown   = "worker_shutdown"
+	CancelSourceAssetPreparation = "asset_preparation"
+	CancelSourceRemoteCancelled  = "remote_cancelled"
+	CancelSourceReconciler       = "reconciler"
+)
+
+// CancelCommand carries the structured provenance of one cancellation.
+// Reason is required; Source defaults to owner for legacy callers.
+type CancelCommand struct {
+	Reason string
+	Source string
+	Actor  string
+}
+
 // Writer is the canonical write-only job mutation surface.
 // Implemented by store.SQLiteJobRepository.
 //
@@ -49,6 +69,10 @@ type Writer interface {
 	// Cancel transitions a job to CANCELLED. Idempotent on terminal
 	// states. Single-tx: UPDATE + history + event.
 	Cancel(ctx context.Context, id, reason string, revision int) error
+
+	// CancelWithReason is Cancel with persisted provenance. The legacy
+	// Cancel delegates here with Source=owner.
+	CancelWithReason(ctx context.Context, id string, cmd CancelCommand, revision int) error
 
 	// Delete hard-deletes a job and its supplementary rows from persistence.
 	// Returns no error if the job is already gone (idempotent).

@@ -46,7 +46,7 @@ func TestProbeMediaDetailsClassifiesInvalidInput(t *testing.T) {
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	_, err := ProbeMediaDetails(context.Background(), "broken.mp4")
 	var probeErr *ProbeError
@@ -89,6 +89,67 @@ func TestProbeMediaDetailsHonoursItsOwnBudget(t *testing.T) {
 	}
 	if probeErr.Kind != ProbeFailureTimeout {
 		t.Fatalf("kind = %s, want %s", probeErr.Kind, ProbeFailureTimeout)
+	}
+}
+
+// TestProbeMediaDetailsRetriesWithLowMemoryAfterKilledProbe pins the OOM
+// defence: the first probe is SIGKILLed, the low-memory retry succeeds, so a
+// transient memory spike cannot turn a valid artifact into a probe verdict.
+func TestProbeMediaDetailsRetriesWithLowMemoryAfterKilledProbe(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "first-run")
+	invocations := filepath.Join(dir, "invocations")
+	script := filepath.Join(dir, "ffprobe")
+	body := "#!/bin/sh\necho run >> " + invocations + "\n" +
+		"if [ ! -f " + marker + " ]; then touch " + marker + "; kill -9 $$; fi\n" +
+		"cat <<'JSON'\n" +
+		`{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"r_frame_rate":"24/1","time_base":"1/90000"}],"format":{"duration":"12.0"}}` +
+		"\nJSON\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	probe, err := ProbeMediaDetails(context.Background(), filepath.Join(dir, "artifact.mp4"))
+	if err != nil {
+		t.Fatalf("ProbeMediaDetails = %v, want the low-memory retry to succeed", err)
+	}
+	if probe.VideoCodec != "h264" || !probe.HasVideo {
+		t.Fatalf("probe = %+v, want the retry's video facts", probe)
+	}
+	runs, err := os.ReadFile(invocations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(runs), "run"); got != 2 {
+		t.Fatalf("ffprobe invocations = %d, want 2 (killed + low-memory retry)", got)
+	}
+}
+
+// TestProbeMediaDetailsKilledProbeRetriesOnceThenReportsEnvironment bounds the
+// retry: a host that kills both probes still yields PROBE_KILLED (retryable),
+// never a deterministic artifact verdict.
+func TestProbeMediaDetailsKilledProbeRetriesOnceThenReportsEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	invocations := filepath.Join(dir, "invocations")
+	script := filepath.Join(dir, "ffprobe")
+	body := "#!/bin/sh\necho run >> " + invocations + "\nkill -9 $$\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	_, err := ProbeMediaDetails(context.Background(), filepath.Join(dir, "artifact.mp4"))
+	var probeErr *ProbeError
+	if !errors.As(err, &probeErr) || probeErr.Kind != ProbeFailureKilled || !probeErr.Environment() {
+		t.Fatalf("error = %v, want PROBE_KILLED environment failure", err)
+	}
+	runs, readErr := os.ReadFile(invocations)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if got := strings.Count(string(runs), "run"); got != 2 {
+		t.Fatalf("ffprobe invocations = %d, want exactly 2 attempts", got)
 	}
 }
 

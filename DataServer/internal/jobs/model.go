@@ -33,9 +33,15 @@ type Job struct {
 	MaxRetries  int       `json:"max_retries"`            // configured retry budget
 	StartedAt   time.Time `json:"started_at,omitempty"`   // when work began
 	CompletedAt time.Time `json:"completed_at,omitempty"` // when work finished
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	Payload     string    `json:"-"` // opaque JSON blob (Ondata 3 PR3 final)
+	// Cancellation provenance (ticket belen-stefano-postmortem/06). A
+	// terminal CANCELLED without a source and reason is undiagnosable: the
+	// operator cannot tell a lane-busy deferral from an asset failure.
+	CancelReason string    `json:"cancel_reason,omitempty"`
+	CancelSource string    `json:"cancel_source,omitempty"`
+	CancelledAt  time.Time `json:"cancelled_at,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	Payload      string    `json:"-"` // opaque JSON blob (Ondata 3 PR3 final)
 
 	// WorkspaceID scopes the job to an InstaEdit workspace when it is
 	// created through the InstaEdit BFF. It is nil for legacy jobs

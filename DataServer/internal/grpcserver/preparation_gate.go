@@ -38,6 +38,11 @@ const (
 	// reaching PREPARED. The reservation is stale; the claim must not
 	// proceed.
 	PreparationExpired
+	// PreparationRejected means the task contract itself is invalid (for
+	// example a source window beyond the asset duration). Retrying cannot
+	// fix it: the placement must fail the task immediately instead of
+	// leaving the job RUNNING and the longform lane occupied.
+	PreparationRejected
 )
 
 // String returns the human-readable label for a PreparationDecision.
@@ -51,6 +56,8 @@ func (d PreparationDecision) String() string {
 		return "READY"
 	case PreparationExpired:
 		return "EXPIRED"
+	case PreparationRejected:
+		return "REJECTED"
 	default:
 		return fmt.Sprintf("UNKNOWN(%d)", int(d))
 	}
@@ -410,7 +417,10 @@ func (pg *PreparationGate) ensurePrepared(ctx context.Context, workerID string, 
 		}
 		if !taskContract.RequiresPrefetch(spec) {
 			if err := taskContract.Validate(spec); err != nil {
-				return PreparationWaiting, fmt.Errorf("preparation gate: task contract rejected: %w", err)
+				// A contract rejection is deterministic: the same payload will
+				// be rejected on every tick. Returning WAITING here left jobs
+				// RUNNING for 17-62 minutes and held the longform lane.
+				return PreparationRejected, fmt.Errorf("preparation gate: task contract rejected: %w", err)
 			}
 			// Bypassing asset prefetch must never bypass the PREPARE/FINALIZE
 			// lifecycle fence. FINALIZE clears this durable bit only after its

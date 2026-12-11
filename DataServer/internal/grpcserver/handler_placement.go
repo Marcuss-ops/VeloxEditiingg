@@ -35,6 +35,39 @@ const (
 	capacityFullCooldown = 30 * time.Second
 )
 
+// The rejected-contract path only needs the canonical Fail writers, not the
+// whole repositories. Narrow interfaces keep the fail-fast decision testable.
+type taskContractFailer interface {
+	Fail(ctx context.Context, id, reason string, revision int) error
+}
+
+type jobContractFailer interface {
+	Fail(ctx context.Context, id, reason string) error
+}
+
+// failPreparationRejectedTask closes both layers of a deterministically invalid
+// task. The task failure is mandatory; the job failure is attempted in the same
+// tick so the Producer stops polling instead of watching a dead job.
+func failPreparationRejectedTask(
+	ctx context.Context,
+	tasks taskContractFailer,
+	jobs jobContractFailer,
+	taskID, jobID, reason string,
+	revision int,
+) error {
+	if tasks != nil {
+		if err := tasks.Fail(ctx, taskID, reason, revision); err != nil {
+			return fmt.Errorf("fail task %s: %w", taskID, err)
+		}
+	}
+	if jobs != nil && strings.TrimSpace(jobID) != "" {
+		if err := jobs.Fail(ctx, jobID, reason); err != nil {
+			return fmt.Errorf("fail job %s: %w", jobID, err)
+		}
+	}
+	return nil
+}
+
 // signalAllPlacements wakes the push placer of every live session. A result
 // can promote tasks owned by OTHER workers from PENDING to READY (the
 // certification fan-out); waking only the reporting worker left every idle
@@ -216,6 +249,21 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 		blocked := false
 		if gate := h.getPrepGate(); h.config.StrictPrefetchClaim && gate != nil {
 			decision, err := gate.EnsurePreparedWithReservations(ctx, workerID, candidate, cachedReservations)
+			if decision == PreparationRejected {
+				// Deterministic contract failure: fail the task and the parent
+				// job now, and do not requeue the candidate. Handling this before
+				// the generic error branch is what makes the rejection fail-fast.
+				reason := "preparation gate rejected the task contract"
+				if err != nil {
+					reason = err.Error()
+				}
+				if failErr := failPreparationRejectedTask(ctx, h.taskRepo, h.jobsRepo, candidate.TaskID, candidate.JobID, reason, candidate.Revision); failErr != nil {
+					logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed,
+						"[PLACEMENT] fail task after contract rejection worker=%s task=%s: %v",
+						workerID, candidate.TaskID, failErr)
+				}
+				return
+			}
 			if err != nil {
 				logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] preparation gate check failed worker=%s task=%s: %v", workerID, candidate.TaskID, err)
 				return

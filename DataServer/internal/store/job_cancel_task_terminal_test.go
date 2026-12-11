@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"velox-server/internal/jobs"
 )
 
 func TestCancelTerminalizesActiveTasksAndAttemptsAtomically(t *testing.T) {
@@ -44,6 +46,53 @@ func TestCancelTerminalizesActiveTasksAndAttemptsAtomically(t *testing.T) {
 	}
 	if attemptStatus != "CANCELLED" || errorCode != "TASK_CANCELLED" {
 		t.Fatalf("attempt after cancel = status=%q error_code=%q", attemptStatus, errorCode)
+	}
+
+	var reason, source, cancelledAt, completedAt string
+	if err := db.QueryRow(`SELECT cancel_reason,cancel_source,cancelled_at,completed_at FROM jobs WHERE job_id='job-cancel-active'`).
+		Scan(&reason, &source, &cancelledAt, &completedAt); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "restart cleanup" || source != jobs.CancelSourceOwner {
+		t.Fatalf("cancel provenance = reason=%q source=%q", reason, source)
+	}
+	if cancelledAt == "" || completedAt == "" {
+		t.Fatalf("cancel timestamps = cancelled_at=%q completed_at=%q, want both stamped", cancelledAt, completedAt)
+	}
+}
+
+func TestCancelWithReasonPersistsStructuredProvenance(t *testing.T) {
+	store, db := openStaleReconcilerTestDB(t)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec(`
+		INSERT INTO jobs (job_id,status,max_retries,revision,created_at,updated_at,migrated_at)
+		VALUES ('job-cancel-typed','RUNNING',3,4,?,?,?)`, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := NewSQLiteJobRepository(store)
+	err := repo.CancelWithReason(context.Background(), "job-cancel-typed", jobs.CancelCommand{
+		Reason: "ASSET_PREPARATION_FAILED",
+		Source: jobs.CancelSourceAssetPreparation,
+		Actor:  "worker-57",
+	}, 4)
+	if err != nil {
+		t.Fatalf("CancelWithReason: %v", err)
+	}
+
+	var reason, source, completedAt string
+	if err := db.QueryRow(`SELECT cancel_reason,cancel_source,completed_at FROM jobs WHERE job_id='job-cancel-typed'`).
+		Scan(&reason, &source, &completedAt); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "ASSET_PREPARATION_FAILED" || source != jobs.CancelSourceAssetPreparation {
+		t.Fatalf("provenance = reason=%q source=%q", reason, source)
+	}
+	if completedAt == "" {
+		t.Fatal("CancelWithReason did not stamp completed_at")
+	}
+	if err := repo.CancelWithReason(context.Background(), "job-cancel-typed", jobs.CancelCommand{Reason: ""}, 4); err == nil {
+		t.Fatal("CancelWithReason accepted an empty reason")
 	}
 }
 
