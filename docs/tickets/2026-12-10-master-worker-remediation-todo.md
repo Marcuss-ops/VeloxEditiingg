@@ -326,3 +326,40 @@ implemented here as new atomic commits.
   architecture checks. `main-baseline` still reports the known nine lint
   findings. `nightly-jobs-smoke` lacks its `VELOX_ADMIN_TOKEN` secret and fails
   at preflight; neither failure is caused by the placement fix.
+
+## Live follow-up — 2026-12-12: direct assembly enforce
+
+- Master 51's persistent systemd journal was inspected for the five successful
+  Belén jobs from 2026-12-11:
+  `job_68a4f3a03972b7d6`, `job_d3f8b891988fe201`,
+  `job_3c3e21d3629ce9ea`, `job_cb1302d93d735ef5`, and
+  `job_68e0d2955edfa345`. All five were `SUCCEEDED`; each has a
+  `[CHUNKED] direct assembly shadow match` and a
+  `[BLOBSTORE] promote enforce rename=success` record. There were zero direct
+  assembly shadow mismatch or fallback records and zero promotion rename
+  fallback records in this five-job window. The fourth job logged transient
+  chunk write/retry errors before its final shadow match and successful
+  promotion; the job and artifact completed successfully.
+- After that 5/3 shadow-match preflight, `VELOX_CHUNKED_DIRECT_ASSEMBLY=enforce`
+  was installed in `/etc/velox-server.env` on Master 51 and the service was
+  restarted. The container reports both `VELOX_PROMOTE_MODE=enforce` and
+  `VELOX_CHUNKED_DIRECT_ASSEMBLY=enforce`; `/health` returned healthy on
+  v1.4.62, commit `4b97d951b2d172f43376f2a4d48315f1148c5c6e`. A pre-change
+  copy of the env file is retained as
+  `/etc/velox-server.env.bak-20261212-chunked-direct-assembly`.
+- Main now has the targeted `9239abdbc` config validation/default fix,
+  cherry-picked as `d9699d79`, plus `047b04fa`, which aligns `FromEnv` runtime
+  defaults to `enforce` (the cherry-pick alone did not change
+  `config_runtime.go`). Both commits are pushed. The worker direct-source HTTP
+  client now reuses the shared pooled transport in `0d305875`, also pushed.
+- The five runs do not close every adjacent operational item: their tasks were
+  too short to demonstrate lease renewal; prewarm telemetry showed 36–39%
+  speculative bytes unused and did not explicitly report a zero SHA-mismatch
+  counter; and the single-worker deployment does not establish a cache-aware
+  placement percentile. Keep those claims open pending the specific evidence.
+- `origin/integration/20261211` was reviewed but not deleted. Its current diff
+  from main spans many files, not only the two residuals previously described.
+  The shared transport line was applied independently. `probe_error.go` and
+  its tests are isolated (no production callers even on that branch), so they
+  remain deferred rather than adding unused code. Preserve the branch until
+  every remaining delta has been reconciled.
