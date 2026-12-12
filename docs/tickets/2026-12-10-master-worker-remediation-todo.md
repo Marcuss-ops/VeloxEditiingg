@@ -363,3 +363,19 @@ implemented here as new atomic commits.
   its tests are isolated (no production callers even on that branch), so they
   remain deferred rather than adding unused code. Preserve the branch until
   every remaining delta has been reconciled.
+
+## Worker 57 storage cleanup — 2026-12-12
+
+- Before cleanup, `/` had 115 GB free and `/var/lib/velox-worker` used 1.7 GB.
+  The worker asset cache (1.4 GB), current prejob evidence (202 MB), prepared
+  windows (33 MB), render-failure diagnostics, and 4 GB system journal were
+  inspected and retained; they are live cache or useful operational evidence.
+- Removed 16 unreferenced historical Worker images by digest. Kept the running
+  image `sha256:b80bebb7…` and the immediately preceding rollback image
+  `sha256:1c472cce…`; the older `sha256:f7825766…` and other intermediate
+  images were removed. The active Worker container was not restarted. Available
+  disk increased from 115 GB to 119 GB; `velox-worker` remains active and its
+  container health is `healthy`.
+- Seven exited Docker container records from June/July remain listed by
+  `docker ps -a`, but the daemon returned “no such container” for their IDs on
+  inspect/removal. No filesystem-level container cleanup was attempted.
