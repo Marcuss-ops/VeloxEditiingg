@@ -82,11 +82,11 @@ func loadRuntimeConfig(dataDir string, raw RawConfig) RuntimeConfig {
 	c.MediaProbeConcurrency = raw.Int("VELOX_MEDIA_PROBE_CONCURRENCY", probeDefault, 1)
 	c.PromoteMode = strings.ToLower(strings.TrimSpace(raw.Get("VELOX_PROMOTE_MODE")))
 	if c.PromoteMode == "" {
-		c.PromoteMode = "shadow"
+		c.PromoteMode = "enforce"
 	}
 	c.DirectAssemblyMode = strings.ToLower(strings.TrimSpace(raw.Get("VELOX_CHUNKED_DIRECT_ASSEMBLY")))
 	if c.DirectAssemblyMode == "" {
-		c.DirectAssemblyMode = "shadow"
+		c.DirectAssemblyMode = "enforce"
 	}
 
 	return c
