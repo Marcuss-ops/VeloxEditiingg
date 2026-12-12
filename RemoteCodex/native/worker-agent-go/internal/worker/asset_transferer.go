@@ -369,7 +369,10 @@ func (t *masterAssetTransferer) assetTransferRequestForSource(assetID, sourceURI
 	if err != nil || parsed.Scheme != "https" || !isAllowedDirectSourceHost(parsed.Hostname()) || (parsed.Port() != "" && parsed.Port() != "443") {
 		return "", nil, nil, fmt.Errorf("worker direct asset source rejected for %s", assetID)
 	}
-	client := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	// Reuse the shared pooled transport. A bare client uses the default
+	// transport's small per-host idle pool and can serialize concurrent direct
+	// asset downloads behind connection churn.
+	client := &http.Client{Transport: assetTransport, Timeout: 2 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return fmt.Errorf("too many redirects")
 		}
