@@ -375,6 +375,11 @@ implemented here as new atomic commits.
 - Seven exited Docker container records from June/July remain listed by
   `docker ps -a`, but the daemon returned “no such container” for their IDs on
   inspect/removal. No filesystem-level container cleanup was attempted.
+- After the pooled-transport rollout on 2026-12-13, removed the obsolete
+  `sha256:1c472cce…` image. Kept the active `sha256:dcd53ef2…` image and the
+  previous known-good rollback `sha256:b80bebb7…`. Worker 57 remained healthy;
+  `/` reports 118 GB free. The stale exited-container records and operational
+  caches remain untouched.
 
 ## Worker 57 pooled transport rollout — 2026-12-13
 
@@ -423,3 +428,13 @@ implemented here as new atomic commits.
   `ready_local=260 sampled=200 missing=101 size_mismatch=0`. No storage
   reconciliation `--apply` was run. Classify the sampled missing references
   against the live source before deciding whether any repair is warranted.
+- **Lease renewal evidence:** Master logs contain 157 accepted
+  `TaskLeaseRenewal extended task` events since 2026-12-10. For task
+  `4864ccba-159a-4aa3-833a-de03e0df6542` in `job_82ff261d5629c25c`, the
+  post-renewal database row showed `SUCCEEDED`, revision 7, and expiry
+  `2026-12-12T14:18:21Z`, exactly 30 minutes after the accepted renewal at
+  13:48:21Z. Targeted Master store/gRPC and Worker lease-renewal tests passed.
+  This verifies Master acceptance and persistence, but does not certify one
+  task running beyond the initial 30-minute TTL or renewal continuity through
+  a Master restart; investigation of the two historical lease-loss incidents
+  also remains open.
