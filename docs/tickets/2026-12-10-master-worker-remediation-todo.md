@@ -493,3 +493,32 @@ implemented here as new atomic commits.
   stall from worker-process/session interruption or a host event. Do not
   change TTL/heartbeat behavior without Worker-side evidence; retain the
   incident root cause as open pending Worker 57 journal evidence.
+
+## Release and rollout — v1.4.63 — 2026-12-13
+
+- Canonical version bump is commit `b3656b7baa659a06323eafc3e676bcb5118373b8`
+  with annotated tag `v1.4.63`. Worker release run `49092262552` passed race
+  tests, image build, Cosign signing/verification, baseline and real-bootstrap
+  certification. Its pinned digest is
+  `ghcr.io/marcuss-ops/velox-worker@sha256:51cb9b12b75e52e8ffd600268b9652ef3986af08cc6361b39286404de392c4bf`.
+- Master tag release run `49093310723` passed all four race-test shards, image
+  build and Cosign signing. Its pinned digest is
+  `ghcr.io/marcuss-ops/velox-server@sha256:f59cb2af4fafbcb99fa886ca665f7f0d8c3be07cb197905ef84554c5d146cd7e`.
+  Release verification run `49094089872` resolved both version tags and
+  passed keyless Cosign verification.
+- FleetController updated Worker 57 through operation
+  `deploy-host_57_129_132_133-1797154995448765137` (`SUCCEEDED`). The live
+  WorkerCard then reported `CONNECTED/HEALTHY`, `v1.4.63`,
+  `digest_match=true` for the pinned Worker digest, and zero active jobs.
+- Master 51 was updated locally at 09:46 UTC through
+  `scripts/operator/deploy-production.sh --local --apply`. The live container
+  runs the pinned Master digest above; `/health` reports version `1.4.63`,
+  commit `b3656b7baa659a06323eafc3e676bcb5118373b8`, and `/ready` reports
+  `status=ready` with gRPC started. Both
+  `VELOX_PROMOTE_MODE=enforce` and
+  `VELOX_CHUNKED_DIRECT_ASSEMBLY=enforce` remained active.
+- The first deployment preflight correctly stopped before modifying the
+  production env because the OpenBao materializer did not carry
+  `VELOX_CHUNKED_DIRECT_ASSEMBLY`. Commit `27bdc9d5` updates the local deploy
+  helper and OpenBao resolver to preserve and validate that rollout mode. The
+  subsequent local preflight and apply passed without dropping the setting.
