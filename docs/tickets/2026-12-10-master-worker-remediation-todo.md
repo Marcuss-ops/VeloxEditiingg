@@ -353,12 +353,19 @@ implemented here as new atomic commits.
   speculative bytes unused and did not explicitly report a zero SHA-mismatch
   counter; and the single-worker deployment does not establish a cache-aware
   placement percentile. Keep those claims open pending the specific evidence.
-- `origin/integration/20261211` was reviewed but not deleted. Its current diff
-  from main spans many files, not only the two residuals previously described.
-  The shared transport line was applied independently. `probe_error.go` and
-  its tests are isolated (no production callers even on that branch), so they
-  remain deferred rather than adding unused code. Preserve the branch until
-  every remaining delta has been reconciled.
+- `origin/integration/20261211` was reviewed but not deleted. The earlier
+  three-dot diff measured changes from the merge base, not the current tree
+  difference. A direct tip-to-tip comparison (`git diff origin/main
+  origin/integration/20261211`) reports 73 changed paths (1,604 insertions,
+  1,217 deletions). Main already contains the independently landed runtime
+  enforce defaults, pooled transport and linear placement validation. The
+  integration tip also changes delivery scheduling, prefetch diagnostics,
+  asset reconciliation, cancellation migration and worker publisher paths;
+  it deletes the main asset-storage reconciliation implementation, so merging
+  the branch would regress main. `probe_error.go` and its tests have no
+  production callers and remain deferred. Keep the branch; review any desired
+  residual as a focused main-based change rather than merging this divergent
+  tree.
 
 ## Worker 57 storage cleanup — 2026-12-12
 
@@ -461,3 +468,28 @@ implemented here as new atomic commits.
   `/ready` reports `status=ok`, `db=ok`, `migrations=ok`; the container remains
   healthy. The quarantined Drive-backed assets remain available for later
   source-specific re-materialization if a job needs them.
+
+## Live follow-up — 2026-12-13: WorkerCard and lease incident boundary
+
+- At 09:12 UTC, the Master admin WorkerCard for immutable ID
+  `host_57_129_132_133` reported `CONNECTED`, `HEALTHY`, software `v1.4.62`,
+  and `digest_match=true`. The running digest was
+  `sha256:dcd53ef2d4bbe6a20e38d9a19cc9ac009c4c934c0ed71e8e279263dd1126da51`,
+  the signed image built from `0d305875d390060ae23892093883aca21a54491e`;
+  the previous digest was `sha256:b80bebb7…`. The update operation completed
+  `SUCCEEDED` at 08:20:14 UTC. This confirms the pooled transport release is
+  live. At the card read, four task slots were occupied, so no additional
+  production canary was started.
+- The WorkerCard had recent Master-stream EOF / connection-refused messages
+  around 08:23 UTC, after the Master restart. By 09:12 UTC the worker had a
+  fresh heartbeat, an active session and running tasks; the transient
+  disconnect had recovered. No restart or corrective action was taken on the
+  Worker.
+- Read-only history for the two 2026-12-09 lease-loss clusters shows Master
+  `TASK_RUNTIME_DISAPPEARED` events with `reason_code=heartbeat_missing`,
+  followed by `LEASE_EXPIRED` attempts. Historical Worker sessions/logs for
+  that interval are unavailable on Master 51. The evidence supports loss of
+  runtime heartbeats/renewal delivery but does not distinguish an executor
+  stall from worker-process/session interruption or a host event. Do not
+  change TTL/heartbeat behavior without Worker-side evidence; retain the
+  incident root cause as open pending Worker 57 journal evidence.
