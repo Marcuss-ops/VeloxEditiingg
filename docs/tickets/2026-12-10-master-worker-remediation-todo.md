@@ -438,3 +438,26 @@ implemented here as new atomic commits.
   task running beyond the initial 30-minute TTL or renewal continuity through
   a Master restart; investigation of the two historical lease-loss incidents
   also remains open.
+
+## Live follow-up — 2026-12-13: Master local storage reconciliation
+
+- The earlier 101/200 startup sample was expanded with a read-only scan of
+  the live database and asset directory. The canonical dry-run found 161
+  `external_missing_file` rows, all `clip` assets with `drive_deferred`
+  provenance. It found no size mismatch, out-of-root key, or ephemeral asset.
+  None of the 161 assets was referenced by an active job; 59 had no historical
+  `job_asset_refs`, while the remaining references belonged only to terminal
+  jobs (126 SUCCEEDED, 62 CANCELLED, 6 FAILED references).
+- Before changing rows, an online SQLite backup was written to
+  `/var/lib/velox/maintenance/asset-registry/velox.db.pre-missing-drive-deferred-quarantine-20261213T090224Z`
+  (8,785,268,736 bytes); `PRAGMA quick_check` returned `ok`.
+- The canonical
+  `velox-admin reconcile-local-storage --apply --limit 50000` path proposed
+  only `QUARANTINED` for these externally sourced missing copies. It applied
+  161 rows and skipped 0. No asset rows, source records, or files were deleted.
+- Post-apply dry-run scanned 110 remaining READY/local assets and reported
+  zero missing files, size mismatches, or out-of-root paths. The live registry
+  now has 8,362 DELETED, 843 QUARANTINED, and 110 READY/local assets. Master
+  `/ready` reports `status=ok`, `db=ok`, `migrations=ok`; the container remains
+  healthy. The quarantined Drive-backed assets remain available for later
+  source-specific re-materialization if a job needs them.
