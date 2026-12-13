@@ -379,3 +379,16 @@ implemented here as new atomic commits.
 - Seven exited Docker container records from June/July remain listed by
   `docker ps -a`, but the daemon returned “no such container” for their IDs on
   inspect/removal. No filesystem-level container cleanup was attempted.
+
+## Worker 57 pooled transport rollout — 2026-12-13
+
+- Worker image workflow `48951803287` passed worker race tests, image build,
+  signing and verification, and immutable-digest certification for source
+  commit `0d305875d390060ae23892093883aca21a54491e`. Published image digest:
+  `sha256:dcd53ef2d4bbe6a20e38d9a19cc9ac009c4c934c0ed71e8e279263dd1126da51`
+  (version `1.4.62`).
+- FleetController update operation
+  `a8d3ce80-d583-4494-aa40-7463761179e1` completed `SUCCEEDED`. The live
+  WorkerCard reports `CONNECTED/HEALTHY`, zero active jobs/slots, and
+  `digest_match=true` for the published digest above. The direct-source asset
+  client now runs with the shared pooled HTTP transport on Worker 57.
