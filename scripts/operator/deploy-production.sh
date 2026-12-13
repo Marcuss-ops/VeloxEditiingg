@@ -106,6 +106,21 @@ case "$VELOX_PROMOTE_MODE" in
 esac
 log "blob promotion mode=$VELOX_PROMOTE_MODE"
 
+# Direct assembly is also an operator-controlled rollout gate. Preserve its
+# active local value across a routine image deployment, just as above for blob
+# promotion; otherwise the complete env materialization would silently drop
+# the enforce setting.
+if [[ "$LOCAL_MODE" == 1 && -z "${VELOX_CHUNKED_DIRECT_ASSEMBLY:-}" ]]; then
+    VELOX_CHUNKED_DIRECT_ASSEMBLY="$(sudo sed -n 's/^VELOX_CHUNKED_DIRECT_ASSEMBLY=//p' /etc/velox-server.env | tail -n 1)" \
+        || fail "impossibile leggere VELOX_CHUNKED_DIRECT_ASSEMBLY dal Master"
+fi
+VELOX_CHUNKED_DIRECT_ASSEMBLY="${VELOX_CHUNKED_DIRECT_ASSEMBLY:-enforce}"
+case "$VELOX_CHUNKED_DIRECT_ASSEMBLY" in
+    off|shadow|enforce) ;;
+    *) fail "VELOX_CHUNKED_DIRECT_ASSEMBLY deve essere off, shadow o enforce" ;;
+esac
+log "chunked direct assembly mode=$VELOX_CHUNKED_DIRECT_ASSEMBLY"
+
 # Input opzionali del resolver (TLS gate) — pass-through, mai obbligatori qui:
 # il resolver applica lo stesso contratto di validate-master-env.sh.
 export VELOX_ALLOWED_WORKER_IPS="${VELOX_ALLOWED_WORKER_IPS:-}"
@@ -135,6 +150,7 @@ VELOX_SMOKE_ASSET_ID="$VELOX_SMOKE_ASSET_ID" \
 VELOX_SOCIAL_API_URL="$VELOX_SOCIAL_API_URL" \
 VELOX_SOCIAL_CALLBACK_BASE_URL="$VELOX_SOCIAL_CALLBACK_BASE_URL" \
 VELOX_PROMOTE_MODE="$VELOX_PROMOTE_MODE" \
+VELOX_CHUNKED_DIRECT_ASSEMBLY="$VELOX_CHUNKED_DIRECT_ASSEMBLY" \
     bash "$RESOLVER" --require-all
 
 log "validate env (locale, blocking)"

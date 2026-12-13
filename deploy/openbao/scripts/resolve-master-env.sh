@@ -39,6 +39,8 @@
 #   VELOX_SOCIAL_API_TIMEOUT_MS=30000
 #   VELOX_PROMOTE_MODE=shadow (off / shadow / enforce; local deploy preserves
 #                             the active setting when the operator omits it)
+#   VELOX_CHUNKED_DIRECT_ASSEMBLY=enforce (off / shadow / enforce; local
+#                             deploy preserves the active setting)
 #   VELOX_SOCIAL_ARTIFACT_PUBLIC_URL=
 #   VELOX_DRIVE_CLIENT_ID / VELOX_DRIVE_CLIENT_SECRET / VELOX_DRIVE_REDIRECT_URI
 #   VELOX_SMOKE_DRIVE_FOLDER_ID
@@ -178,6 +180,7 @@ VELOX_QUARANTINE_GC_DAYS="${VELOX_QUARANTINE_GC_DAYS:-${VELOX_RETENTION_ARTIFACT
 VELOX_TASKGRAPH_TICK="${VELOX_TASKGRAPH_TICK:-100ms}"
 VELOX_COMPATIBILITY_MODE="${VELOX_COMPATIBILITY_MODE:-strict}"
 VELOX_PROMOTE_MODE="${VELOX_PROMOTE_MODE:-shadow}"
+VELOX_CHUNKED_DIRECT_ASSEMBLY="${VELOX_CHUNKED_DIRECT_ASSEMBLY:-enforce}"
 VELOX_SOCIAL_API_TIMEOUT_MS="${VELOX_SOCIAL_API_TIMEOUT_MS:-30000}"
 VELOX_SOCIAL_API_URL="${VELOX_SOCIAL_API_URL:-}"
 VELOX_SOCIAL_CALLBACK_BASE_URL="${VELOX_SOCIAL_CALLBACK_BASE_URL:-}"
@@ -193,6 +196,10 @@ VELOX_ALLOWED_WORKER_IPS="${VELOX_ALLOWED_WORKER_IPS:-}"
 case "$VELOX_PROMOTE_MODE" in
     off|shadow|enforce) ;;
     *) fail "VELOX_PROMOTE_MODE deve essere off, shadow o enforce" ;;
+esac
+case "$VELOX_CHUNKED_DIRECT_ASSEMBLY" in
+    off|shadow|enforce) ;;
+    *) fail "VELOX_CHUNKED_DIRECT_ASSEMBLY deve essere off, shadow o enforce" ;;
 esac
 
 for req in VELOX_MASTER_PUBLIC_URL VELOX_GRPC_CONTROL_ENDPOINT VELOX_VERSION \
@@ -293,6 +300,7 @@ render() { printf '%s=%s\n' "$1" "${2:-}"; }
     render VELOX_QUARANTINE_GC_DAYS "$VELOX_QUARANTINE_GC_DAYS"
     render VELOX_TASKGRAPH_TICK "$VELOX_TASKGRAPH_TICK"
     render VELOX_PROMOTE_MODE "$VELOX_PROMOTE_MODE"
+    render VELOX_CHUNKED_DIRECT_ASSEMBLY "$VELOX_CHUNKED_DIRECT_ASSEMBLY"
     printf '\n# ── Compatibility migration policy ─────────────────────────────\n'
     render VELOX_COMPATIBILITY_MODE "$VELOX_COMPATIBILITY_MODE"
     printf '\n# ── InstaEdit Control JWT (InstaEdit→Velox identity) ────────────\n'
