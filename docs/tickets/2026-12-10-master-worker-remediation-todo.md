@@ -251,15 +251,11 @@ implemented here as new atomic commits.
   `direct_social_upload`, two `drive_deferred`) had no job references and
   were quarantined using the canonical reconciliation path; they were not
   marked valid. A subsequent dry-run reported no further local findings.
-- **Still open; do not mark the overall checklist complete:** blob promotion
-  enforce has 1/3 required real-video successes (two remain, with explicit
-  successful enforce-rename records required); chunked direct assembly stays
-  `shadow` pending its own 0/3 → 3/3 certification; Producer 77 video source
-  prewarm/E2E cannot be performed from this checkout; and live renewal of a
-  long-running task lease was not observed on an active production job.
-  Those operational proofs require the corresponding real workloads. No
-  missing asset was fabricated and neither canary was inferred from unit
-  tests.
+- **Open as of the 2026-12-11 snapshot; superseded by the dated live records
+  below:** blob promotion enforce had 1/3 real-video successes, and chunked
+  direct assembly remained in `shadow`. Producer 77 prewarm/E2E and live
+  renewal of a long-running task lease were not yet observed. No missing asset
+  was fabricated and neither canary was inferred from unit tests.
 
 ## Follow-up — linear placement validation (2026-12-11)
 
@@ -317,11 +313,11 @@ implemented here as new atomic commits.
   mismatch recurred. Three `media.stock` jobs were still running during this
   attempt; retry and the next two real videos await a drained queue and a
   stable host.
-- `VELOX_CHUNKED_DIRECT_ASSEMBLY` remains `shadow`; no default flip or
-  `PlacementTag` removal has been made. The 10x placement canary remains
-  required before that removal. `origin/integration/20261211` remains intact
-  because its `asset_transferer.go` and `probe_error.go` changes have not been
-  reconciled into separate reviewed work.
+- As of this 2026-12-11 20:07 UTC note, `VELOX_CHUNKED_DIRECT_ASSEMBLY`
+  remained `shadow`; the later 2026-12-12 record below supersedes that state.
+  `PlacementTag` removal still requires the separate 10x placement canary.
+  `origin/integration/20261211` remains intact because its wider residual diff
+  has not been fully reconciled.
 - CI for this documentation commit's parent passed the regular CI and all
   architecture checks. `main-baseline` still reports the known nine lint
   findings. `nightly-jobs-smoke` lacks its `VELOX_ADMIN_TOKEN` secret and fails
@@ -392,3 +388,38 @@ implemented here as new atomic commits.
   WorkerCard reports `CONNECTED/HEALTHY`, zero active jobs/slots, and
   `digest_match=true` for the published digest above. The direct-source asset
   client now runs with the shared pooled HTTP transport on Worker 57.
+
+## Live follow-up — 2026-12-13
+
+- **Direct assembly enforce canary: 3/3.** Master 51 was restarted at
+  2026-12-12 08:20:33 UTC after installing
+  `VELOX_CHUNKED_DIRECT_ASSEMBLY=enforce`. The first three real Belén video
+  jobs afterward all completed with a verified `READY` final artifact and a
+  successful Drive delivery:
+
+  | Job | Completed UTC | Artifact bytes | SHA-256 | Delivery |
+  |---|---|---:|---|---|
+  | `job_ee193248a178eb7e` | 2026-12-12 09:40:35 | 651,312,692 | `513f0918a03613f52790e51d8849f26659c9bc43fcbd8eccc877a8595e258604` | `SUCCEEDED` |
+  | `job_60d5dc7cca6d6cb8` | 2026-12-12 12:12:19 | 672,307,312 | `dce200fec5959556d970d779503d7ac7fa38c4e95167906c048162a31023d7bf` | `SUCCEEDED` |
+  | `job_82ff261d5629c25c` | 2026-12-12 13:48:59 | 663,935,058 | `cfc0c0aee8bb42eda6ca8e6bd8f91382f8ad7268f2f13a841489333ffc66046` | `SUCCEEDED` |
+
+  All three used the chunked master-stream upload path. Across their journal
+  window there were 3 `[BLOBSTORE] promote enforce rename=success` records,
+  zero direct-assembly fallback records, zero shadow-mismatch records, and
+  zero promotion fallback records. This closes the direct-assembly enforce
+  video canary and exceeds the blob-promotion 3/3 threshold. It does not
+  certify the separate 10x PlacementTag canary.
+- **Social resolver URL corrected on Master 51.** The installed URL had been
+  `https://api.instaedit.org/api`, while the client appends `/api/v1/...`,
+  producing a duplicated `/api` path and 404. The runtime base is now
+  `https://api.instaedit.org`; a bearer-authenticated POST to the resulting
+  resolver path reached the InstaEdit handler (422 for the intentionally
+  empty test body instead of 404). Master was restarted at 2026-12-13 08:23Z;
+  `/health` is healthy, `/ready` is ready, and Worker 57 reconnected healthy.
+  Producer-to-Master `GET /api/v1/social/channels` with its real M2M key and
+  workspace remains to be verified; the Producer host refused the available
+  SSH key, so no M2M secret was copied or exposed.
+- **New read-only storage alert:** Master startup reported
+  `ready_local=260 sampled=200 missing=101 size_mismatch=0`. No storage
+  reconciliation `--apply` was run. Classify the sampled missing references
+  against the live source before deciding whether any repair is warranted.
