@@ -49,12 +49,9 @@ type adminAssemblyRecoveryAudit struct {
 // validating its persisted plan and dependencies. The state transition,
 // idempotency record, and operator audit event commit atomically.
 func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request AdminAssemblyRecoveryRequest) (AdminAssemblyRecoveryResult, error) {
-	request.JobID = strings.TrimSpace(request.JobID)
-	request.RequestID = strings.TrimSpace(request.RequestID)
-	request.ActorID = strings.TrimSpace(request.ActorID)
-	request.Reason = strings.TrimSpace(request.Reason)
-	if s == nil || s.db == nil || request.JobID == "" || request.RequestID == "" || request.ExpectedRevision < 0 || request.ActorID == "" || request.Reason == "" || len(request.RequestID) > 128 || len(request.Reason) > 500 {
-		return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: job_id, request_id, actor_id, reason and a non-negative expected_revision are required")
+	request, err := normalizeAdminAssemblyRecoveryRequest(s, request)
+	if err != nil {
+		return AdminAssemblyRecoveryResult{}, err
 	}
 
 	conn, err := s.db.Conn(ctx)
@@ -74,25 +71,13 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 
 	requestHash := sha256.Sum256([]byte(request.RequestID))
 	eventID := "ar_" + hex.EncodeToString(requestHash[:])
-	var priorJobID, priorMetadata string
-	err = conn.QueryRowContext(ctx, `SELECT resource_id, metadata_json FROM audit_events WHERE id=?`, eventID).Scan(&priorJobID, &priorMetadata)
-	if err == nil {
-		if priorJobID != request.JobID {
-			return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryConflict
-		}
-		var prior adminAssemblyRecoveryAudit
-		if json.Unmarshal([]byte(priorMetadata), &prior) != nil || prior.JobID != request.JobID || prior.TaskID == "" {
-			return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: stored idempotency record is invalid")
-		}
-		prior.Replayed = true
-		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-			return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery replay commit", err)
-		}
-		committed = true
-		return prior.AdminAssemblyRecoveryResult, nil
+	prior, replayed, err := replayAdminAssemblyRecovery(ctx, conn, eventID, request.JobID)
+	if err != nil {
+		return AdminAssemblyRecoveryResult{}, err
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery idempotency lookup", err)
+	if replayed {
+		committed = true
+		return prior, nil
 	}
 
 	var jobStatus string
@@ -183,57 +168,26 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 		}
 		assetSHAs[asset.SHA256] = struct{}{}
 	}
-	verifiedRows, err := conn.QueryContext(ctx, `
-		SELECT d.asset_id,d.asset_key,d.sha256
-		  FROM job_asset_refs r
-		  JOIN worker_asset_downloads d ON d.worker_id=r.worker_id AND d.asset_key=r.asset_key
-		 WHERE r.job_id=? AND d.hash_verified=1 AND d.state IN ('READY','CACHE_HIT')`, request.JobID)
+	verifiedSHAs, err := loadVerifiedAssemblyAssetSHAs(ctx, conn, request.JobID, assetSHAs)
 	if err != nil {
-		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery verified-asset lookup", err)
-	}
-	verifiedSHAs := make(map[string]struct{}, len(assetSHAs))
-	for verifiedRows.Next() {
-		var assetID, assetKey, sha string
-		if err := verifiedRows.Scan(&assetID, &assetKey, &sha); err != nil {
-			_ = verifiedRows.Close()
-			return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery verified-asset scan", err)
-		}
-		for _, candidate := range []string{assetID, assetKey, sha} {
-			candidate = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(candidate)), "sha256:")
-			if candidate != "" {
-				if _, required := assetSHAs[candidate]; required {
-					verifiedSHAs[candidate] = struct{}{}
-				}
-			}
-		}
-	}
-	if err := verifiedRows.Err(); err != nil {
-		_ = verifiedRows.Close()
-		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery verified-asset rows", err)
-	}
-	if err := verifiedRows.Close(); err != nil {
-		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery verified-asset close", err)
+		return AdminAssemblyRecoveryResult{}, err
 	}
 	if len(verifiedSHAs) != len(assetSHAs) {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
 
-	var dependencies []string
-	if err := json.Unmarshal([]byte(dependsOnJSON), &dependencies); err != nil {
-		return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: decode dependencies: %w", err)
+	dependenciesComplete, err := adminAssemblyRecoveryDependenciesComplete(ctx, conn, request.JobID, dependsOnJSON)
+	if err != nil {
+		return AdminAssemblyRecoveryResult{}, err
 	}
-	for _, dependencyID := range dependencies {
-		var dependencyStatus string
-		if err := conn.QueryRowContext(ctx, `SELECT status FROM tasks WHERE task_id=? AND job_id=?`, dependencyID, request.JobID).Scan(&dependencyStatus); err != nil || dependencyStatus != string(taskgraph.StatusSucceeded) {
-			return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
-		}
+	if !dependenciesComplete {
+		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
-
-	var readyArtifacts int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM artifacts WHERE job_id=? AND LOWER(status) IN ('ready','verified','succeeded')`, request.JobID).Scan(&readyArtifacts); err != nil {
-		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery artifact check", err)
+	hasReadyArtifacts, err := adminAssemblyRecoveryHasReadyArtifact(ctx, conn, request.JobID)
+	if err != nil {
+		return AdminAssemblyRecoveryResult{}, err
 	}
-	if readyArtifacts != 0 {
+	if hasReadyArtifacts {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
 
@@ -288,4 +242,93 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	}
 	committed = true
 	return result, nil
+}
+
+func normalizeAdminAssemblyRecoveryRequest(s *SQLiteStore, request AdminAssemblyRecoveryRequest) (AdminAssemblyRecoveryRequest, error) {
+	request.JobID = strings.TrimSpace(request.JobID)
+	request.RequestID = strings.TrimSpace(request.RequestID)
+	request.ActorID = strings.TrimSpace(request.ActorID)
+	request.Reason = strings.TrimSpace(request.Reason)
+	if s == nil || s.db == nil || request.JobID == "" || request.RequestID == "" || request.ExpectedRevision < 0 || request.ActorID == "" || request.Reason == "" || len(request.RequestID) > 128 || len(request.Reason) > 500 {
+		return AdminAssemblyRecoveryRequest{}, fmt.Errorf("admin assembly recovery: job_id, request_id, actor_id, reason and a non-negative expected_revision are required")
+	}
+	return request, nil
+}
+
+func replayAdminAssemblyRecovery(ctx context.Context, conn *sql.Conn, eventID, jobID string) (AdminAssemblyRecoveryResult, bool, error) {
+	var priorJobID, priorMetadata string
+	err := conn.QueryRowContext(ctx, `SELECT resource_id, metadata_json FROM audit_events WHERE id=?`, eventID).Scan(&priorJobID, &priorMetadata)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AdminAssemblyRecoveryResult{}, false, nil
+	}
+	if err != nil {
+		return AdminAssemblyRecoveryResult{}, false, wrapDBInfrastructure("admin assembly recovery idempotency lookup", err)
+	}
+	if priorJobID != jobID {
+		return AdminAssemblyRecoveryResult{}, false, ErrAdminAssemblyRecoveryConflict
+	}
+	var prior adminAssemblyRecoveryAudit
+	if json.Unmarshal([]byte(priorMetadata), &prior) != nil || prior.JobID != jobID || prior.TaskID == "" {
+		return AdminAssemblyRecoveryResult{}, false, fmt.Errorf("admin assembly recovery: stored idempotency record is invalid")
+	}
+	prior.Replayed = true
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return AdminAssemblyRecoveryResult{}, false, wrapDBInfrastructure("admin assembly recovery replay commit", err)
+	}
+	return prior.AdminAssemblyRecoveryResult, true, nil
+}
+
+func loadVerifiedAssemblyAssetSHAs(ctx context.Context, conn *sql.Conn, jobID string, required map[string]struct{}) (map[string]struct{}, error) {
+	rows, err := conn.QueryContext(ctx, `
+		SELECT d.asset_id,d.asset_key,d.sha256
+		  FROM job_asset_refs r
+		  JOIN worker_asset_downloads d ON d.worker_id=r.worker_id AND d.asset_key=r.asset_key
+		 WHERE r.job_id=? AND d.hash_verified=1 AND d.state IN ('READY','CACHE_HIT')`, jobID)
+	if err != nil {
+		return nil, wrapDBInfrastructure("admin assembly recovery verified-asset lookup", err)
+	}
+	verified := make(map[string]struct{}, len(required))
+	for rows.Next() {
+		var assetID, assetKey, sha string
+		if err := rows.Scan(&assetID, &assetKey, &sha); err != nil {
+			_ = rows.Close()
+			return nil, wrapDBInfrastructure("admin assembly recovery verified-asset scan", err)
+		}
+		for _, candidate := range []string{assetID, assetKey, sha} {
+			candidate = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(candidate)), "sha256:")
+			if _, ok := required[candidate]; candidate != "" && ok {
+				verified[candidate] = struct{}{}
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, wrapDBInfrastructure("admin assembly recovery verified-asset rows", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, wrapDBInfrastructure("admin assembly recovery verified-asset close", err)
+	}
+	return verified, nil
+}
+
+func adminAssemblyRecoveryDependenciesComplete(ctx context.Context, conn *sql.Conn, jobID, dependsOnJSON string) (bool, error) {
+	var dependencies []string
+	if err := json.Unmarshal([]byte(dependsOnJSON), &dependencies); err != nil {
+		return false, fmt.Errorf("admin assembly recovery: decode dependencies: %w", err)
+	}
+	for _, dependencyID := range dependencies {
+		var status string
+		if err := conn.QueryRowContext(ctx, `SELECT status FROM tasks WHERE task_id=? AND job_id=?`, dependencyID, jobID).Scan(&status); err != nil || status != string(taskgraph.StatusSucceeded) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func adminAssemblyRecoveryHasReadyArtifact(ctx context.Context, conn *sql.Conn, jobID string) (bool, error) {
+	var count int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM artifacts WHERE job_id=? AND LOWER(status) IN ('ready','verified','succeeded')`, jobID).Scan(&count); err != nil {
+		return false, wrapDBInfrastructure("admin assembly recovery artifact check", err)
+	}
+	return count != 0, nil
 }

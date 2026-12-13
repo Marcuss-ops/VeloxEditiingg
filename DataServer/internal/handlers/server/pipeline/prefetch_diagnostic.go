@@ -83,117 +83,9 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 			}
 		}
 
-		// The FutureAssetPlan can address artifacts that are produced by the job
-		// itself (final_audio/final_video by content hash). Those are not part
-		// of the declared input list, so a failed download for them would be
-		// invisible in the per-input view above; surface them explicitly.
-		declared := make(map[string]struct{}, len(job.assets)*2)
-		for _, asset := range job.assets {
-			for _, key := range []string{asset.AssetID, asset.AssetKey} {
-				if key = strings.TrimSpace(key); key != "" {
-					declared[key] = struct{}{}
-				}
-			}
-		}
-		planFailures := make([]prefetchPlanFailure, 0, 10)
-		planAssets, planFailed := 0, 0
-		planDownloadIDs := make(map[string]struct{}, len(downloads))
-		planFailedIDs := make(map[string]struct{}, len(downloads))
-		for id, download := range downloads {
-			if _, ok := declared[id]; ok {
-				continue
-			}
-			planAssets++
-			planDownloadIDs[id] = struct{}{}
-			if download.state != "FAILED" {
-				continue
-			}
-			planFailed++
-			planFailedIDs[id] = struct{}{}
-			if len(planFailures) == cap(planFailures) {
-				continue
-			}
-			planFailures = append(planFailures, prefetchPlanFailure{
-				AssetID:      id,
-				State:        download.state,
-				Error:        firstNonEmpty(download.errorDetail, download.errorCode),
-				ErrorCode:    download.errorCode,
-				ErrorDetail:  download.errorDetail,
-				WorkerID:     download.workerID,
-				UpdatedAt:    download.updatedAt,
-				HTTPStatus:   download.httpStatus,
-				ContentRange: download.contentRange,
-			})
-		}
-		for id, failure := range eventFailures {
-			if _, ok := declared[id]; ok {
-				continue
-			}
-			if _, ok := planFailedIDs[id]; ok {
-				continue
-			}
-			if _, ok := planDownloadIDs[id]; !ok {
-				planAssets++
-			}
-			planFailed++
-			if len(planFailures) < cap(planFailures) {
-				planFailures = append(planFailures, prefetchPlanFailure{
-					AssetID: id, SHA256: failure.sha256, SourceURI: failure.sourceURI, State: "FAILED",
-					Error:     firstNonEmpty(failure.error, failure.errorDetail, failure.errorCode),
-					ErrorCode: failure.errorCode, ErrorDetail: failure.errorDetail,
-					UpdatedAt: failure.updatedAt, HTTPStatus: failure.httpStatus,
-				})
-			}
-		}
-		sort.SliceStable(planFailures, func(i, j int) bool {
-			return planFailures[i].AssetID < planFailures[j].AssetID
-		})
-
-		blocking := make([]string, 0, 10)
-		for _, item := range items {
-			if item.State == "READY" || item.State == "CACHE_HIT" {
-				continue
-			}
-			reason := item.ErrorDetail
-			if reason == "" {
-				reason = item.ErrorCode
-			}
-			if reason == "" {
-				reason = "no prefetch event and no worker download row"
-			}
-			blocking = append(blocking, item.AssetID+": "+item.State+" ("+reason+")")
-			if len(blocking) == cap(blocking) {
-				break
-			}
-		}
-
-		diagnosis := "prefetch non schedulato: nessun worker ha rivendicato gli asset"
-		switch {
-		case terminalJobStatus(job.status):
-			diagnosis = "job terminale: " + job.status
-		case planFailed > 0:
-			diagnosis = fmt.Sprintf("prefetch fallito su %d asset del piano non materializzati", planFailed)
-			if reason := firstNonEmpty(planFailures[0].ErrorDetail, planFailures[0].ErrorCode); reason != "" {
-				diagnosis += ": " + reason
-			}
-		case failed > 0:
-			diagnosis = fmt.Sprintf("prefetch fallito su %d/%d asset", failed, len(items))
-			for _, item := range items {
-				if item.State != "FAILED" {
-					continue
-				}
-				if reason := firstNonEmpty(item.ErrorDetail, item.ErrorCode); reason != "" {
-					diagnosis += ": " + reason
-				}
-				break
-			}
-		case job.workerName != "" && downloading > 0:
-			diagnosis = "prefetch in corso sul worker assegnato"
-		case job.workerName != "":
-			diagnosis = "worker assegnato: prefetch in coda o in attesa di asset"
-		case dispatchStatus != "":
-			diagnosis = "nessun worker assegnato; stato journal: " + dispatchStatus
-		}
+		planAssets, planFailed, planFailures := buildPrefetchPlanFailures(job.assets, downloads, eventFailures)
+		blocking := buildPrefetchBlocking(items)
+		diagnosis := prefetchDiagnosis(job, planFailed, planFailures, failed, items, downloading, dispatchStatus)
 
 		c.JSON(http.StatusOK, gin.H{
 			"ok":                     true,
@@ -243,6 +135,114 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 			"items":    items,
 		})
 	}
+}
+
+func buildPrefetchPlanFailures(assets []prefetchPayloadAsset, downloads map[string]prefetchDownload, eventFailures map[string]prefetchAssetFailure) (int, int, []prefetchPlanFailure) {
+	// The FutureAssetPlan can address artifacts produced by the job itself.
+	// These are not in the declared input list, so surface their failures here.
+	declared := make(map[string]struct{}, len(assets)*2)
+	for _, asset := range assets {
+		for _, key := range []string{asset.AssetID, asset.AssetKey} {
+			if key = strings.TrimSpace(key); key != "" {
+				declared[key] = struct{}{}
+			}
+		}
+	}
+	planFailures := make([]prefetchPlanFailure, 0, 10)
+	planAssets, planFailed := 0, 0
+	planDownloadIDs := make(map[string]struct{}, len(downloads))
+	planFailedIDs := make(map[string]struct{}, len(downloads))
+	for id, download := range downloads {
+		if _, ok := declared[id]; ok {
+			continue
+		}
+		planAssets++
+		planDownloadIDs[id] = struct{}{}
+		if download.state != "FAILED" {
+			continue
+		}
+		planFailed++
+		planFailedIDs[id] = struct{}{}
+		if len(planFailures) == cap(planFailures) {
+			continue
+		}
+		planFailures = append(planFailures, prefetchPlanFailure{
+			AssetID: id, State: download.state,
+			Error:     firstNonEmpty(download.errorDetail, download.errorCode),
+			ErrorCode: download.errorCode, ErrorDetail: download.errorDetail,
+			WorkerID: download.workerID, UpdatedAt: download.updatedAt,
+			HTTPStatus: download.httpStatus, ContentRange: download.contentRange,
+		})
+	}
+	for id, failure := range eventFailures {
+		if _, ok := declared[id]; ok {
+			continue
+		}
+		if _, ok := planFailedIDs[id]; ok {
+			continue
+		}
+		if _, ok := planDownloadIDs[id]; !ok {
+			planAssets++
+		}
+		planFailed++
+		if len(planFailures) < cap(planFailures) {
+			planFailures = append(planFailures, prefetchPlanFailure{
+				AssetID: id, SHA256: failure.sha256, SourceURI: failure.sourceURI, State: "FAILED",
+				Error:     firstNonEmpty(failure.error, failure.errorDetail, failure.errorCode),
+				ErrorCode: failure.errorCode, ErrorDetail: failure.errorDetail,
+				UpdatedAt: failure.updatedAt, HTTPStatus: failure.httpStatus,
+			})
+		}
+	}
+	sort.SliceStable(planFailures, func(i, j int) bool {
+		return planFailures[i].AssetID < planFailures[j].AssetID
+	})
+	return planAssets, planFailed, planFailures
+}
+
+func buildPrefetchBlocking(items []prefetchAssetView) []string {
+	blocking := make([]string, 0, 10)
+	for _, item := range items {
+		if item.State == "READY" || item.State == "CACHE_HIT" {
+			continue
+		}
+		reason := firstNonEmpty(item.ErrorDetail, item.ErrorCode, "no prefetch event and no worker download row")
+		blocking = append(blocking, item.AssetID+": "+item.State+" ("+reason+")")
+		if len(blocking) == cap(blocking) {
+			break
+		}
+	}
+	return blocking
+}
+
+func prefetchDiagnosis(job *prefetchJob, planFailed int, planFailures []prefetchPlanFailure, failed int, items []prefetchAssetView, downloading int, dispatchStatus string) string {
+	diagnosis := "prefetch non schedulato: nessun worker ha rivendicato gli asset"
+	switch {
+	case terminalJobStatus(job.status):
+		diagnosis = "job terminale: " + job.status
+	case planFailed > 0:
+		diagnosis = fmt.Sprintf("prefetch fallito su %d asset del piano non materializzati", planFailed)
+		if reason := firstNonEmpty(planFailures[0].ErrorDetail, planFailures[0].ErrorCode); reason != "" {
+			diagnosis += ": " + reason
+		}
+	case failed > 0:
+		diagnosis = fmt.Sprintf("prefetch fallito su %d/%d asset", failed, len(items))
+		for _, item := range items {
+			if item.State == "FAILED" {
+				if reason := firstNonEmpty(item.ErrorDetail, item.ErrorCode); reason != "" {
+					diagnosis += ": " + reason
+				}
+				break
+			}
+		}
+	case job.workerName != "" && downloading > 0:
+		diagnosis = "prefetch in corso sul worker assegnato"
+	case job.workerName != "":
+		diagnosis = "worker assegnato: prefetch in coda o in attesa di asset"
+	case dispatchStatus != "":
+		diagnosis = "nessun worker assegnato; stato journal: " + dispatchStatus
+	}
+	return diagnosis
 }
 
 type prefetchJob struct {

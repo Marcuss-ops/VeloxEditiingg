@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -81,7 +82,7 @@ func (s *SQLiteStore) GetPrefetchDiagnosticJob(ctx context.Context, jobID string
 		   FROM jobs WHERE job_id = ?`, jobID,
 	).Scan(&job.Status, &job.CreatedAt, &startedAt, &assignedAt, &workerName, &requestJSON, &pending)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("store: load prefetch diagnostic job: %w", err)
@@ -127,7 +128,7 @@ func (s *SQLiteStore) GetPrefetchDiagnosticTask(ctx context.Context, jobID strin
 		 LIMIT 1`, jobID, contract.VideoAssemblyCopyExecutorID).
 		Scan(&task.TaskID, &task.Status, &task.Revision, &task.ExecutorID, &payloadJSON)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("store: load prefetch diagnostic task: %w", err)

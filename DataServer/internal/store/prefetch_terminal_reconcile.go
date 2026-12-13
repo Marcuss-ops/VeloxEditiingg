@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ func (r *SQLiteTaskRepository) FailStalledPrefetchJob(ctx context.Context, jobID
 	var status string
 	var revision int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(status,''),COALESCE(revision,0) FROM jobs WHERE job_id=?`, jobID).Scan(&status, &revision); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return false, "", nil
 		}
 		return false, "", fmt.Errorf("prefetch watchdog: load job: %w", err)
@@ -54,7 +55,7 @@ func (r *SQLiteTaskRepository) FailStalledPrefetchJob(ctx context.Context, jobID
 	 ORDER BY t.created_at DESC,t.task_id LIMIT 1`, jobID).
 		Scan(&taskID, &taskStatus, &taskPayload, &taskUpdatedAt)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return false, "", nil
 		}
 		return false, "", fmt.Errorf("prefetch watchdog: load assembly task: %w", err)
@@ -190,7 +191,7 @@ func loadTerminalPrefetchAssetState(ctx context.Context, tx *sql.Tx, jobID strin
 		if err == nil {
 			return strings.ToUpper(strings.TrimSpace(state)), errorCode, errorDetail, httpStatus, true, nil
 		}
-		if err != sql.ErrNoRows {
+		if !errors.Is(err, sql.ErrNoRows) {
 			return "", "", "", 0, false, fmt.Errorf("prefetch watchdog: load asset %q state: %w", asset.AssetID, err)
 		}
 	}
@@ -216,7 +217,7 @@ func (r *SQLiteTaskRepository) ReconcileTerminalPrefetchFailure(ctx context.Cont
 	var revision int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(status,''),COALESCE(revision,0),COALESCE(request_json,'{}') FROM jobs WHERE job_id=?`, jobID).
 		Scan(&status, &revision, &requestJSON); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return false, "", nil
 		}
 		return false, "", fmt.Errorf("prefetch terminal reconcile: load job: %w", err)
@@ -236,7 +237,7 @@ func (r *SQLiteTaskRepository) ReconcileTerminalPrefetchFailure(ctx context.Cont
 	 ORDER BY t.created_at DESC,t.task_id LIMIT 1`, jobID).
 		Scan(&taskID, &taskStatus, &taskPayload)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return false, "", nil
 		}
 		return false, "", fmt.Errorf("prefetch terminal reconcile: load assembly task: %w", err)
@@ -287,7 +288,7 @@ func (r *SQLiteTaskRepository) ReconcileTerminalPrefetchFailure(ctx context.Cont
 				found = true
 				break
 			}
-			if err != sql.ErrNoRows {
+			if !errors.Is(err, sql.ErrNoRows) {
 				return false, "", fmt.Errorf("prefetch terminal reconcile: load asset %q state: %w", asset.AssetID, err)
 			}
 		}
@@ -360,13 +361,4 @@ func (r *SQLiteTaskRepository) ReconcileTerminalPrefetchFailure(ctx context.Cont
 		return false, "", fmt.Errorf("prefetch terminal reconcile: commit: %w", err)
 	}
 	return true, message, nil
-}
-
-func firstPrefetchIdentity(asset terminalPrefetchAsset) string {
-	for _, value := range []string{asset.AssetID, asset.AssetKey, asset.SHA256} {
-		if value = strings.TrimSpace(value); value != "" {
-			return value
-		}
-	}
-	return "unknown-asset"
 }
