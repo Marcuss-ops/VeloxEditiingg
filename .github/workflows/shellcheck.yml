@@ -30,4 +30,5 @@ jobs:
             tests/worker-cert/asset_dependency_check.sh \
             tests/worker-cert/pass_criteria.sh \
             scripts/api/jobs_smoke.sh \
+            tests/smoke/jobs_smoke_preflight_test.sh \
             scripts/creator_push_smoke.sh

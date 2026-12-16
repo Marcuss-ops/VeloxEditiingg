@@ -47,12 +47,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Preflight fixtures (no token, no production request)
+        run: bash tests/smoke/jobs_smoke_preflight_test.sh
+
       - name: Smoke /api/v1/jobs (make jobs-smoke)
         env:
-          VELOX_MASTER_URL:    ${{ vars.VELOX_MASTER_URL || 'https://velox.example.com' }}
-          VELOX_ADMIN_TOKEN:   ${{ secrets.VELOX_ADMIN_TOKEN }}
-          JOBS_POLL_TIMEOUT_S: ${{ github.event.inputs.jobs_poll_timeout_s || '60' }}
-          JOBS_IDEM_KEY:       ${{ github.event.inputs.jobs_idem_key || format('nightly-jobs-smoke-{0}', github.run_id) }}
+          VELOX_MASTER_URL:             ${{ vars.VELOX_MASTER_URL }}
+          VELOX_ADMIN_TOKEN:            ${{ secrets.VELOX_ADMIN_TOKEN }}
+          VELOX_SMOKE_REQUIRE_HTTPS:    '1'
+          VELOX_ALLOWED_MASTER_HOSTS:   ${{ vars.VELOX_ALLOWED_MASTER_HOSTS }}
+          JOBS_POLL_TIMEOUT_S:          ${{ github.event.inputs.jobs_poll_timeout_s || '60' }}
+          JOBS_IDEM_KEY:                ${{ github.event.inputs.jobs_idem_key || format('nightly-jobs-smoke-{0}', github.run_id) }}
         shell: bash
         run: |
           set -euo pipefail
@@ -66,8 +71,6 @@ jobs:
           if [[ -z "${VELOX_MASTER_URL:-}" ]]; then
             echo "FATAL: VELOX_MASTER_URL not configured"; exit 2
           fi
-          echo "  VELOX_MASTER_URL    : $VELOX_MASTER_URL"
-          echo "  JOBS_IDEM_KEY      : $JOBS_IDEM_KEY"
-          echo "  JOBS_POLL_TIMEOUT_S: $JOBS_POLL_TIMEOUT_S"
+          bash scripts/api/jobs_smoke.sh --preflight
           echo "--- running make jobs-smoke ---"
           make jobs-smoke

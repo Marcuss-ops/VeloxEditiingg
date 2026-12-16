@@ -43,6 +43,14 @@
 # Environment contract:
 #   VELOX_MASTER_URL    (optional) Base URL of the Velox server.
 #                       Default: http://127.0.0.1:8000
+#                       Placeholder hosts (*.example.com, example.org), credentials
+#                       in URL and query/fragment are always rejected. When
+#                       VELOX_SMOKE_REQUIRE_HTTPS=1 (nightly workflow), the URL must
+#                       be explicitly set and use HTTPS. VELOX_ALLOWED_MASTER_HOSTS
+#                       (comma-separated) optionally allowlists the exact host.
+#   VELOX_SMOKE_REQUIRE_HTTPS (optional) "1" enforces the production preflight.
+#   VELOX_ALLOWED_MASTER_HOSTS (optional) Comma-separated authorized hostnames.
+#   --preflight         Validate tools/token/URL only; never contacts the network.
 #   VELOX_ADMIN_TOKEN   (mandatory) Bearer for the admin surface. Source
 #                       precedence: 1. VELOX_ADMIN_TOKEN env var,
 #                       2. TOKEN_FILE env var (path to dotenv).
@@ -84,9 +92,16 @@ usage() {
   exit 0
 }
 
-if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-  usage
-fi
+preflight_only=0
+case "${1:-}" in
+  "") ;;
+  --preflight) preflight_only=1 ;;
+  --help|-h) usage ;;
+  *)
+    echo "FATAL: unknown argument: $1" >&2
+    exit 2
+    ;;
+esac
 
 # ---- prerequisites ----------------------------------------------------------
 for bin in curl jq; do
@@ -126,11 +141,85 @@ ADMIN_TOKEN=$(resolve_token) || exit 2
 # is intentionally opaque/social_gateway and must never be used by this test.
 JOBS_DESTINATION_ID="${JOBS_DESTINATION_ID:-drive-smoke}"
 
-# ---- server URL -------------------------------------------------------------
+# ---- server URL + fail-closed preflight -------------------------------------
+if [[ "${VELOX_SMOKE_REQUIRE_HTTPS:-0}" == "1" && -z "${VELOX_MASTER_URL:-}" ]]; then
+  echo "FATAL: VELOX_MASTER_URL not configured (production preflight requires HTTPS endpoint)" >&2
+  exit 2
+fi
 MASTER_URL="${VELOX_MASTER_URL:-http://127.0.0.1:8000}"
 MASTER_URL="${MASTER_URL%/}"   # strip trailing slash
+
+validate_master_url() {
+  local url="$1"
+  if [[ -z "$url" || "$url" =~ [[:space:]] ]]; then
+    echo "FATAL: VELOX_MASTER_URL is empty or contains whitespace" >&2
+    return 1
+  fi
+  if [[ "$url" != http://* && "$url" != https://* ]]; then
+    echo "FATAL: VELOX_MASTER_URL must use http:// or https://" >&2
+    return 1
+  fi
+  if [[ "$url" == *'?'* || "$url" == *'#'* ]]; then
+    echo "FATAL: VELOX_MASTER_URL must not contain query or fragment" >&2
+    return 1
+  fi
+  local scheme authority rest host
+  scheme="${url%%://*}"
+  rest="${url#*://}"
+  authority="${rest%%/*}"
+  if [[ "$authority" == *'@'* ]]; then
+    echo "FATAL: VELOX_MASTER_URL must not embed credentials" >&2
+    return 1
+  fi
+  if [[ -z "$authority" || "$authority" == *':'* && ! "${authority#*:}" =~ ^[0-9]+$ ]]; then
+    echo "FATAL: VELOX_MASTER_URL has an invalid host/port" >&2
+    return 1
+  fi
+  host="${authority%%:*}"
+  local lower_host
+  lower_host="${host,,}"
+  if [[ "${VELOX_SMOKE_REQUIRE_HTTPS:-0}" == "1" && "$scheme" != "https" ]]; then
+    echo "FATAL: VELOX_MASTER_URL must be HTTPS in production preflight" >&2
+    return 1
+  fi
+  case "$lower_host" in
+    ""|velox.example.com|*.example.com|example.com|example.org|example.net|*.example|*.invalid|placeholder|placeholder.local)
+      echo "FATAL: VELOX_MASTER_URL uses a placeholder hostname: $lower_host" >&2
+      return 1
+      ;;
+  esac
+  if [[ "${VELOX_SMOKE_REQUIRE_HTTPS:-0}" == "1" ]]; then
+    case "$lower_host" in
+      localhost|127.0.0.1|0.0.0.0|::1)
+        echo "FATAL: production preflight rejects loopback VELOX_MASTER_URL" >&2
+        return 1
+        ;;
+    esac
+  fi
+  if [[ -n "${VELOX_ALLOWED_MASTER_HOSTS:-}" ]]; then
+    local allowed=0 candidate
+    IFS=',' read -ra _allowed_hosts <<< "${VELOX_ALLOWED_MASTER_HOSTS}"
+    for candidate in "${_allowed_hosts[@]}"; do
+      candidate="${candidate//[[:space:]]/}"
+      candidate="${candidate,,}"
+      if [[ "$candidate" == "$lower_host" ]]; then allowed=1; break; fi
+    done
+    if [[ "$allowed" != "1" ]]; then
+      echo "FATAL: VELOX_MASTER_URL host is not authorized: $lower_host" >&2
+      return 1
+    fi
+  fi
+  return 0
+}
+validate_master_url "$MASTER_URL" || exit 2
+
 ADMIN_KEYS_URL="${MASTER_URL}/api/v1/admin/m2m/keys"
 JOBS_URL="${MASTER_URL}/api/v1/jobs"
+
+if [[ "$preflight_only" == "1" ]]; then
+  echo "PREFLIGHT_OK target=${MASTER_URL} destination=${JOBS_DESTINATION_ID}"
+  exit 0
+fi
 
 # ---- ephemeral client provisioning ------------------------------------------
 # client_id derives from epoch seconds so back-to-back smokes get distinct
