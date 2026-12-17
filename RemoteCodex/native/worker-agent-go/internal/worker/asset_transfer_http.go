@@ -18,6 +18,21 @@ var assetTransport = &http.Transport{
 	DialContext:         dialPublicAssetAddress,
 }
 
+// masterAssetTransport is reserved for the configured Master asset endpoint.
+// MasterURL is operator configuration and commonly resolves to RFC1918 or a
+// loopback address in local integration tests; redirects are still pinned to
+// that exact configured host by assetTransferRequest. Arbitrary external
+// source_uri requests continue to use assetTransport and its public-IP pin.
+var masterAssetTransport = &http.Transport{
+	MaxIdleConns:          128,
+	MaxIdleConnsPerHost:   64,
+	IdleConnTimeout:       90 * time.Second,
+	TLSHandshakeTimeout:   15 * time.Second,
+	ResponseHeaderTimeout: 30 * time.Second,
+	ForceAttemptHTTP2:     true,
+	DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+}
+
 // dialPublicAssetAddress pins a hostname to a validated DNS answer for this
 // connection. Every returned address must be public, and the actual dial uses
 // that validated IP so a second DNS lookup cannot rebind the destination.

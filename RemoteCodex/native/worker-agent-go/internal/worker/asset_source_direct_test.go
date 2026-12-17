@@ -9,9 +9,9 @@ import (
 )
 
 func TestAssetTransferRequestForMasterCarriesExpectedSHA256(t *testing.T) {
-	transferer := &masterAssetTransferer{w: &Worker{config: &config.WorkerConfig{MasterURL: "https://master.example"}}}
+	transferer := &masterAssetTransferer{w: &Worker{config: &config.WorkerConfig{MasterURL: "http://127.0.0.1:8080"}}}
 	want := "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
-	urlText, _, _, err := transferer.assetTransferRequestForSource("drive-1", "", want)
+	urlText, _, client, err := transferer.assetTransferRequestForSource("drive-1", "", want)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,6 +22,9 @@ func TestAssetTransferRequestForMasterCarriesExpectedSHA256(t *testing.T) {
 	if got := parsed.Query().Get("expected_sha256"); got != "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" {
 		t.Fatalf("expected_sha256 = %q, want normalized digest", got)
 	}
+	if client == nil || client.Transport != masterAssetTransport {
+		t.Fatal("configured Master URL did not use the trusted Master transport")
+	}
 }
 
 func TestAssetTransferRequestForSourceUsesDirectDriveWithoutMasterToken(t *testing.T) {
@@ -31,6 +34,9 @@ func TestAssetTransferRequestForSourceUsesDirectDriveWithoutMasterToken(t *testi
 	}
 	if url == "" || token == nil || token() != "" || client == nil {
 		t.Fatalf("direct source wiring = url=%q token_present=%t client=%v", url, token != nil, client)
+	}
+	if client.Transport != assetTransport {
+		t.Fatal("producer source URI bypassed the public-IP-pinned transport")
 	}
 }
 

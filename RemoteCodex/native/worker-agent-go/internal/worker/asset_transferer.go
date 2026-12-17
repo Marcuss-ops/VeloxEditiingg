@@ -322,7 +322,7 @@ func (t *masterAssetTransferer) assetTransferRequest(assetID string) (downloadUR
 		baseHost = strings.ToLower(strings.TrimSpace(parsed.Host))
 	}
 	client = &http.Client{
-		Transport: assetTransport,
+		Transport: masterAssetTransport,
 		Timeout:   2 * time.Minute,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
