@@ -248,6 +248,8 @@ type Worker struct {
 	assetIntegrityMu sync.Mutex
 	prewarmCertMu    sync.Mutex
 	prewarmCertRuns  map[string]*prewarmCertRun
+	prewarmPoolOnce  sync.Once
+	prewarmPoolSem   chan struct{}
 	prewarmSemOnce   sync.Once
 	prewarmSem       chan struct{}
 	// sourceLocators are trusted, worker-scoped source descriptors received in

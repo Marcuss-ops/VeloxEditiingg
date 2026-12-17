@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	assetPrewarmWorkers     = 2
-	assetPrewarmItemTimeout = 20 * time.Minute
-	assetPrewarmSendTimeout = 5 * time.Second
+	assetPrewarmWorkers      = 2
+	assetPrewarmRequestLimit = 2
+	assetPrewarmItemTimeout  = 20 * time.Minute
+	assetPrewarmSendTimeout  = 5 * time.Second
 )
 
 type prewarmCertRun struct {
@@ -68,9 +69,31 @@ func (w *Worker) handleAssetPrewarmMessage(ctx context.Context, msg controltrans
 		}
 	}
 
+	if !w.reserveAssetPrewarmPool() {
+		w.logger.Warn("[PREWARM] capacity full; rejecting request=%s assets=%d", request.GetRequestId(), len(request.GetAssets()))
+		for _, item := range request.GetAssets() {
+			w.sendAssetPrewarmResult(ctx, request.GetRequestId(), item, "asset_prewarm_failed", "prewarm_capacity_exceeded", "")
+		}
+		return
+	}
 	w.logger.Info("[PREWARM] accepted request=%s assets=%d max_concurrent=%d", request.GetRequestId(), len(request.GetAssets()), min(assetPrewarmWorkers, len(request.GetAssets())))
-	go w.runAssetPrewarmPool(ctx, request)
+	go func() {
+		defer w.releaseAssetPrewarmPool()
+		w.runAssetPrewarmPool(ctx, request)
+	}()
 }
+
+func (w *Worker) reserveAssetPrewarmPool() bool {
+	w.prewarmPoolOnce.Do(func() { w.prewarmPoolSem = make(chan struct{}, assetPrewarmRequestLimit) })
+	select {
+	case w.prewarmPoolSem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (w *Worker) releaseAssetPrewarmPool() { <-w.prewarmPoolSem }
 
 func validateAssetPrewarmItem(item *pb.AssetPrewarmItem) error {
 	if item == nil {

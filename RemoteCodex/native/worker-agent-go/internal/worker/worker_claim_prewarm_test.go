@@ -47,3 +47,19 @@ func TestAssetPrewarmContextMarksSpeculativeDownloads(t *testing.T) {
 		t.Fatalf("speculative worker pool size=%d, want bounded 1..4", assetPrewarmWorkers)
 	}
 }
+
+func TestAssetPrewarmRequestPoolsHaveBoundedAdmission(t *testing.T) {
+	w := &Worker{}
+	if !w.reserveAssetPrewarmPool() || !w.reserveAssetPrewarmPool() {
+		t.Fatal("first two request pools should fit the bounded capacity")
+	}
+	if w.reserveAssetPrewarmPool() {
+		t.Fatal("request pool admission exceeded the configured bound")
+	}
+	w.releaseAssetPrewarmPool()
+	if !w.reserveAssetPrewarmPool() {
+		t.Fatal("released capacity was not reusable")
+	}
+	w.releaseAssetPrewarmPool()
+	w.releaseAssetPrewarmPool()
+}
