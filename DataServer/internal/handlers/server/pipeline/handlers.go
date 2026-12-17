@@ -24,26 +24,27 @@ import (
 // Resolver and socialClient are built once at construction so target discovery
 // and job intake do not create transport clients per request.
 type Handlers struct {
-	cfg                   *config.Config
-	enqueuer              *enqueue.Enqueuer
-	client                *remoteengine.Client
-	resolver              *creatorflow.Resolver
-	submission            *creatorflow.CanonicalJobSubmitter
-	socialClient          *socialclient.Client
-	targetResolver        *targetpublishing.TargetResolver
-	jobs                  JobsDeps
-	store                 *store.SQLiteStore
-	artifactBlobStore     repository.BlobStore
-	intakeSink            CreatorIntakeSink
-	assetService          *voiceoverassets.AssetService
-	assetAdmissionChecker voiceoverassets.AssetAdmissionChecker
-	workerRegistry        *workers.Registry
-	stockFolderLister     StockFolderLister
-	assetPrewarmer        AssetPrewarmDispatcher
-	assetPrewarmCertifier AssetPrewarmCertifier
-	assetPrewarmTracker   AssetPrewarmTracker
-	credentialVault       *credentials.Vault
-	finalizeMu            sync.Mutex
+	cfg                     *config.Config
+	enqueuer                *enqueue.Enqueuer
+	client                  *remoteengine.Client
+	resolver                *creatorflow.Resolver
+	submission              *creatorflow.CanonicalJobSubmitter
+	socialClient            *socialclient.Client
+	targetResolver          *targetpublishing.TargetResolver
+	jobs                    JobsDeps
+	store                   *store.SQLiteStore
+	artifactBlobStore       repository.BlobStore
+	intakeSink              CreatorIntakeSink
+	intakeRejectionRecorder IntakeRejectionRecorder
+	assetService            *voiceoverassets.AssetService
+	assetAdmissionChecker   voiceoverassets.AssetAdmissionChecker
+	workerRegistry          *workers.Registry
+	stockFolderLister       StockFolderLister
+	assetPrewarmer          AssetPrewarmDispatcher
+	assetPrewarmCertifier   AssetPrewarmCertifier
+	assetPrewarmTracker     AssetPrewarmTracker
+	credentialVault         *credentials.Vault
+	finalizeMu              sync.Mutex
 }
 
 // JobsDeps bundles the optional jobs-layer dependencies used by
@@ -127,6 +128,15 @@ func (h *Handlers) WithSocialClient(client *socialclient.Client) *Handlers {
 
 func (h *Handlers) WithIntakeSink(sink CreatorIntakeSink) *Handlers {
 	h.intakeSink = sink
+	return h
+}
+
+type IntakeRejectionRecorder interface {
+	IncRejected(category string)
+}
+
+func (h *Handlers) WithIntakeRejectionRecorder(recorder IntakeRejectionRecorder) *Handlers {
+	h.intakeRejectionRecorder = recorder
 	return h
 }
 

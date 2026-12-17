@@ -36,6 +36,8 @@ those substrings appearing in this directory.
 - `compute-outcomes.json` — Grafana panel set for compute outcomes.
 - `failure-reasons.json` — Grafana panel for the failure-reason
   sibling family (top-N reasons).
+- `intake-rejections.json` — admission rejections by bounded category,
+  with total rate and category breakdown.
 - `placement-rejections.json` — Grafana panel set for placement
   rejections: per-reason rate, total rejections (1h), the
   unsupported_executor capability-drift signal, and a stacked-by-

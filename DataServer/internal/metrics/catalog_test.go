@@ -89,6 +89,7 @@ func TestCatalog_RequiredMetricsExist(t *testing.T) {
 		"pipeline.resolve_ms",
 		"pipeline.render_ms",
 		"pipeline.total_ms",
+		"pipeline.intake_rejections_total",
 		// Native process.
 		"native.total_ms",
 		"native.process_wait_ms",

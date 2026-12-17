@@ -69,3 +69,15 @@ func TestRecordIntakeSource_PackageLevel(t *testing.T) {
 func TestIntakeSourceSink_SatisfiesRecorderContract(t *testing.T) {
 	var _ interface{ IncAccepted(string) } = NewIntakeSourceSink()
 }
+
+func TestIntakeRejectionSinkUsesClosedCategorySet(t *testing.T) {
+	reg := NewRegistry()
+	_ = NewCollector(reg)
+	sink := NewIntakeRejectionSink()
+	sink.IncRejected("invalid_assets")
+	sink.IncRejected("job_id=arbitrary-high-cardinality")
+	out := dumpRegistryAll(t, reg)
+	if !strings.Contains(out, `pipeline_intake_rejections_total{category="invalid_assets"} 1`) || !strings.Contains(out, `pipeline_intake_rejections_total{category="other"} 1`) {
+		t.Fatalf("bounded intake rejections missing from exposition:\n%s", out)
+	}
+}

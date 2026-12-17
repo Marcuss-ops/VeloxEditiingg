@@ -38,6 +38,10 @@ time (see `DataServer/internal/metrics/metrics.go::unsafeLabelKeys`):
   UNSAFE: job_id, task_id, attempt_id, artifact_id, sha256,
           hash, video_title, channel_id, project_id
 
+The intake rejection family uses only the closed `category` label:
+`pipeline_intake_rejections_total{category=...}`. Never add client, job,
+asset, or producer identifiers to this family.
+
 Any rule in `alerts/` or panel query in `dashboards/` referencing
 UNSAFE labels is a regression at the cardinality discipline — flag
 it as part of the same PR review.

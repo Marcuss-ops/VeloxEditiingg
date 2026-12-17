@@ -1,0 +1,12 @@
+groups:
+  - name: velox.intake
+    rules:
+      - alert: VeloxIntakeRejectionSpike
+        expr: sum(increase(pipeline_intake_rejections_total[15m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+          domain: intake
+        annotations:
+          summary: "Job intake is rejecting an unusual number of requests"
+          description: "More than 10 requests were rejected in 15 minutes. Inspect the intake-rejections dashboard and separate invalid producer input from dependency failures by category."

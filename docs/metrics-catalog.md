@@ -71,6 +71,7 @@ per-job labels. Per-job delivery timing and cache totals come from
 | `velox_prefetch_jobs_total` | C | `worker_id`, `outcome` | worker prefetch lifecycle milestones (`received`, `applied`, `failed`) |
 | `velox_prefetch_bytes_total` | C | `worker_id`, `origin` | bytes observed for `prefetch`, `warm_cache` or `runtime_download` |
 | `velox_prefetch_failures_total` | C | `worker_id`, `reason` | bounded prefetch failure classification: `download` \| `cache` \| `lease` \| `plan` \| `protocol` \| `not_found` (ENOENT / missing cached asset) \| `unknown` |
+| `pipeline_intake_rejections_total` | C | `category` | rejected intake requests by bounded category (`bad_request`, `invalid_assets`, `invalid_plan_range`, `dependency_unavailable`, `conflict`, `rate_limited`, `request_validation`, `other`); never labels client/job/asset IDs |
 | `velox_prefetch_duration_seconds` | H | `worker_id` | asset download-start to ready latency |
 | `velox_prefetch_cache_events_total` | C | `worker_id`, `origin`, `result` | per-asset prefetch hit/miss evidence |
 

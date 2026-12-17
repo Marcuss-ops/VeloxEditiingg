@@ -58,6 +58,10 @@ func pipelineMetricDefinitions() []MetricDefinition {
 			Description: "Total number of jobs accepted by the master, split by intake source (the producer surface that submitted the job). Label cardinality is bounded to the closed creatorflow vocabulary: canonical (/api/v1/jobs), creator (/api/v1/creator/jobs), instaedit (/api/v1/instaedit/jobs), batch (/api/v1/jobs/batch), script_generate and script_kind (/api/v1/script/*), pipeline_run (/api/v1/pipeline-runs), calendar (/api/v1/calendar/events/:id/enqueue). Drives the alias-usage measurement that gates deprecation/removal of legacy job-creation endpoints.",
 		},
 		{
+			Name: "pipeline.intake_rejections_total", Unit: "count", Component: CompPipeline, Kind: KindCounter,
+			Description: "Rejected job intake requests by bounded category (bad_request, invalid_assets, invalid_plan_range, dependency_unavailable, conflict, rate_limited, request_validation, other). No job, client, or asset identifiers are labels.",
+		},
+		{
 			Name: "pipeline.compat_alias_reads_total", Unit: "count", Component: CompPipeline, Kind: KindCounter,
 			Description: "Reads of registered legacy payload aliases, labeled by alias and canonical key. Values are bounded by the shared compatibility registry.",
 		},

@@ -105,7 +105,8 @@ type intakeResponse struct {
 // submitJobCore runs the canonical single-job intake for one already-decoded
 // request and returns the transport-neutral outcome. It never writes to a
 // transport: the caller owns status/body/headers.
-func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, identity intakeIdentity) intakeResponse {
+func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, identity intakeIdentity) (out intakeResponse) {
+	defer func() { h.recordIntakeRejection(out) }()
 	source := identity.IntakeSource
 	if source == "" {
 		source = creatorflow.IntakeSourceCanonical
@@ -323,7 +324,7 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	// Env-relative (no host:port / scheme) so the helper works across dev /
 	// staging / production environments unchanged and matches the
 	// openapi.yaml documented shape.
-	out := intakeResponse{Status: http.StatusAccepted, Body: response}
+	out = intakeResponse{Status: http.StatusAccepted, Body: response}
 	if jobID != "" {
 		out.Location = "/api/v1/jobs/" + jobID
 		response["status_url"] = out.Location

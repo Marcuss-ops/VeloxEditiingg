@@ -35,6 +35,8 @@ The 4 retired split-family names are FORBIDDEN
   runtime twins in `DataServer/internal/alertengine/rules.go`
   (`JobPendingAgeHigh`, `PrefetchFailureSpike`) so the same conditions
   reach the operator dashboard even without Prometheus.
+- `intake-rejections.yml` — rejection spikes at job admission, grouped
+  by the bounded `pipeline_intake_rejections_total{category=...}` label.
 
 ## ConflictBudget metrics reference (no alert file yet)
 

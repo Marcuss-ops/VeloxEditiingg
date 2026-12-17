@@ -42,6 +42,28 @@ var pipelineIntakeSourceAccepted = NewCounterFamily(
 	[]string{"intake_source"},
 )
 
+var pipelineIntakeRejected = NewCounterFamily(
+	"pipeline_intake_rejections_total",
+	"Total intake rejections split by a closed, low-cardinality rejection category.",
+	[]string{"category"},
+)
+
+var intakeRejectionCategories = map[string]struct{}{
+	"bad_request": {}, "invalid_assets": {}, "invalid_plan_range": {}, "dependency_unavailable": {},
+	"conflict": {}, "rate_limited": {}, "request_validation": {}, "other": {},
+}
+
+type IntakeRejectionSink struct{}
+
+func NewIntakeRejectionSink() *IntakeRejectionSink { return &IntakeRejectionSink{} }
+
+func (IntakeRejectionSink) IncRejected(category string) {
+	if _, ok := intakeRejectionCategories[category]; !ok {
+		category = "other"
+	}
+	pipelineIntakeRejected.Inc([]string{category}, 1)
+}
+
 // IntakeSourceSink is the production implementation of
 // creatorflow.IntakeSourceRecorder. It records every accepted submission
 // by intake source so operators can measure alias usage before
@@ -81,6 +103,7 @@ func packageIntakeFamilies() []*Family {
 	return []*Family{
 		pipelineCreatorIntakeAccepted,
 		pipelineIntakeSourceAccepted,
+		pipelineIntakeRejected,
 	}
 }
 
