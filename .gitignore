@@ -266,3 +266,5 @@ DataServer/fleetctl
 
 # Local agent transcripts may contain operational data and are not source code.
 /codex-session-*.md
+/cacodex-session-*.md
+/ccaodex-session-*.md
