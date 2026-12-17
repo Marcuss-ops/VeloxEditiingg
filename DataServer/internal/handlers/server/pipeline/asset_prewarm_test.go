@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/config"
+	"velox-server/internal/store"
 	"velox-shared/contract"
 	"velox-shared/controltransport"
 )
@@ -20,6 +21,42 @@ type recordingAssetPrewarmDispatcher struct {
 	request  string
 	assets   []controltransport.AssetPrewarmAsset
 	err      error
+}
+
+func TestAssetPrewarmPersistsRequestAndScopesReadbackToOwner(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := store.NewSQLiteStore(t.TempDir() + "/prewarm.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	dispatcher := &recordingAssetPrewarmDispatcher{}
+	clientID := "client-1"
+	auth := func(c *gin.Context) {
+		c.Set(m2mCtxKeyClientID, clientID)
+		c.Next()
+	}
+	router := gin.New()
+	RegisterAssetPrewarmRoute(router, dispatcher, auth, nil, db)
+	body := `{"request_id":"warm-persist-1","worker_id":"worker-1","assets":[{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","drive_file_id":"drive-1","size_bytes":12,"kind":"image"}]}`
+	post := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/assets/prewarm", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(post, request)
+	if post.Code != http.StatusAccepted {
+		t.Fatalf("POST status=%d body=%s", post.Code, post.Body.String())
+	}
+	read := httptest.NewRecorder()
+	router.ServeHTTP(read, httptest.NewRequest(http.MethodGet, "/api/v1/assets/prewarm/warm-persist-1", nil))
+	if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), `"state":"QUEUED"`) || strings.Contains(read.Body.String(), "source_uri") {
+		t.Fatalf("readback status=%d body=%s", read.Code, read.Body.String())
+	}
+	clientID = "client-2"
+	foreign := httptest.NewRecorder()
+	router.ServeHTTP(foreign, httptest.NewRequest(http.MethodGet, "/api/v1/assets/prewarm/warm-persist-1", nil))
+	if foreign.Code != http.StatusNotFound {
+		t.Fatalf("foreign readback status=%d body=%s", foreign.Code, foreign.Body.String())
+	}
 }
 
 func TestAssetPrewarmRejectsUnsafeSourceURIsBeforeDispatch(t *testing.T) {

@@ -130,14 +130,16 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 }
 
 func (h *Handler) handleAssetPrewarmResult(workerID string, event *pb.PrefetchLifecycleEvent) {
-	if event.GetWorkerId() != workerID || event.GetAssetSha256() == "" || event.GetAssetSizeBytes() <= 0 {
+	if event.GetWorkerId() != workerID || strings.TrimSpace(event.GetRequestId()) == "" || event.GetAssetSha256() == "" || event.GetAssetSizeBytes() <= 0 {
 		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREWARM] result rejected request=%s worker=%s: incomplete immutable asset identity", event.GetRequestId(), workerID)
 		return
 	}
 	switch event.GetEventType() {
 	case "asset_prewarm_ready":
+		h.persistAssetPrewarmEvent(workerID, event)
 		logGRPCf(context.Background(), logging.LevelInfo, logging.CodeGRPCPrefetchFailed, "[PREWARM] bytes verified and cached request=%s worker=%s sha256=%s size_bytes=%d", event.GetRequestId(), workerID, event.GetAssetSha256(), event.GetAssetSizeBytes())
 	case "asset_prewarm_failed":
+		h.persistAssetPrewarmEvent(workerID, event)
 		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREWARM] bytes failed request=%s worker=%s sha256=%s reason=%q", event.GetRequestId(), workerID, event.GetAssetSha256(), event.GetErrorReason())
 	case "asset_prewarm_certified":
 		if h.assetService == nil {
@@ -153,9 +155,19 @@ func (h *Handler) handleAssetPrewarmResult(workerID string, event *pb.PrefetchLi
 			logGRPCf(context.Background(), logging.LevelError, logging.CodeGRPCPrefetchFailed, "[PREWARM] certificate persistence failed request=%s worker=%s sha256=%s: %v", event.GetRequestId(), workerID, event.GetAssetSha256(), err)
 			return
 		}
+		h.persistAssetPrewarmEvent(workerID, event)
 		logGRPCf(context.Background(), logging.LevelInfo, logging.CodeGRPCPrefetchFailed, "[PREWARM] video source certified request=%s worker=%s sha256=%s revision=%s", event.GetRequestId(), workerID, certificate.SHA256, certificate.PreparationRevision)
 	default:
 		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREWARM] unknown result request=%s worker=%s type=%s", event.GetRequestId(), workerID, event.GetEventType())
+	}
+}
+
+func (h *Handler) persistAssetPrewarmEvent(workerID string, event *pb.PrefetchLifecycleEvent) {
+	if h == nil || h.dbStore == nil || event == nil {
+		return
+	}
+	if err := h.dbStore.ApplyAssetPrewarmEvent(context.Background(), workerID, event.GetRequestId(), strings.ToLower(event.GetAssetSha256()), event.GetAssetSizeBytes(), event.GetEventType()); err != nil {
+		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREWARM] failed to persist result request=%s worker=%s: %v", event.GetRequestId(), workerID, err)
 	}
 }
 

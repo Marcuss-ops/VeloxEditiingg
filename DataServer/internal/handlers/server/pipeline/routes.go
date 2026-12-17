@@ -125,14 +125,15 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 
 // RegisterAssetPrewarmRoute mounts the independently wired cache prewarm route.
 // It is registered after the worker control handler exists, before HTTP starts.
-func RegisterAssetPrewarmRoute(r *gin.Engine, dispatcher AssetPrewarmDispatcher, auth gin.HandlerFunc, assetServices ...*voiceoverassets.AssetService) {
-	if r == nil || dispatcher == nil || auth == nil {
+func RegisterAssetPrewarmRoute(r *gin.Engine, dispatcher AssetPrewarmDispatcher, auth gin.HandlerFunc, assetService *voiceoverassets.AssetService, tracker AssetPrewarmTracker) {
+	if r == nil || dispatcher == nil || auth == nil || tracker == nil {
 		panic("pipeline.RegisterAssetPrewarmRoute: router, dispatcher and auth are required")
 	}
-	h := &Handlers{assetPrewarmer: dispatcher}
-	if len(assetServices) > 0 {
-		h.assetService = assetServices[0]
-		h.assetPrewarmCertifier = assetServices[0]
+	h := &Handlers{assetPrewarmer: dispatcher, assetPrewarmTracker: tracker}
+	if assetService != nil {
+		h.assetService = assetService
+		h.assetPrewarmCertifier = assetService
 	}
 	r.POST("/api/v1/assets/prewarm", auth, h.AssetPrewarm())
+	r.GET("/api/v1/assets/prewarm/:request_id", auth, h.AssetPrewarmStatus())
 }

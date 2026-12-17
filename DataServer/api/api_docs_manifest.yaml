@@ -41,6 +41,70 @@
 version: 1
 
 routes:
+  - path: /api/v1/admin/jobs
+    method: get
+    operationId: listAdminJobs
+    security: bearerAdminToken
+    tag: admin
+    summary: "List jobs with optional status filters and bounded pagination."
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+      - JobStatusFilter
+      - JobsLimitQuery
+      - JobsOffsetQuery
+    requestBody: null
+    responses:
+      "200": null
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "500":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
+  - path: /api/v1/assets/prewarm
+    method: post
+    operationId: prewarmAssets
+    security: bearerM2MToken
+    tag: assets
+    summary: "Queue asset prewarm on a selected worker."
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+    requestBody:
+      $ref: "#/components/schemas/AssetPrewarmRequest"
+    responses:
+      "202":
+        $ref: "#/components/schemas/AssetPrewarmResponse"
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "409":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "503":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
+  - path: /api/v1/assets/prewarm/{request_id}
+    method: get
+    operationId: getAssetPrewarmStatus
+    security: bearerM2MToken
+    tag: assets
+    summary: "Read persisted asset prewarm status for the owning client."
+    parameters:
+      - AuthorizationHeader
+      - PathPrewarmRequestID
+    requestBody: null
+    responses:
+      "200": null
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "503":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
   - path: /api/v1/jobs/types
     method: get
     operationId: listJobTypes

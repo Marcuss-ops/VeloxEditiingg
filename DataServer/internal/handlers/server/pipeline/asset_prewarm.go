@@ -2,7 +2,9 @@ package pipeline
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/config"
+	"velox-server/internal/store"
 	"velox-shared/assetref"
 	"velox-shared/contract"
 	"velox-shared/controltransport"
@@ -144,7 +147,76 @@ func (h *Handlers) AssetPrewarm() gin.HandlerFunc {
 				CertificationRequestJSON: certificationRequestJSON,
 			})
 		}
+		if h.assetPrewarmTracker != nil {
+			clientID := strings.TrimSpace(ClientIDFromContext(c))
+			if clientID == "" {
+				c.JSON(http.StatusUnauthorized, gin.H{"ok": false, "error": "asset_prewarm_owner_required"})
+				return
+			}
+			req := store.AssetPrewarmRequestCreate{RequestID: body.RequestID, WorkerID: body.WorkerID, OwnerClientID: clientID}
+			type assetIdentity struct {
+				SHA256       string `json:"sha256"`
+				DriveFileID  string `json:"drive_file_id"`
+				SizeBytes    int64  `json:"size_bytes"`
+				Kind         string `json:"kind"`
+				MIMEType     string `json:"mime_type"`
+				CertifyVideo bool   `json:"certify_video"`
+			}
+			identities := make([]assetIdentity, 0, len(assets))
+			for _, asset := range assets {
+				identities = append(identities, assetIdentity{
+					SHA256: asset.SHA256, DriveFileID: asset.DriveFileID, SizeBytes: asset.SizeBytes,
+					Kind: asset.Kind, MIMEType: asset.MIMEType, CertifyVideo: asset.CertificationRequestJSON != "",
+				})
+			}
+			identity, marshalErr := json.Marshal(struct {
+				WorkerID string
+				Assets   []assetIdentity
+			}{WorkerID: body.WorkerID, Assets: identities})
+			if marshalErr != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "asset_prewarm_identity_failed"})
+				return
+			}
+			req.RequestHash = fmt.Sprintf("%x", sha256.Sum256(identity))
+			for _, asset := range assets {
+				req.Items = append(req.Items, store.AssetPrewarmRequestItemCreate{
+					SHA256: asset.SHA256, SizeBytes: asset.SizeBytes, Kind: asset.Kind,
+					CertifyVideo: asset.CertificationRequestJSON != "",
+				})
+			}
+			created, persistErr := h.assetPrewarmTracker.CreateAssetPrewarmRequest(c.Request.Context(), req)
+			if persistErr != nil {
+				if errors.Is(persistErr, store.ErrAssetPrewarmIdempotencyConflict) {
+					c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "asset_prewarm_request_conflict"})
+					return
+				}
+				c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_prewarm_state_unavailable"})
+				return
+			}
+			if !created {
+				view, readErr := h.assetPrewarmTracker.GetAssetPrewarmRequestForClient(c.Request.Context(), body.RequestID, clientID)
+				if readErr != nil || view == nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_prewarm_state_read_failed"})
+					return
+				}
+				if view.State == "QUEUED" || view.State == "RUNNING" {
+					if err := h.assetPrewarmer.SendAssetPrewarm(c.Request.Context(), body.WorkerID, body.RequestID, assets); err != nil {
+						_ = h.assetPrewarmTracker.FailAssetPrewarmDispatch(c.Request.Context(), body.RequestID)
+						c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_prewarm_dispatch_failed"})
+						return
+					}
+				}
+				c.JSON(http.StatusAccepted, gin.H{
+					"ok": true, "request_id": body.RequestID, "worker_id": body.WorkerID,
+					"queued_assets": len(assets), "certifications_queued": certificationsQueued, "mode": "cache_only", "status": view.State, "idempotent": true,
+				})
+				return
+			}
+		}
 		if err := h.assetPrewarmer.SendAssetPrewarm(c.Request.Context(), body.WorkerID, body.RequestID, assets); err != nil {
+			if h.assetPrewarmTracker != nil {
+				_ = h.assetPrewarmTracker.FailAssetPrewarmDispatch(c.Request.Context(), body.RequestID)
+			}
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_prewarm_dispatch_failed", "detail": err.Error()})
 			return
 		}
@@ -152,6 +224,31 @@ func (h *Handlers) AssetPrewarm() gin.HandlerFunc {
 			"ok": true, "request_id": body.RequestID, "worker_id": body.WorkerID,
 			"queued_assets": len(assets), "certifications_queued": certificationsQueued, "mode": "cache_only",
 		})
+	}
+}
+
+func (h *Handlers) AssetPrewarmStatus() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if h == nil || h.assetPrewarmTracker == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_prewarm_state_unavailable"})
+			return
+		}
+		requestID := strings.TrimSpace(c.Param("request_id"))
+		clientID := strings.TrimSpace(ClientIDFromContext(c))
+		if requestID == "" || clientID == "" {
+			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "asset_prewarm_request_not_found"})
+			return
+		}
+		view, err := h.assetPrewarmTracker.GetAssetPrewarmRequestForClient(c.Request.Context(), requestID, clientID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "asset_prewarm_state_read_failed"})
+			return
+		}
+		if view == nil {
+			c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "asset_prewarm_request_not_found"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true, "request": view})
 	}
 }
 

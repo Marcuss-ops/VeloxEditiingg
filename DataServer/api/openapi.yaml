@@ -16,6 +16,31 @@ components:
                 example: Bearer ${VELOX_ADMIN_TOKEN}
                 pattern: ^Bearer\s+.+
                 type: string
+        JobStatusFilter:
+            description: Optional comma-separated set of job statuses.
+            in: query
+            name: status
+            required: false
+            schema:
+                type: string
+        JobsLimitQuery:
+            description: Page size, from 1 to 100.
+            in: query
+            name: limit
+            required: false
+            schema:
+                maximum: 100
+                minimum: 1
+                type: integer
+        JobsOffsetQuery:
+            description: Zero-based result offset.
+            in: query
+            name: offset
+            required: false
+            schema:
+                maximum: 1000000
+                minimum: 0
+                type: integer
         PageTokenQuery:
             description: YouTube continuation token returned by the previous page.
             in: query
@@ -35,6 +60,14 @@ components:
             description: Velox job identifier returned by a submission endpoint.
             in: path
             name: job_id
+            required: true
+            schema:
+                minLength: 1
+                type: string
+        PathPrewarmRequestID:
+            description: Stable prewarm request identifier supplied by the owning M2M client.
+            in: path
+            name: request_id
             required: true
             schema:
                 minLength: 1
@@ -1756,6 +1789,12 @@ components:
                         artifact is SUCCEEDED and supplies a Drive file identity;
                         then the verified Drive URL is returned.
                     type: string
+                attempt_status:
+                    description: |
+                        Terminal status of the latest task attempt (FAILED). Present
+                        only when `status == FAILED` and an attempt row exists.
+                    example: FAILED
+                    type: string
                 cancel_reason:
                     description: Operator or caller reason recorded when the job was cancelled.
                     type: string
@@ -1767,12 +1806,6 @@ components:
                     description: Time the job entered a terminal status; null while it is active.
                     format: date-time
                     nullable: true
-                    type: string
-                attempt_status:
-                    description: |
-                        Terminal status of the latest task attempt (FAILED). Present
-                        only when `status == FAILED` and an attempt row exists.
-                    example: FAILED
                     type: string
                 created:
                     description: |
@@ -2391,6 +2424,41 @@ info:
     version: 0.6.0-creatorpush-v3
 openapi: 3.1.0
 paths:
+    /api/v1/admin/jobs:
+        get:
+            operationId: listAdminJobs
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+                - $ref: '#/components/parameters/JobStatusFilter'
+                - $ref: '#/components/parameters/JobsLimitQuery'
+                - $ref: '#/components/parameters/JobsOffsetQuery'
+            responses:
+                "200":
+                    description: OK.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Bad Request.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "500":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Internal Server Error.
+            security:
+                - bearerAdminToken: []
+            summary: List jobs with optional status filters and bounded pagination.
+            tags:
+                - admin
     /api/v1/admin/jobs/{job_id}:
         get:
             operationId: inspectAdminJob
@@ -2436,13 +2504,6 @@ paths:
                 - admin
     /api/v1/assets/prewarm:
         post:
-            description: |
-                Queue content-addressed asset warm-up on one explicitly
-                selected connected worker. `certify_video` runs the existing
-                artifact-free source certification executor after byte
-                resolution. A 202 acknowledges dispatch only; completion is
-                reported over the worker lifecycle stream and is not exposed
-                through a request-status endpoint.
             operationId: prewarmAssets
             parameters:
                 - $ref: '#/components/parameters/AuthorizationHeader'
@@ -2459,20 +2520,66 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/AssetPrewarmResponse'
-                    description: Control message accepted by the worker session queue.
+                    description: Accepted.
                 "400":
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/ErrorEnvelope'
-                    description: Invalid request or conflicting asset identity.
+                    description: Bad Request.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "409":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Conflict.
                 "503":
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/ErrorEnvelope'
-                    description: Worker dispatch or certification service unavailable.
+                    description: Response.
+            security:
+                - bearerM2MToken: []
             summary: Queue asset prewarm on a selected worker.
+            tags:
+                - assets
+    /api/v1/assets/prewarm/{request_id}:
+        get:
+            operationId: getAssetPrewarmStatus
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/PathPrewarmRequestID'
+            responses:
+                "200":
+                    description: OK.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Response.
+            security:
+                - bearerM2MToken: []
+            summary: Read persisted asset prewarm status for the owning client.
             tags:
                 - assets
     /api/v1/creator/jobs:

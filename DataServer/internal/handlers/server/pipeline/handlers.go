@@ -41,6 +41,7 @@ type Handlers struct {
 	stockFolderLister     StockFolderLister
 	assetPrewarmer        AssetPrewarmDispatcher
 	assetPrewarmCertifier AssetPrewarmCertifier
+	assetPrewarmTracker   AssetPrewarmTracker
 	credentialVault       *credentials.Vault
 	finalizeMu            sync.Mutex
 }
@@ -176,6 +177,12 @@ func (h *Handlers) WithAssetPrewarmCertifier(certifier AssetPrewarmCertifier) *H
 
 type AssetPrewarmDispatcher interface {
 	SendAssetPrewarm(context.Context, string, string, []controltransport.AssetPrewarmAsset) error
+}
+
+type AssetPrewarmTracker interface {
+	CreateAssetPrewarmRequest(context.Context, store.AssetPrewarmRequestCreate) (bool, error)
+	FailAssetPrewarmDispatch(context.Context, string) error
+	GetAssetPrewarmRequestForClient(context.Context, string, string) (*store.AssetPrewarmRequestView, error)
 }
 
 // NewRemoteClientFromConfig constructs the canonical remote-engine client.
