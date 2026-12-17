@@ -20,6 +20,8 @@ func runJob(client *fleetClient, args []string) int {
 		return ExitMisuse
 	}
 	switch args[0] {
+	case "list":
+		return runJobList(client, args[1:])
 	case "download":
 		jobID, outputPath, err := parseJobDownloadArgs(args[1:])
 		if err != nil {

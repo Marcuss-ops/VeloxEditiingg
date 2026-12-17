@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // jobColumns is the SELECT list for job queries returning authoritative columns + JSON blobs.
@@ -175,6 +176,45 @@ func (s *SQLiteStore) ListJobs(ctx context.Context, limit int) ([]map[string]any
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list jobs iterate: %w", err)
+	}
+	return out, nil
+}
+
+// ListAdminJobsPage is the bounded, filtered read surface for operator job
+// triage. The response handler projects only safe diagnostic fields from the
+// returned maps; request/result JSON stay inside the store layer.
+func (s *SQLiteStore) ListAdminJobsPage(ctx context.Context, statuses []string, limit, offset int) ([]map[string]any, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	query := `SELECT ` + jobColumns + ` FROM jobs`
+	args := make([]any, 0, len(statuses)+2)
+	if len(statuses) > 0 {
+		query += ` WHERE UPPER(status) IN (` + strings.Repeat("?,", len(statuses)-1) + `?)`
+		for _, status := range statuses {
+			args = append(args, strings.ToUpper(strings.TrimSpace(status)))
+		}
+	}
+	query += ` ORDER BY COALESCE(updated_at, created_at) DESC, job_id DESC LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list admin jobs: %w", err)
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0, limit)
+	for rows.Next() {
+		row, scanErr := scanJobRow(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("list admin jobs row: %w", scanErr)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list admin jobs iterate: %w", err)
 	}
 	return out, nil
 }
