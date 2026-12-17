@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	voiceoverassets "velox-server/internal/assets"
 	"velox-server/internal/taskattempts"
 	"velox-server/internal/taskgraph"
 	"velox-shared/contract"
@@ -267,6 +268,9 @@ func (p *RuntimeFinalizationProcessor) processOne(ctx context.Context, candidate
 		if err != nil {
 			return p.fail(ctx, candidate, err)
 		}
+		if err := p.validateFinalizedAdmission(ctx, patch, current); err != nil {
+			return p.fail(ctx, candidate, err)
+		}
 		return p.commitFinalization(ctx, candidate, patch)
 	}
 	if strings.TrimSpace(planJSON) != "" {
@@ -338,7 +342,19 @@ func (p *RuntimeFinalizationProcessor) processOne(ctx context.Context, candidate
 	if err != nil {
 		return p.fail(ctx, candidate, err)
 	}
+	if err := p.validateFinalizedAdmission(ctx, patch, current); err != nil {
+		return p.fail(ctx, candidate, err)
+	}
 	return p.commitFinalization(ctx, candidate, patch)
+}
+
+func (p *RuntimeFinalizationProcessor) validateFinalizedAdmission(ctx context.Context, patch, current map[string]interface{}) error {
+	planJSON, _ := patch[contract.PayloadKeyCompiledRenderPlanJSON].(string)
+	if strings.TrimSpace(planJSON) == "" {
+		planJSON, _ = current[contract.PayloadKeyCompiledRenderPlanJSON].(string)
+	}
+	checker, _ := p.assets.(voiceoverassets.AssetAdmissionChecker)
+	return validateFinalizedPlanAdmission(ctx, checker, planJSON)
 }
 
 func (p *RuntimeFinalizationProcessor) commitFinalization(ctx context.Context, candidate taskgraph.RuntimeFinalizationCandidate, patch map[string]interface{}) error {

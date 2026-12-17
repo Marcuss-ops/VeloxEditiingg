@@ -1,0 +1,222 @@
+package pipeline
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	voiceoverassets "velox-server/internal/assets"
+	"velox-shared/contract"
+)
+
+func (h *Handlers) assetAdmissionEnvelope(ctx context.Context, req SubmitJobRequest, plan *contract.CompiledRenderPlanV2, _ intakeIdentity) (int, gin.H, bool) {
+	if plan == nil || req.RuntimeAssetsPending {
+		return 0, nil, false
+	}
+	requirements, conflict := compiledPlanAssetRequirements(plan)
+	if conflict != nil {
+		return http.StatusUnprocessableEntity, gin.H{
+			"ok": false, "error": "invalid_asset_identity", "message": "compiled plan contains conflicting asset identities",
+		}, true
+	}
+	if len(requirements) == 0 {
+		return 0, nil, false
+	}
+	if h == nil || h.assetAdmissionChecker == nil {
+		// Isolated handler tests that do not construct the production bootstrap
+		// omit Config. A configured server must fail closed if the checker is
+		// not wired.
+		if h == nil || h.cfg == nil {
+			return 0, nil, false
+		}
+		return http.StatusServiceUnavailable, gin.H{
+			"ok": false, "error": "asset_preflight_unavailable", "message": "asset admission dependencies are not configured",
+		}, true
+	}
+	report, err := h.assetAdmissionChecker.AdmissionPreflight(ctx, requirements)
+	if err != nil {
+		return http.StatusServiceUnavailable, gin.H{
+			"ok": false, "error": "asset_preflight_unavailable", "message": "asset admission could not read required metadata",
+		}, true
+	}
+	if report == nil {
+		return http.StatusServiceUnavailable, gin.H{
+			"ok": false, "error": "asset_preflight_unavailable", "message": "asset admission returned no result",
+		}, true
+	}
+	expected := make(map[string]struct{}, len(requirements))
+	for _, requirement := range requirements {
+		expected[requirement.AssetID] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(report.Items))
+	var details []gin.H
+	verifiedDurations := make(map[string]int64, len(report.Items))
+	for _, item := range report.Items {
+		if _, ok := expected[item.AssetID]; !ok {
+			return http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_preflight_unavailable", "message": "asset admission returned an unrelated result"}, true
+		}
+		if _, duplicate := seen[item.AssetID]; duplicate {
+			return http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_preflight_unavailable", "message": "asset admission returned duplicate results"}, true
+		}
+		seen[item.AssetID] = struct{}{}
+		if item.State != "READY_LOCAL" && item.State != "READY_EXTERNAL" {
+			path := "compiled_render_plan.assets"
+			if len(item.Paths) > 0 {
+				path = item.Paths[0]
+			}
+			details = append(details, gin.H{"path": path, "asset_id": item.AssetID, "issue": item.Issue})
+			continue
+		}
+		if item.MediaDurationUS > 0 {
+			verifiedDurations[item.AssetID] = item.MediaDurationUS
+		}
+	}
+	if len(seen) != len(expected) {
+		return http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_preflight_unavailable", "message": "asset admission returned incomplete results"}, true
+	}
+	if len(details) > 0 {
+		return http.StatusUnprocessableEntity, gin.H{
+			"ok": false, "error": "invalid_assets", "message": "one or more compiled plan assets are unavailable or have stale identity", "details": details,
+		}, true
+	}
+
+	// Validate source windows against the registry's verified duration, not a
+	// producer-supplied duration in the plan. This only changes a private copy
+	// used for validation; persisted plan bytes and hashes remain untouched.
+	verifiedPlan := *plan
+	verifiedPlan.Assets = append([]contract.AssetRefV2(nil), plan.Assets...)
+	for i := range verifiedPlan.Assets {
+		if durationUS := verifiedDurations[verifiedPlan.Assets[i].AssetID]; durationUS > 0 {
+			verifiedPlan.Assets[i].DurationUS = durationUS
+		}
+	}
+	if durationUS := verifiedDurations[verifiedPlan.FinalAudio.AssetID]; durationUS > 0 {
+		verifiedPlan.FinalAudio.DurationUS = durationUS
+	}
+	if err := contract.ValidateCompiledRenderPlanV2(&verifiedPlan); err != nil {
+		return http.StatusUnprocessableEntity, gin.H{
+			"ok": false, "error": "invalid_plan_range", "message": "compiled plan exceeds verified media bounds",
+			"details": []gin.H{{"path": "compiled_render_plan.video_tracks", "issue": "source_range_exceeds_verified_duration"}},
+		}, true
+	}
+	return 0, nil, false
+}
+
+// validateFinalizedPlanAdmission checks the exact plan that is about to be
+// committed to the task graph. It is shared by synchronous FINALIZE and the
+// durable async finalizer, after source selection/certification has completed.
+func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets.AssetAdmissionChecker, planJSON string) error {
+	if strings.TrimSpace(planJSON) == "" {
+		return nil
+	}
+	var plan contract.CompiledRenderPlanV2
+	if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
+		return fmt.Errorf("decode finalized compiled plan: %w", err)
+	}
+	requirements, err := compiledPlanAssetRequirements(&plan)
+	if err != nil {
+		return fmt.Errorf("finalized compiled plan has conflicting asset identity")
+	}
+	if len(requirements) == 0 {
+		return nil
+	}
+	if checker == nil {
+		return fmt.Errorf("asset admission checker is not configured")
+	}
+	report, err := checker.AdmissionPreflight(ctx, requirements)
+	if err != nil {
+		return fmt.Errorf("read finalized asset admission metadata: %w", err)
+	}
+	if report == nil {
+		return fmt.Errorf("asset admission returned no report")
+	}
+	expected := make(map[string]struct{}, len(requirements))
+	for _, requirement := range requirements {
+		expected[requirement.AssetID] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(report.Items))
+	verifiedDurations := make(map[string]int64, len(report.Items))
+	for _, item := range report.Items {
+		if _, ok := expected[item.AssetID]; !ok {
+			return fmt.Errorf("asset admission returned an unrelated result")
+		}
+		if _, duplicate := seen[item.AssetID]; duplicate {
+			return fmt.Errorf("asset admission returned duplicate results")
+		}
+		seen[item.AssetID] = struct{}{}
+		if item.State != "READY_LOCAL" && item.State != "READY_EXTERNAL" {
+			return fmt.Errorf("finalized asset %s is not admitted (%s)", item.AssetID, item.Issue)
+		}
+		if item.MediaDurationUS > 0 {
+			verifiedDurations[item.AssetID] = item.MediaDurationUS
+		}
+	}
+	if len(seen) != len(expected) {
+		return fmt.Errorf("asset admission returned incomplete results")
+	}
+	verifiedPlan := plan
+	verifiedPlan.Assets = append([]contract.AssetRefV2(nil), plan.Assets...)
+	for i := range verifiedPlan.Assets {
+		if durationUS := verifiedDurations[verifiedPlan.Assets[i].AssetID]; durationUS > 0 {
+			verifiedPlan.Assets[i].DurationUS = durationUS
+		}
+	}
+	if durationUS := verifiedDurations[verifiedPlan.FinalAudio.AssetID]; durationUS > 0 {
+		verifiedPlan.FinalAudio.DurationUS = durationUS
+	}
+	if err := contract.ValidateCompiledRenderPlanV2(&verifiedPlan); err != nil {
+		return fmt.Errorf("finalized plan exceeds verified media bounds: %w", err)
+	}
+	return nil
+}
+
+func compiledPlanAssetRequirements(plan *contract.CompiledRenderPlanV2) ([]voiceoverassets.AssetAdmissionRequirement, error) {
+	if plan == nil {
+		return nil, nil
+	}
+	byID := make(map[string]voiceoverassets.AssetAdmissionRequirement, len(plan.Assets)+1)
+	order := make([]string, 0, len(plan.Assets)+1)
+	add := func(assetID, sha string, size int64, kind, path string) error {
+		assetID = strings.TrimSpace(assetID)
+		if assetID == "" {
+			return nil
+		}
+		req := voiceoverassets.AssetAdmissionRequirement{AssetID: assetID, SHA256: strings.TrimSpace(sha), SizeBytes: size, Kind: kind, Path: path, Paths: []string{path}}
+		if previous, ok := byID[assetID]; ok {
+			if !strings.EqualFold(previous.SHA256, req.SHA256) || previous.SizeBytes != req.SizeBytes {
+				return fmt.Errorf("conflicting identity")
+			}
+			previous.Paths = append(previous.Paths, path)
+			byID[assetID] = previous
+			return nil
+		}
+		byID[assetID] = req
+		order = append(order, assetID)
+		return nil
+	}
+	for i, asset := range plan.Assets {
+		// A deferred Drive source has no resolved asset identity yet. PREPARE
+		// reserves it, then FINALIZE replaces it with worker-certified identity
+		// and runs this same admission check before the render task is released.
+		if strings.EqualFold(strings.TrimSpace(asset.Kind), "video") &&
+			strings.EqualFold(strings.TrimSpace(asset.SourceKind), "drive") &&
+			strings.TrimSpace(asset.DriveFileID) != "" && strings.TrimSpace(asset.SHA256) == "" && asset.SizeBytes == 0 {
+			continue
+		}
+		if err := add(asset.AssetID, asset.SHA256, asset.SizeBytes, asset.Kind, fmt.Sprintf("compiled_render_plan.assets.%d", i)); err != nil {
+			return nil, err
+		}
+	}
+	if err := add(plan.FinalAudio.AssetID, plan.FinalAudio.SHA256, plan.FinalAudio.SizeBytes, "audio", "compiled_render_plan.final_audio"); err != nil {
+		return nil, err
+	}
+	requirements := make([]voiceoverassets.AssetAdmissionRequirement, 0, len(order))
+	for _, assetID := range order {
+		requirements = append(requirements, byID[assetID])
+	}
+	return requirements, nil
+}

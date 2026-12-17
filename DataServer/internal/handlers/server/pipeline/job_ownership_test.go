@@ -94,7 +94,7 @@ func TestSubmitThenPoll_M2MClientIsolationWithRealMiddleware(t *testing.T) {
 	atomic := store.NewAtomicJobTaskCreator(db)
 	enqueuer := enqueue.NewEnqueuer(atomic, jobRepo, nil, noopPlanResolver{})
 	resolver := creatorflow.NewResolverMinimal(enqueuer, db.Forwarding())
-	h := NewHandlersWithResolver(&config.Config{}, enqueuer, nil, resolver, jobRepo, nil, nil).WithStore(db)
+	h := NewHandlersWithResolver(&config.Config{}, enqueuer, nil, resolver, jobRepo, nil, nil).WithStore(db).WithAssetAdmissionChecker(readyAssetAdmission{})
 
 	clientASecret := store.GenerateM2MSecret()
 	clientBSecret := store.GenerateM2MSecret()

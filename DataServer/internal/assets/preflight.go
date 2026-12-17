@@ -108,10 +108,12 @@ func (s *AssetService) Preflight(ctx context.Context, requirements []AssetPrefli
 		}
 
 		localVerified := false
+		localFound := false
 		localIssue := "blob_unresolvable"
 		if reader != nil && strings.TrimSpace(asset.StorageKey) != "" {
 			file, readErr := reader.ReadFinal(asset.StorageKey)
 			if readErr == nil {
+				localFound = true
 				info, statErr := file.Stat()
 				if statErr != nil || !info.Mode().IsRegular() {
 					localIssue = "blob_read_failed"
@@ -129,9 +131,27 @@ func (s *AssetService) Preflight(ctx context.Context, requirements []AssetPrefli
 					}
 				}
 				_ = file.Close()
+			} else if !os.IsNotExist(readErr) {
+				item.Issue = "blob_read_failed"
+				report.Items = append(report.Items, item)
+				continue
 			}
 		}
-		if localVerified || s.HasResolvableExternalSource(ctx, item.AssetID) {
+		if localFound && !localVerified {
+			// A registered external locator must never hide bytes that are
+			// present locally but fail size or digest verification.
+			item.Issue = localIssue
+			report.Items = append(report.Items, item)
+			continue
+		}
+		if !localFound {
+			external, sourceErr := s.admissionExternalSource(ctx, item.AssetID)
+			if sourceErr != nil {
+				return nil, fmt.Errorf("resolve registered external source: %w", sourceErr)
+			}
+			localVerified = external
+		}
+		if localVerified {
 			item.BlobResolvable = true
 			report.BlobResolvable++
 		} else {

@@ -53,7 +53,7 @@ func newSubmitJobE2EStack(t *testing.T) (*Handlers, *store.SQLiteStore) {
 	atomic := store.NewAtomicJobTaskCreator(db)
 	testEnqueuer := enqueue.NewEnqueuer(atomic, jobRepo, nil, noopPlanResolver{})
 	resolver := creatorflow.NewResolverMinimal(testEnqueuer, db.Forwarding())
-	h := NewHandlersWithResolver(&config.Config{}, testEnqueuer, nil, resolver, jobRepo, nil, nil).WithStore(db)
+	h := NewHandlersWithResolver(&config.Config{}, testEnqueuer, nil, resolver, jobRepo, nil, nil).WithStore(db).WithAssetAdmissionChecker(readyAssetAdmission{})
 	return h, db
 }
 

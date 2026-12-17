@@ -114,7 +114,7 @@ func newM2MBundle(t *testing.T, opts m2mBundleOpts) *m2mBundle {
 	cfg := &config.Config{
 		AllowedExternalDomains: opts.allowDomains,
 	}
-	h := NewHandlersWithResolver(cfg, testEnqueuer, nil, resolver, jobRepo, nil, nil).WithStore(db)
+	h := NewHandlersWithResolver(cfg, testEnqueuer, nil, resolver, jobRepo, nil, nil).WithStore(db).WithAssetAdmissionChecker(readyAssetAdmission{})
 
 	limiter := newM2MRateLimiter()
 	plaintext := store.GenerateM2MSecret()

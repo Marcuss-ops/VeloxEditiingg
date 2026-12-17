@@ -1,0 +1,177 @@
+package assets
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"os"
+	"strings"
+)
+
+// AssetAdmissionRequirement is the immutable identity the compiled plan
+// needs before it can be admitted to the job queue.
+type AssetAdmissionRequirement struct {
+	AssetID   string
+	SHA256    string
+	SizeBytes int64
+	Kind      string
+	Path      string
+	Paths     []string
+}
+
+// AssetAdmissionItem is a bounded, path-aware admission result. It contains no
+// storage paths, source URLs, or provider credentials.
+type AssetAdmissionItem struct {
+	AssetID         string   `json:"asset_id"`
+	Paths           []string `json:"paths,omitempty"`
+	State           string   `json:"state"`
+	Issue           string   `json:"issue,omitempty"`
+	MediaDurationUS int64    `json:"media_duration_us,omitempty"`
+}
+
+type AssetAdmissionReport struct {
+	Items []AssetAdmissionItem `json:"items"`
+}
+
+type AssetAdmissionChecker interface {
+	AdmissionPreflight(context.Context, []AssetAdmissionRequirement) (*AssetAdmissionReport, error)
+}
+
+// AdmissionPreflight performs bounded registry and filesystem metadata checks.
+// It never hashes or downloads asset bytes. Content identity is established at
+// registration; job admission verifies that the immutable registry identity,
+// size, and local file presence still agree before creating a job.
+func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []AssetAdmissionRequirement) (*AssetAdmissionReport, error) {
+	if s == nil || s.repo == nil {
+		return nil, fmt.Errorf("asset admission preflight unavailable")
+	}
+	report := &AssetAdmissionReport{Items: make([]AssetAdmissionItem, 0, len(requirements))}
+	for _, req := range requirements {
+		item := AssetAdmissionItem{AssetID: strings.TrimSpace(req.AssetID)}
+		item.Paths = append(item.Paths, req.Paths...)
+		if len(item.Paths) == 0 && req.Path != "" {
+			item.Paths = []string{req.Path}
+		}
+		if item.AssetID == "" {
+			item.State, item.Issue = "REJECTED", "asset_id_empty"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		rec, err := s.repo.GetByID(ctx, item.AssetID)
+		if err != nil {
+			return nil, fmt.Errorf("read asset registry: %w", err)
+		}
+		if rec == nil {
+			item.State, item.Issue = "REJECTED", "asset_not_registered"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		if rec.Status != AssetStatusReady {
+			item.State, item.Issue = "REJECTED", "asset_not_ready"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		if !validStockSourceSHA256(rec.SHA256) || rec.SizeBytes <= 0 || strings.TrimSpace(rec.VerifiedAt) == "" {
+			item.State, item.Issue = "REJECTED", "asset_identity_unverified"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		if req.SHA256 != "" && !strings.EqualFold(strings.TrimSpace(req.SHA256), rec.SHA256) || req.SizeBytes > 0 && req.SizeBytes != rec.SizeBytes {
+			item.State, item.Issue = "REJECTED", "asset_identity_stale"
+			report.Items = append(report.Items, item)
+			continue
+		}
+
+		localReady, localMissing, err := s.admissionLocalBlob(rec)
+		if err != nil {
+			return nil, fmt.Errorf("inspect asset blob metadata: %w", err)
+		}
+		if !localReady {
+			if !localMissing {
+				item.State, item.Issue = "REJECTED", "asset_blob_corrupt"
+				report.Items = append(report.Items, item)
+				continue
+			}
+			external, sourceErr := s.admissionExternalSource(ctx, item.AssetID)
+			if sourceErr != nil {
+				return nil, fmt.Errorf("read registered asset sources: %w", sourceErr)
+			}
+			if !external {
+				item.State, item.Issue = "REJECTED", "asset_blob_missing"
+				report.Items = append(report.Items, item)
+				continue
+			}
+			item.State = "READY_EXTERNAL"
+		} else {
+			item.State = "READY_LOCAL"
+		}
+
+		if requiresMediaMetadata(req.Kind, rec.MimeType) {
+			metadata, metadataErr := s.repo.GetMediaMetadata(ctx, item.AssetID)
+			if metadataErr != nil {
+				return nil, fmt.Errorf("read verified media metadata: %w", metadataErr)
+			}
+			if !metadata.Verified() || metadata.DurationMs <= 0 || metadata.DurationMs > math.MaxInt64/1000 {
+				item.State, item.Issue = "REJECTED", "media_metadata_unverified"
+			} else {
+				item.MediaDurationUS = metadata.DurationMs * 1000
+			}
+		}
+		report.Items = append(report.Items, item)
+	}
+	return report, nil
+}
+
+func (s *AssetService) admissionLocalBlob(rec *AssetRecord) (ready, missing bool, err error) {
+	if rec == nil || strings.TrimSpace(rec.StorageKey) == "" {
+		return false, true, nil
+	}
+	reader, ok := s.blobStore.(finalBlobReader)
+	if !ok {
+		return false, true, nil
+	}
+	file, err := reader.ReadFinal(rec.StorageKey)
+	if err != nil {
+		if errorsIsNotExist(err) {
+			return false, true, nil
+		}
+		return false, false, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return false, false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() != rec.SizeBytes {
+		return false, false, nil
+	}
+	return true, false, nil
+}
+
+func (s *AssetService) admissionExternalSource(ctx context.Context, assetID string) (bool, error) {
+	if s.registry == nil {
+		return false, nil
+	}
+	reader, ok := s.repo.(assetSourceReader)
+	if !ok {
+		return false, nil
+	}
+	sources, err := reader.ListSources(ctx, assetID)
+	if err != nil {
+		return false, err
+	}
+	for _, source := range sources {
+		if s.registry.SupportsReference(source.SourceReference) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func requiresMediaMetadata(kind, mimeType string) bool {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	mimeType = strings.ToLower(strings.TrimSpace(mimeType))
+	return kind == "video" || kind == "audio" || strings.HasPrefix(mimeType, "video/") || strings.HasPrefix(mimeType, "audio/")
+}
+
+func errorsIsNotExist(err error) bool { return err != nil && (os.IsNotExist(err)) }

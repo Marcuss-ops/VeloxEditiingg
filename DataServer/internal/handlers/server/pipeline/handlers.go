@@ -36,6 +36,7 @@ type Handlers struct {
 	artifactBlobStore     repository.BlobStore
 	intakeSink            CreatorIntakeSink
 	assetService          *voiceoverassets.AssetService
+	assetAdmissionChecker voiceoverassets.AssetAdmissionChecker
 	workerRegistry        *workers.Registry
 	stockFolderLister     StockFolderLister
 	assetPrewarmer        AssetPrewarmDispatcher
@@ -140,6 +141,12 @@ func (h *Handlers) WithIntakeSourceRecorder(recorder creatorflow.IntakeSourceRec
 
 func (h *Handlers) WithAssetService(svc *voiceoverassets.AssetService) *Handlers {
 	h.assetService = svc
+	h.assetAdmissionChecker = svc
+	return h
+}
+
+func (h *Handlers) WithAssetAdmissionChecker(checker voiceoverassets.AssetAdmissionChecker) *Handlers {
+	h.assetAdmissionChecker = checker
 	return h
 }
 

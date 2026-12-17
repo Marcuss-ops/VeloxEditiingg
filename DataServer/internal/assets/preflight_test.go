@@ -77,6 +77,68 @@ func TestAssetServicePreflightVerifiesMetadataAndFinalBlob(t *testing.T) {
 	}
 }
 
+func TestAdmissionPreflightChecksRegistryAndBlobMetadataWithoutHashing(t *testing.T) {
+	content := []byte("verified image bytes")
+	digest := fmt.Sprintf("%x", sha256.Sum256(content))
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "asset.bin"), content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	service := NewAssetService(&rewriteAssetRepository{assets: map[string]*AssetRecord{
+		"asset-1": {AssetID: "asset-1", Status: AssetStatusReady, SHA256: digest, SizeBytes: int64(len(content)), StorageKey: "asset.bin", VerifiedAt: "verified"},
+	}}, preflightBlobStore{root: root}, nil, nil)
+	report, err := service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "asset-1", SHA256: digest, SizeBytes: int64(len(content)), Kind: "image"}})
+	if err != nil || len(report.Items) != 1 || report.Items[0].State != "READY_LOCAL" {
+		t.Fatalf("admission report=%+v err=%v", report, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "asset.bin"), []byte("changed-size"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err = service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "asset-1", SHA256: digest, SizeBytes: int64(len(content)), Kind: "image"}})
+	if err != nil || len(report.Items) != 1 || report.Items[0].Issue != "asset_blob_corrupt" {
+		t.Fatalf("corrupt blob admission report=%+v err=%v", report, err)
+	}
+}
+
+func TestAdmissionPreflightDoesNotUseExternalFallbackForCorruptLocalBlob(t *testing.T) {
+	content := []byte("expected local bytes")
+	digest := fmt.Sprintf("%x", sha256.Sum256(content))
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "asset.bin"), []byte("corrupt size"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo := &externalSourceRepository{
+		metadataProbeRepo: newMetadataProbeRepo(map[string]*AssetRecord{
+			"asset-1": {AssetID: "asset-1", Status: AssetStatusReady, SHA256: digest, SizeBytes: int64(len(content)), StorageKey: "asset.bin", VerifiedAt: "verified"},
+		}),
+		sources: map[string][]AssetSourceRecord{"asset-1": {{AssetID: "asset-1", SourceReference: "https://drive.google.com/file/d/source/view"}}},
+	}
+	service := &AssetService{repo: repo, blobStore: preflightBlobStore{root: root}, registry: NewResolverRegistry(staticResolver{})}
+	report, err := service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "asset-1", SHA256: digest, SizeBytes: int64(len(content)), Kind: "image"}})
+	if err != nil || len(report.Items) != 1 || report.Items[0].Issue != "asset_blob_corrupt" {
+		t.Fatalf("corrupt local blob was masked by external fallback: report=%+v err=%v", report, err)
+	}
+}
+
+func TestAdmissionPreflightReturnsVerifiedMediaDuration(t *testing.T) {
+	content := []byte("media bytes")
+	digest := fmt.Sprintf("%x", sha256.Sum256(content))
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "asset.mp4"), content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo := newMetadataProbeRepo(map[string]*AssetRecord{
+		"media-1": {AssetID: "media-1", Status: AssetStatusReady, MimeType: "video/mp4", SHA256: digest, SizeBytes: int64(len(content)), StorageKey: "asset.mp4", VerifiedAt: "verified"},
+	})
+	repo.metadata["media-1"] = MediaMetadataRecord{AssetID: "media-1", Container: "mp4", DurationMs: 12000, VideoCodec: "h264", MetadataVerifiedAt: "verified", MetadataSchemaVersion: MediaMetadataSchemaVersion}
+	service := NewAssetService(repo, preflightBlobStore{root: root}, nil, nil)
+	report, err := service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "media-1", SHA256: digest, SizeBytes: int64(len(content)), Kind: "video"}})
+	if err != nil || len(report.Items) != 1 || report.Items[0].MediaDurationUS != 12_000_000 {
+		t.Fatalf("verified duration report=%+v err=%v", report, err)
+	}
+}
+
 func TestAssetServicePreflightAcceptsRegisteredExternalSourceWithoutLocalBlob(t *testing.T) {
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("drive-bytes")))
 	repo := &externalSourceRepository{

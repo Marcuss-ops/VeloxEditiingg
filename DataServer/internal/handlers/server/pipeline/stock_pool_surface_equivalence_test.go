@@ -2,18 +2,80 @@ package pipeline
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	voiceoverassets "velox-server/internal/assets"
 	"velox-shared/contract"
 
 	"github.com/gin-gonic/gin"
 )
 
+type readyAssetAdmission struct{}
+
+func (readyAssetAdmission) AdmissionPreflight(_ context.Context, requirements []voiceoverassets.AssetAdmissionRequirement) (*voiceoverassets.AssetAdmissionReport, error) {
+	items := make([]voiceoverassets.AssetAdmissionItem, 0, len(requirements))
+	for _, req := range requirements {
+		items = append(items, voiceoverassets.AssetAdmissionItem{AssetID: req.AssetID, State: "READY_LOCAL"})
+	}
+	return &voiceoverassets.AssetAdmissionReport{Items: items}, nil
+}
+
+type durationAssetAdmission struct{ durationUS map[string]int64 }
+
+func (a durationAssetAdmission) AdmissionPreflight(_ context.Context, requirements []voiceoverassets.AssetAdmissionRequirement) (*voiceoverassets.AssetAdmissionReport, error) {
+	items := make([]voiceoverassets.AssetAdmissionItem, 0, len(requirements))
+	for _, req := range requirements {
+		items = append(items, voiceoverassets.AssetAdmissionItem{AssetID: req.AssetID, State: "READY_LOCAL", MediaDurationUS: a.durationUS[req.AssetID]})
+	}
+	return &voiceoverassets.AssetAdmissionReport{Items: items}, nil
+}
+
+func TestAssetAdmissionUsesVerifiedDurationForPlanRanges(t *testing.T) {
+	planJSON, planSHA := validProducerOwnedFMP4Plan(t)
+	plan, err := contract.DecodeCompiledRenderPlanV2Payload(map[string]interface{}{
+		contract.PayloadKeyCompiledRenderPlanJSON: planJSON,
+		contract.PayloadKeyCompiledRenderPlanSHA:  planSHA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range plan.Assets {
+		switch plan.Assets[i].AssetID {
+		case "video-source":
+			plan.Assets[i].DurationUS = 38_000_000
+		case "audio-final":
+			plan.Assets[i].DurationUS = 1_000_000
+		}
+	}
+	plan.FinalAudio.DurationUS = 1_000_000
+	plan.VideoTracks[0].Segments[0].SourceDurationUS = 12_000_000
+	if err := contract.ValidateCompiledRenderPlanV2(plan); err != nil {
+		t.Fatalf("declared plan fixture is invalid: %v", err)
+	}
+	h := (&Handlers{}).WithAssetAdmissionChecker(durationAssetAdmission{durationUS: map[string]int64{
+		"video-source": 12_000_000,
+		"audio-final":  1_000_000,
+	}})
+	status, _, stop := h.assetAdmissionEnvelope(context.Background(), SubmitJobRequest{}, plan, intakeIdentity{})
+	if stop {
+		t.Fatalf("exact verified duration boundary rejected with status %d", status)
+	}
+
+	plan.VideoTracks[0].Segments[0].SourceDurationUS++
+	status, body, stop := h.assetAdmissionEnvelope(context.Background(), SubmitJobRequest{}, plan, intakeIdentity{})
+	if !stop || status != http.StatusUnprocessableEntity || body["error"] != "invalid_plan_range" {
+		t.Fatalf("range extending beyond verified duration accepted: status=%d body=%s stop=%t", status, fmt.Sprint(body), stop)
+	}
+}
+
 func TestSubmitJobBatchAndSinglePreserveSameCompiledPlan(t *testing.T) {
 	h, db := newSubmitJobE2EStack(t)
+	h.WithAssetAdmissionChecker(readyAssetAdmission{})
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	h.RegisterRoutes(r, adminAuthFake, m2mJobsAuthFake)

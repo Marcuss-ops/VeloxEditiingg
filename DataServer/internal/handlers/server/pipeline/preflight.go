@@ -35,8 +35,13 @@ func (h *Handlers) ValidateJob() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": vErr.Code, "message": vErr.Message, "details": vErr.Details})
 			return
 		}
-		if _, err := preflightCompiledPlan(req); err != nil {
+		plan, err := preflightCompiledPlan(req)
+		if err != nil {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "INVALID_COMPILED_PLAN", "error": err.Error()})
+			return
+		}
+		if status, body, stop := h.assetAdmissionEnvelope(c.Request.Context(), req, plan, intakeIdentity{}); stop {
+			c.JSON(status, body)
 			return
 		}
 		if err := h.validatePreflightPublication(c.Request.Context(), req); err != nil {

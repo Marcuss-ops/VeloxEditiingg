@@ -224,6 +224,9 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 			}
 		}
 	}
+	if status, body, stop := h.assetAdmissionEnvelope(ctx, req, plan, identity); stop {
+		return intakeResponse{Status: status, Body: body}
+	}
 
 	// Derive Creator-compatible identity via the canonical pipeline path:
 	// SubmitJobRequest → ParseRemotePipelineResult (typed DTO) → ToWorkerPayload
