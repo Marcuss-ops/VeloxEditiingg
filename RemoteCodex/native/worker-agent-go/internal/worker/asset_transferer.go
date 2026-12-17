@@ -366,7 +366,7 @@ func (t *masterAssetTransferer) assetTransferRequestForSource(assetID, sourceURI
 		return downloadURL, authToken, client, nil
 	}
 	parsed, err := neturl.Parse(strings.TrimSpace(sourceURI))
-	if err != nil || parsed.Scheme != "https" || !isAllowedDirectSourceHost(parsed.Hostname()) || (parsed.Port() != "" && parsed.Port() != "443") {
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || !isAllowedDirectSourceHost(parsed.Hostname()) || (parsed.Port() != "" && parsed.Port() != "443") {
 		return "", nil, nil, fmt.Errorf("worker direct asset source rejected for %s", assetID)
 	}
 	// Reuse the shared pooled transport. A bare client uses the default
@@ -377,7 +377,7 @@ func (t *masterAssetTransferer) assetTransferRequestForSource(assetID, sourceURI
 			return fmt.Errorf("too many redirects")
 		}
 		host := strings.ToLower(r.URL.Hostname())
-		if !isAllowedDirectSourceHost(host) || (r.URL.Port() != "" && r.URL.Port() != "443") {
+		if r.URL.Scheme != "https" || r.URL.User != nil || !isAllowedDirectSourceHost(host) || (r.URL.Port() != "" && r.URL.Port() != "443") {
 			return fmt.Errorf("direct asset source redirected to unexpected host")
 		}
 		return nil

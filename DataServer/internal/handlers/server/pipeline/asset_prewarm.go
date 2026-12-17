@@ -3,12 +3,14 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
+	"velox-server/internal/config"
 	"velox-shared/assetref"
 	"velox-shared/contract"
 	"velox-shared/controltransport"
@@ -74,9 +76,8 @@ func (h *Handlers) AssetPrewarm() gin.HandlerFunc {
 				return
 			}
 			if item.SourceURI != "" {
-				parsed, parseErr := url.Parse(item.SourceURI)
-				if parseErr != nil || parsed.Scheme != "https" || parsed.Host == "" {
-					c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "source_uri_must_be_https", "index": i})
+				if validateAssetPrewarmSourceURI(item.SourceURI, h.cfg) != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "source_uri_rejected", "index": i})
 					return
 				}
 			}
@@ -152,4 +153,18 @@ func (h *Handlers) AssetPrewarm() gin.HandlerFunc {
 			"queued_assets": len(assets), "certifications_queued": certificationsQueued, "mode": "cache_only",
 		})
 	}
+}
+
+func validateAssetPrewarmSourceURI(raw string, cfg *config.Config) error {
+	if cfg == nil {
+		return fmt.Errorf("source policy is not configured")
+	}
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.User != nil || parsed.Scheme != "https" || parsed.Hostname() == "" {
+		return fmt.Errorf("source URI is malformed or contains credentials")
+	}
+	if port := parsed.Port(); port != "" && port != "443" {
+		return fmt.Errorf("source URI port is not allowed")
+	}
+	return ValidateExternalURL(raw, cfg.AllowedExternalDomains, cfg.Runtime.AllowLoopbackAdminAuthDev)
 }

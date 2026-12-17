@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"net"
 	"net/url"
 	"testing"
 
@@ -37,6 +38,27 @@ func TestAssetTransferRequestForSourceRejectsNonDriveLocator(t *testing.T) {
 	_, _, _, err := (&masterAssetTransferer{}).assetTransferRequestForSource("drive-1", "https://example.invalid/asset", "")
 	if err == nil {
 		t.Fatal("non-Drive source was accepted")
+	}
+}
+
+func TestAssetTransferRequestForSourceRejectsURLCredentials(t *testing.T) {
+	_, _, _, err := (&masterAssetTransferer{}).assetTransferRequestForSource("drive-1", "https://user:secret@drive.google.com/uc?id=drive-1", "")
+	if err == nil {
+		t.Fatal("URL credentials were accepted")
+	}
+}
+
+func TestValidateAssetSourceIPsRejectsEveryNonPublicAnswer(t *testing.T) {
+	for _, text := range []string{"127.0.0.1", "10.1.2.3", "100.64.0.1", "198.18.0.1", "169.254.169.254", "::ffff:192.168.1.1"} {
+		if err := validateAssetSourceIPs([]net.IP{net.ParseIP(text)}); err == nil {
+			t.Errorf("address %q was accepted", text)
+		}
+	}
+	if err := validateAssetSourceIPs([]net.IP{net.ParseIP("77.93.152.122")}); err != nil {
+		t.Fatalf("public source address rejected: %v", err)
+	}
+	if err := validateAssetSourceIPs(nil); err == nil {
+		t.Fatal("empty DNS answer was accepted")
 	}
 }
 

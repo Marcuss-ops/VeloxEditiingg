@@ -3,12 +3,14 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 
+	"velox-server/internal/config"
 	"velox-shared/contract"
 	"velox-shared/controltransport"
 )
@@ -18,6 +20,39 @@ type recordingAssetPrewarmDispatcher struct {
 	request  string
 	assets   []controltransport.AssetPrewarmAsset
 	err      error
+}
+
+func TestAssetPrewarmRejectsUnsafeSourceURIsBeforeDispatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		name string
+		uri  string
+	}{
+		{name: "loopback", uri: "https://127.0.0.1/asset"},
+		{name: "metadata", uri: "https://169.254.169.254/latest/meta-data/"},
+		{name: "credentials", uri: "https://user:secret@93.184.216.34/asset"},
+		{name: "alternate_port", uri: "https://93.184.216.34:8443/asset"},
+		{name: "plain_http", uri: "http://93.184.216.34/asset"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dispatcher := &recordingAssetPrewarmDispatcher{}
+			router := gin.New()
+			h := &Handlers{assetPrewarmer: dispatcher, cfg: &config.Config{}}
+			router.POST("/api/v1/assets/prewarm", h.AssetPrewarm())
+			body := `{"request_id":"prewarm-unsafe","worker_id":"worker-a","assets":[{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source_uri":"` + tc.uri + `","size_bytes":1024,"kind":"video"}]}`
+			req := httptest.NewRequest("POST", "/api/v1/assets/prewarm", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, req)
+			if response.Code != http.StatusBadRequest || dispatcher.request != "" {
+				t.Fatalf("unsafe source dispatched or accepted: status=%d body=%s request=%q", response.Code, response.Body.String(), dispatcher.request)
+			}
+		})
+	}
+	if err := validateAssetPrewarmSourceURI("https://93.184.216.34/asset", &config.Config{}); err != nil {
+		t.Fatalf("public HTTPS source rejected: %v", err)
+	}
 }
 
 func (d *recordingAssetPrewarmDispatcher) SendAssetPrewarm(_ context.Context, workerID, requestID string, assets []controltransport.AssetPrewarmAsset) error {
