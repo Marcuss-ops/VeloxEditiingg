@@ -63,9 +63,31 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 			})
 			return
 		}
+		wait, waitErr := parseSubmittedJobWait(c.Query("wait"))
+		if waitErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "invalid_wait", "message": waitErr.Error()})
+			return
+		}
+		if wait > 0 {
+			if err := h.waitForSubmittedJobStatusChange(ctx, jobID, clientID, wait); err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return
+				}
+				if strings.Contains(err.Error(), "too many concurrent") {
+					c.Header("Retry-After", "1")
+					c.JSON(http.StatusTooManyRequests, gin.H{"ok": false, "error": "status_waiter_limit", "message": "too many concurrent status waiters"})
+					return
+				}
+				if errors.Is(err, forwardingstore.ErrCreatorForwardingNoRow) {
+					c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "job_not_found", "message": "job_id does not match any known creator forwarding"})
+					return
+				}
+				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "store_failure", "message": err.Error()})
+				return
+			}
+		}
 		// M2M polling has a strict sub-second budget. Bound all DB projections
-		// under one shared deadline so a busy SQLite reader cannot consume the
-		// caller's entire 45-second polling timeout.
+		// under one shared deadline after any long-poll wait has completed.
 		ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()
 		forwarding, err := h.store.Forwarding().GetCreatorForwardingByTargetJobID(ctx, jobID, clientID)

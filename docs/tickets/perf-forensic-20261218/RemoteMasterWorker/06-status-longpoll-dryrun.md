@@ -1,7 +1,7 @@
 # M51-06 — Status efficiente, long polling e dry-run
 
 Priorità: P1 · Master 51 + integrazione Producer 77  
-Stato: job read, validate e dry-run esistono; endpoint/status wait da definire.
+Stato: long polling implementato su Master; dry-run già coperto da `POST /api/v1/jobs/validate` senza side effects. Adeguamento del Producer 77 al nuovo endpoint resta esterno.
 
 ## Problema da chiudere
 
@@ -16,18 +16,18 @@ se status/validate leggono solo proiezioni persistenti o avviano lavoro.
 
 ## Implementazione
 
-1. Definire `GET /api/v1/jobs/{id}/status` come proiezione minima con revision,
-   stato, progresso, error code e timestamp, riusando l'owner check corrente.
-2. Aggiungere `wait` bounded (massimo 25s) usando notify/eventi per job; dopo
-   wakeup rileggere una proiezione breve. Timeout/cancel libera subito attese e
-   non occupa i pool di download, scheduler o DB connection per tutta la durata.
-3. Il long poll risponde solo su cambio revision o deadline, con ETag/revision
-   così il client può evitare richieste inutili.
-4. `POST /api/v1/jobs/prepare?dry_run=true` (oppure route validate esistente)
-   deve fare parse, schema, asset identity, range e compatibilità; non scrive job,
-   non riserva capacità, non scarica bytes e non avvia FFmpeg.
-5. Documentare la risposta e il backoff lato Producer; non fare polling ravvicinato
-   come default.
+1. `GET /api/v1/jobs/:id/status?wait=25s` condivide la proiezione ownership-
+   scoped e restituisce quando cambia lo stato o scade l'attesa; `wait` è
+   limitato a 25 secondi.
+2. Polling DB ogni 500 ms con query brevi (timeout 500 ms), nessuna transazione
+   aperta durante l'attesa e limite globale di 64 waiter; overload risponde
+   `429` con `Retry-After: 1`.
+3. La cancellazione del client interrompe l'attesa. Il GET esistente resta
+   compatibile e continua a restituire la ricevuta completa.
+4. `POST /api/v1/jobs/validate` già riusa i validatori e ha test che fissano
+   l'assenza di scritture/dispatch in dry-run.
+5. Producer 77 deve migrare al long poll con fallback al GET esistente; questo
+   cambiamento non è in questa repository.
 
 ## Verifica e accettazione
 
@@ -35,6 +35,8 @@ se status/validate leggono solo proiezioni persistenti o avviano lavoro.
   scheduler o stato Worker.
 - Long poll risponde su cambio e timeout; cancel request non lascia goroutine,
   connessioni DB o lock trattenuti.
+- Test d'integrazione: lo stato cambia durante l'attesa e il waiter si libera;
+  test parsing e limite massimo di attesa.
 - Più attese simultanee non riducono throughput download; limite per owner evita
   consumo illimitato.
 - Owner M2M non può leggere job di un altro Producer; admin projection resta

@@ -1,5 +1,14 @@
 ## [Unreleased] - 2026-11-26
 
+### Added — bounded job status long polling
+
+- Added `GET /api/v1/jobs/:id/status?wait=...` with a 25-second maximum wait,
+  ownership-scoped reads, 500 ms polling, and a 64-waiter process limit. Waits
+  release DB resources between reads, honor client cancellation, and return 429
+  with `Retry-After` when full; the existing full-receipt GET remains available.
+- Producer 77 still needs to adopt the endpoint. Existing `/validate` dry-run
+  remains unchanged and is already tested as side-effect free.
+
 ### Fixed — expire stalled Master preparation leases
 
 - Master lease renewals now inspect the live runtime for the exact task,
