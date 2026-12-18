@@ -18,25 +18,13 @@
 #
 # Triggers:
 #   - workflow_dispatch (manual) — primary use: run the test on demand
-#   - push to main touching the e2e harness or core components
+#   - manual dispatch only: this workload compiles the native video engine on
+#     a self-hosted runner and must not start implicitly on the operator host.
 # =============================================================================
 
 name: golden-e2e
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "scripts/gen-worker-certs.sh"
-      - "scripts/ci/golden-e2e.sh"
-      - "scripts/ci/check-ac-taskresult-convergence.sh"
-      - "scripts/ci/test-ac-taskresult-convergence.sh"
-      - "scripts/e2e/verify-ac-taskresult-convergence.sh"
-      - "DataServer/**"
-      - "RemoteCodex/**"
-      - "shared/**"
-      - "VERSION.txt"
-      - ".github/workflows/golden-e2e.yml"
   workflow_dispatch:
 
 # Golden tests must NOT cancel one another mid-flight.
@@ -56,8 +44,12 @@ jobs:
     # are installed automatically in step 1.
     runs-on: [self-hosted, fedora-40]
     timeout-minutes: 35
+    env:
+      GOMAXPROCS: "2"
+      VELOX_VIDEO_ENGINE_BUILD_JOBS: "1"
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         profile: [small, production-shaped]
 

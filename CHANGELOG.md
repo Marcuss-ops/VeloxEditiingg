@@ -1,5 +1,12 @@
 ## [Unreleased] - 2026-12-18
 
+### Changed — keep native golden E2E off automatic self-hosted runs
+
+- The resource-intensive golden E2E now runs only by manual dispatch on its
+  self-hosted Fedora runner. Matrix profiles execute serially, with Go limited
+  to two processors and native video-engine builds to one job, so normal code
+  pushes cannot unexpectedly compile the full video stack on the operator host.
+
 ### Fixed — fail closed when video certification registry is not wired
 
 - Configured Master handlers now reject video plans with a retryable
