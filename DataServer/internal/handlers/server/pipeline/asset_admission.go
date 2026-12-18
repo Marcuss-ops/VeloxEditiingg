@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
+	"reflect"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,9 +16,19 @@ import (
 	"velox-shared/contract"
 )
 
-func (h *Handlers) assetAdmissionEnvelope(ctx context.Context, req SubmitJobRequest, plan *contract.CompiledRenderPlanV2, _ intakeIdentity) (int, gin.H, bool) {
-	if plan == nil || req.RuntimeAssetsPending {
+func (h *Handlers) assetAdmissionEnvelope(ctx context.Context, req SubmitJobRequest, plan *contract.CompiledRenderPlanV2, identity intakeIdentity) (int, gin.H, bool) {
+	if plan == nil {
 		return 0, nil, false
+	}
+	if req.RuntimeAssetsPending && !identity.DryRun {
+		return 0, nil, false
+	}
+	if req.RuntimeAssetsPending && identity.DryRun {
+		for _, asset := range plan.Assets {
+			if asset.Kind == "video" {
+				return http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "VIDEO_CERTIFICATION_DEFERRED", "asset_id": asset.AssetID, "retryable": false, "message": "dry run cannot certify deferred assets; certify and read back the immutable source before rendering"}, true
+			}
+		}
 	}
 	requirements, conflict := compiledPlanAssetRequirements(plan)
 	if conflict != nil {
@@ -78,6 +91,55 @@ func (h *Handlers) assetAdmissionEnvelope(ctx context.Context, req SubmitJobRequ
 	if len(seen) != len(expected) {
 		return http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_preflight_unavailable", "message": "asset admission returned incomplete results"}, true
 	}
+	for i := range plan.Assets {
+		asset := plan.Assets[i]
+		if asset.Kind != "video" {
+			continue
+		}
+		// Production routes always have the live worker registry. Keep isolated
+		// handler fixtures usable, while a configured service fails closed when
+		// either the certifier capability or the persistent registry is absent.
+		if h == nil || h.workerRegistry == nil {
+			continue
+		}
+		certifierAvailable := false
+		for _, worker := range h.workerRegistry.ListLiveCapabilitySnapshot(time.Now().UTC()) {
+			if hasVideoSourceCertification(worker) {
+				certifierAvailable = true
+				break
+			}
+		}
+		if !certifierAvailable {
+			return http.StatusServiceUnavailable, gin.H{"ok": false, "error_code": "VIDEO_SOURCE_CERTIFICATION_UNAVAILABLE", "asset_id": asset.AssetID, "retryable": true}, true
+		}
+		if h == nil || h.assetService == nil {
+			if h.cfg != nil {
+				return http.StatusServiceUnavailable, gin.H{"ok": false, "error_code": "VIDEO_CERTIFICATE_REGISTRY_UNAVAILABLE", "asset_id": asset.AssetID}, true
+			}
+			continue
+		}
+		certificate, found, certErr := h.assetService.GetVideoSourceCertificate(ctx, asset.SHA256)
+		if certErr != nil {
+			return http.StatusServiceUnavailable, gin.H{"ok": false, "error_code": "VIDEO_CERTIFICATE_LOOKUP_FAILED", "asset_id": asset.AssetID}, true
+		}
+		if !found {
+			return http.StatusUnprocessableEntity, gin.H{
+				"ok": false, "error_code": "VIDEO_CERTIFICATE_REQUIRED", "asset_id": asset.AssetID,
+				"sha256": asset.SHA256, "retryable": false,
+				"message": "video source must be certified by the current worker capability before rendering",
+			}, true
+		}
+		if asset.SourceCertificate == nil {
+			return http.StatusUnprocessableEntity, gin.H{
+				"ok": false, "error_code": "VIDEO_CERTIFICATE_REQUIRED", "asset_id": asset.AssetID,
+				"sha256": asset.SHA256, "retryable": false,
+				"message": "attach the verified source certificate to the canonical plan before rendering",
+			}, true
+		}
+		if !reflect.DeepEqual(asset.SourceCertificate, certificate) {
+			return http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "VIDEO_CERTIFICATE_MISMATCH", "asset_id": asset.AssetID, "sha256": asset.SHA256, "retryable": false}, true
+		}
+	}
 	if len(details) > 0 {
 		return http.StatusUnprocessableEntity, gin.H{
 			"ok": false, "error": "invalid_assets", "message": "one or more compiled plan assets are unavailable or have stale identity", "details": details,
@@ -90,12 +152,22 @@ func (h *Handlers) assetAdmissionEnvelope(ctx context.Context, req SubmitJobRequ
 	verifiedPlan := *plan
 	verifiedPlan.Assets = append([]contract.AssetRefV2(nil), plan.Assets...)
 	for i := range verifiedPlan.Assets {
-		if durationUS := verifiedDurations[verifiedPlan.Assets[i].AssetID]; durationUS > 0 {
-			verifiedPlan.Assets[i].DurationUS = durationUS
+		if verifiedPlan.Assets[i].SourceCertificate == nil {
+			if durationUS := verifiedDurations[verifiedPlan.Assets[i].AssetID]; durationUS > 0 {
+				verifiedPlan.Assets[i].DurationUS = durationUS
+			}
 		}
 	}
 	if durationUS := verifiedDurations[verifiedPlan.FinalAudio.AssetID]; durationUS > 0 {
 		verifiedPlan.FinalAudio.DurationUS = durationUS
+	}
+	if violation := certifiedSourceWindowPastEnd(&verifiedPlan); violation != nil {
+		return http.StatusUnprocessableEntity, gin.H{
+			"ok": false, "error_code": "WINDOW_PAST_SOURCE", "retryable": false,
+			"asset_id": violation.AssetID, "segment_id": violation.SegmentID,
+			"requested_start_frame": violation.StartFrame, "requested_end_frame": violation.EndFrame,
+			"available_frames": violation.AvailableFrames, "excess_frames": violation.EndFrame - violation.AvailableFrames,
+		}, true
 	}
 	if err := contract.ValidateCompiledRenderPlanV2(&verifiedPlan); err != nil {
 		return http.StatusUnprocessableEntity, gin.H{
@@ -106,16 +178,70 @@ func (h *Handlers) assetAdmissionEnvelope(ctx context.Context, req SubmitJobRequ
 	return 0, nil, false
 }
 
+type sourceWindowViolation struct {
+	AssetID, SegmentID                    string
+	StartFrame, EndFrame, AvailableFrames int64
+}
+
+func certifiedSourceWindowPastEnd(plan *contract.CompiledRenderPlanV2) *sourceWindowViolation {
+	assets := make(map[string]contract.AssetRefV2, len(plan.Assets))
+	for _, asset := range plan.Assets {
+		assets[asset.AssetID] = asset
+	}
+	for _, track := range plan.VideoTracks {
+		for _, segment := range track.Segments {
+			asset := assets[segment.AssetID]
+			certificate := asset.SourceCertificate
+			if asset.Kind != "video" || certificate == nil || certificate.Evidence.FPSNum <= 0 || certificate.Evidence.FPSDen <= 0 {
+				continue
+			}
+			endUS := segment.SourceInUS + segment.SourceDurationUS
+			if segment.SourceInUS < 0 || segment.SourceDurationUS <= 0 || endUS < segment.SourceInUS {
+				continue
+			}
+			startFrame, startOK := nearestSourceFrame(segment.SourceInUS, certificate.Evidence.FPSNum, certificate.Evidence.FPSDen)
+			endFrame, endOK := nearestSourceFrame(endUS, certificate.Evidence.FPSNum, certificate.Evidence.FPSDen)
+			if startOK && endOK && endFrame > certificate.Evidence.FrameCount {
+				return &sourceWindowViolation{AssetID: asset.AssetID, SegmentID: segment.SegmentID, StartFrame: startFrame, EndFrame: endFrame, AvailableFrames: certificate.Evidence.FrameCount}
+			}
+		}
+	}
+	return nil
+}
+
+func nearestSourceFrame(timeUS int64, fpsNum, fpsDen int) (int64, bool) {
+	if timeUS < 0 || fpsNum <= 0 || fpsDen <= 0 {
+		return 0, false
+	}
+	numerator := new(big.Int).Mul(big.NewInt(timeUS), big.NewInt(int64(fpsNum)))
+	denominator := new(big.Int).Mul(big.NewInt(1_000_000), big.NewInt(int64(fpsDen)))
+	quotient, remainder := new(big.Int).QuoRem(numerator, denominator, new(big.Int))
+	if new(big.Int).Mul(remainder, big.NewInt(2)).Cmp(denominator) >= 0 {
+		quotient.Add(quotient, big.NewInt(1))
+	}
+	if !quotient.IsInt64() {
+		return 0, false
+	}
+	return quotient.Int64(), true
+}
+
 // validateFinalizedPlanAdmission checks the exact plan that is about to be
 // committed to the task graph. It is shared by synchronous FINALIZE and the
 // durable async finalizer, after source selection/certification has completed.
-func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets.AssetAdmissionChecker, planJSON string) error {
+type videoSourceCertificateReader interface {
+	GetVideoSourceCertificate(context.Context, string) (*contract.VideoSourceCertificateV1, bool, error)
+}
+
+func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets.AssetAdmissionChecker, certReader videoSourceCertificateReader, planJSON string) error {
 	if strings.TrimSpace(planJSON) == "" {
 		return nil
 	}
 	var plan contract.CompiledRenderPlanV2
 	if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
 		return fmt.Errorf("decode finalized compiled plan: %w", err)
+	}
+	if err := validatePlanSourceCertificates(ctx, certReader, &plan); err != nil {
+		return err
 	}
 	requirements, err := compiledPlanAssetRequirements(&plan)
 	if err != nil {
@@ -170,6 +296,28 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 	}
 	if err := contract.ValidateCompiledRenderPlanV2(&verifiedPlan); err != nil {
 		return fmt.Errorf("finalized plan exceeds verified media bounds: %w", err)
+	}
+	return nil
+}
+
+func validatePlanSourceCertificates(ctx context.Context, reader videoSourceCertificateReader, plan *contract.CompiledRenderPlanV2) error {
+	for _, asset := range plan.Assets {
+		if asset.Kind != "video" {
+			continue
+		}
+		if reader == nil {
+			return fmt.Errorf("VIDEO_CERTIFICATE_REGISTRY_UNAVAILABLE asset_id=%q", asset.AssetID)
+		}
+		stored, found, err := reader.GetVideoSourceCertificate(ctx, asset.SHA256)
+		if err != nil {
+			return fmt.Errorf("VIDEO_CERTIFICATE_LOOKUP_FAILED asset_id=%q: %w", asset.AssetID, err)
+		}
+		if !found || asset.SourceCertificate == nil {
+			return fmt.Errorf("VIDEO_CERTIFICATE_REQUIRED asset_id=%q sha256=%q", asset.AssetID, asset.SHA256)
+		}
+		if !reflect.DeepEqual(stored, asset.SourceCertificate) {
+			return fmt.Errorf("VIDEO_CERTIFICATE_MISMATCH asset_id=%q sha256=%q", asset.AssetID, asset.SHA256)
+		}
 	}
 	return nil
 }

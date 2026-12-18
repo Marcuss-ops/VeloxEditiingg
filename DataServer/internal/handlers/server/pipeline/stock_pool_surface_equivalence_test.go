@@ -73,6 +73,33 @@ func TestAssetAdmissionUsesVerifiedDurationForPlanRanges(t *testing.T) {
 	}
 }
 
+func TestCertifiedSourceWindowReportsPastEndAsFrameRange(t *testing.T) {
+	plan := &contract.CompiledRenderPlanV2{
+		Assets: []contract.AssetRefV2{{AssetID: "source", Kind: "video", SourceCertificate: &contract.VideoSourceCertificateV1{
+			Evidence: contract.VideoWindowOutputEvidenceV1{FrameCount: 15000, FPSNum: 25, FPSDen: 1},
+		}}},
+		VideoTracks: []contract.VideoTrackV2{{Segments: []contract.VideoSegmentV2{{
+			SegmentID: "bad-cut", AssetID: "source", SourceInUS: 600_000_000, SourceDurationUS: 24_000_000,
+		}}}},
+	}
+	got := certifiedSourceWindowPastEnd(plan)
+	if got == nil || got.AssetID != "source" || got.SegmentID != "bad-cut" || got.StartFrame != 15000 || got.EndFrame != 15600 || got.AvailableFrames != 15000 {
+		t.Fatalf("certified frame window diagnostic = %+v", got)
+	}
+}
+
+func TestDryRunRejectsDeferredVideoUntilCertificationReadback(t *testing.T) {
+	plan := &contract.CompiledRenderPlanV2{Assets: []contract.AssetRefV2{{AssetID: "deferred-source", Kind: "video"}}}
+	h := &Handlers{}
+	status, body, stop := h.assetAdmissionEnvelope(context.Background(), SubmitJobRequest{RuntimeAssetsPending: true}, plan, intakeIdentity{DryRun: true})
+	if !stop || status != http.StatusUnprocessableEntity || body["error_code"] != "VIDEO_CERTIFICATION_DEFERRED" {
+		t.Fatalf("dry-run deferred-video result = status:%d body:%v stop:%t", status, body, stop)
+	}
+	if status, _, stop := h.assetAdmissionEnvelope(context.Background(), SubmitJobRequest{RuntimeAssetsPending: true}, plan, intakeIdentity{}); stop || status != 0 {
+		t.Fatal("normal PREPARE must preserve deferred-asset reservation semantics")
+	}
+}
+
 func TestSubmitJobBatchAndSinglePreserveSameCompiledPlan(t *testing.T) {
 	h, db := newSubmitJobE2EStack(t)
 	h.WithAssetAdmissionChecker(readyAssetAdmission{})

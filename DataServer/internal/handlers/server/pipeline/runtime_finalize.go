@@ -354,7 +354,8 @@ func (p *RuntimeFinalizationProcessor) validateFinalizedAdmission(ctx context.Co
 		planJSON, _ = current[contract.PayloadKeyCompiledRenderPlanJSON].(string)
 	}
 	checker, _ := p.assets.(voiceoverassets.AssetAdmissionChecker)
-	return validateFinalizedPlanAdmission(ctx, checker, planJSON)
+	certReader, _ := p.assets.(videoSourceCertificateReader)
+	return validateFinalizedPlanAdmission(ctx, checker, certReader, planJSON)
 }
 
 func (p *RuntimeFinalizationProcessor) commitFinalization(ctx context.Context, candidate taskgraph.RuntimeFinalizationCandidate, patch map[string]interface{}) error {

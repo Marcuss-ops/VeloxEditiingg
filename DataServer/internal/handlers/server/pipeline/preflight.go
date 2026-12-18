@@ -40,7 +40,7 @@ func (h *Handlers) ValidateJob() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "INVALID_COMPILED_PLAN", "error": err.Error()})
 			return
 		}
-		if status, body, stop := h.assetAdmissionEnvelope(c.Request.Context(), req, plan, intakeIdentity{}); stop {
+		if status, body, stop := h.assetAdmissionEnvelope(c.Request.Context(), req, plan, intakeIdentity{DryRun: true}); stop {
 			c.JSON(status, body)
 			return
 		}

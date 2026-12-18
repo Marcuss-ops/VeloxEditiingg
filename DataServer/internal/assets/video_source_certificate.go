@@ -47,38 +47,55 @@ func (s *AssetService) BuildStandaloneVideoSourceCertification(source contract.A
 // HasVideoSourceCertificate reports whether valid evidence for this immutable
 // source and the current preparation revision is already registered.
 func (s *AssetService) HasVideoSourceCertificate(ctx context.Context, sha string) (bool, error) {
+	_, found, err := s.GetVideoSourceCertificate(ctx, sha)
+	return found, err
+}
+
+// GetVideoSourceCertificate returns the current-revision certificate for an
+// immutable source hash. The lookup is read-only and never probes or downloads
+// the asset; missing certification is distinct from a corrupt registry row.
+func (s *AssetService) GetVideoSourceCertificate(ctx context.Context, sha string) (*contract.VideoSourceCertificateV1, bool, error) {
 	if s == nil || s.repo == nil || s.videoWindowVerifier == nil {
-		return false, fmt.Errorf("video source certificate registry is unavailable")
+		return nil, false, fmt.Errorf("video source certificate registry is unavailable")
+	}
+	sha = strings.ToLower(strings.TrimSpace(sha))
+	if !validStockSourceSHA256(sha) {
+		return nil, false, fmt.Errorf("video source certificate requires a lowercase SHA-256")
 	}
 	revision := s.videoWindowVerifier.preparationRevision()
 	reference := sourceCertificateReference(strings.ToLower(strings.TrimSpace(sha)), revision)
+	raw := ""
 	if registry, ok := s.repo.(sourceCertificateRegistry); ok {
 		rows, err := registry.GetVideoSourceCertificates(ctx, []string{reference})
 		if err != nil {
-			return false, err
+			return nil, false, err
 		}
-		raw := rows[reference]
-		if raw == "" {
-			return false, nil
-		}
-		var certificate contract.VideoSourceCertificateV1
-		if err := json.Unmarshal([]byte(raw), &certificate); err != nil || certificate.Validate() != nil || certificate.SHA256 != strings.ToLower(strings.TrimSpace(sha)) || certificate.PreparationRevision != revision {
-			return false, fmt.Errorf("stored video source certificate is invalid")
-		}
-		return true, nil
+		raw = rows[reference]
 	}
-	if reader, ok := s.repo.(assetSourceAssetReader); ok {
-		asset, err := reader.GetBySourceReference(ctx, reference)
-		if err != nil || asset == nil || asset.Status != AssetStatusReady {
-			return false, err
+	if raw == "" {
+		if reader, ok := s.repo.(assetSourceAssetReader); ok {
+			asset, err := reader.GetBySourceReference(ctx, reference)
+			if err != nil {
+				return nil, false, err
+			}
+			if asset != nil && asset.Status == AssetStatusReady {
+				raw = asset.MetadataJSON
+			}
 		}
-		var certificate contract.VideoSourceCertificateV1
-		if json.Unmarshal([]byte(asset.MetadataJSON), &certificate) != nil || certificate.Validate() != nil || certificate.SHA256 != strings.ToLower(strings.TrimSpace(sha)) || certificate.PreparationRevision != revision {
-			return false, fmt.Errorf("stored video source certificate is invalid")
-		}
-		return true, nil
 	}
-	return false, fmt.Errorf("video source certificate reverse index is unavailable")
+	if raw == "" {
+		if _, ok := s.repo.(sourceCertificateRegistry); !ok {
+			if _, hasReader := s.repo.(assetSourceAssetReader); !hasReader {
+				return nil, false, fmt.Errorf("video source certificate reverse index is unavailable")
+			}
+		}
+		return nil, false, nil
+	}
+	var certificate contract.VideoSourceCertificateV1
+	if err := json.Unmarshal([]byte(raw), &certificate); err != nil || certificate.Validate() != nil || certificate.SHA256 != sha || certificate.PreparationRevision != revision {
+		return nil, false, fmt.Errorf("stored video source certificate is invalid")
+	}
+	return &certificate, true, nil
 }
 
 // RegisterVideoSourceCertificate stores worker-produced evidence through the
