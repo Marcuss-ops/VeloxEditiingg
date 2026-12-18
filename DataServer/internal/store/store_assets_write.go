@@ -38,6 +38,31 @@ func (r *SQLiteAssetRepository) Insert(ctx context.Context, a AssetRecord) error
 	return nil
 }
 
+// RestoreMissingReadyBlob repairs only the storage pointer for the same
+// immutable READY asset identity. The caller must stage and verify the bytes.
+func (r *SQLiteAssetRepository) RestoreMissingReadyBlob(ctx context.Context, assetID, sha256 string, sizeBytes int64, previousStorageKey, storageKey, mimeType, verifiedAt string) (bool, error) {
+	if r.store == nil || r.store.db == nil {
+		return false, fmt.Errorf("asset repository: store not initialized")
+	}
+	if strings.TrimSpace(assetID) == "" || strings.TrimSpace(sha256) == "" || sizeBytes <= 0 || strings.TrimSpace(previousStorageKey) == "" || strings.TrimSpace(storageKey) == "" || strings.TrimSpace(mimeType) == "" || strings.TrimSpace(verifiedAt) == "" {
+		return false, fmt.Errorf("asset repository: incomplete missing-blob restore identity")
+	}
+	result, err := r.store.db.ExecContext(ctx, `
+		UPDATE assets
+		   SET storage_provider='local', storage_key=?, mime_type=?, verified_at=?
+		 WHERE asset_id=? AND status='READY' AND sha256=? AND size_bytes=?
+		   AND storage_provider='local' AND storage_key=?`,
+		storageKey, mimeType, verifiedAt, assetID, sha256, sizeBytes, previousStorageKey)
+	if err != nil {
+		return false, fmt.Errorf("restore missing ready asset blob: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("restore missing ready asset blob rows: %w", err)
+	}
+	return changed == 1, nil
+}
+
 // InsertWithMediaMetadata atomically writes a verified asset row and its
 // registry-authoritative media metadata. It is the fail-closed insertion
 // surface for final_audio; a metadata constraint/persistence failure rolls

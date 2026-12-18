@@ -52,6 +52,13 @@ type VerifiedAssetRepository interface {
 	InsertWithMediaMetadataAndSource(ctx context.Context, asset AssetRecord, metadata MediaMetadataRecord, source AssetSourceRecord) error
 }
 
+// MissingReadyBlobRestorer is the narrow CAS used when verified bytes are
+// re-uploaded for an immutable READY asset whose local blob disappeared.
+// Implementations must match the prior identity and never reopen terminal rows.
+type MissingReadyBlobRestorer interface {
+	RestoreMissingReadyBlob(ctx context.Context, assetID, sha256 string, sizeBytes int64, previousStorageKey, storageKey, mimeType, verifiedAt string) (bool, error)
+}
+
 // BlobStore is the storage abstraction for asset blobs.
 // This is a subset of store.BlobStore; any store.BlobStore implementation
 // satisfies this interface automatically (verified at compile time in store/store_assets.go).

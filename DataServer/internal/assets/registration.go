@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -211,25 +212,52 @@ func (s *AssetService) registerResolvedSource(ctx context.Context, cmd ResolveAs
 		}
 	}
 
-	// 4. Dedup: if SHA-256 already exists, return existing asset
-	if existing, err := s.repo.GetBySHA256(ctx, sha256hex); err == nil && existing != nil {
+	// 4. Dedup by immutable content identity. A READY row whose local blob
+	// vanished can be restored only from the verified bytes staged above;
+	// quarantined and deleted rows are never silently reopened.
+	existing, lookupErr := s.repo.GetBySHA256(ctx, sha256hex)
+	if lookupErr != nil {
 		_ = s.blobStore.RemoveStaging(stagingPath)
-		sourceID, sourceErr := identity.NewHex128()
-		if sourceErr != nil {
-			return nil, fmt.Errorf("generate source ID: %w", sourceErr)
+		return nil, fmt.Errorf("lookup asset by SHA-256: %w", lookupErr)
+	}
+	if existing != nil {
+		if existing.Status != AssetStatusReady || existing.StorageProvider != "local" || existing.SizeBytes != sizeBytes || !strings.EqualFold(existing.SHA256, sha256hex) || !strings.EqualFold(existing.Kind, kind) {
+			_ = s.blobStore.RemoveStaging(stagingPath)
+			return nil, fmt.Errorf("asset identity exists in non-repairable state")
 		}
-		sourceType := strings.TrimSpace(cmd.SourceType)
-		if sourceType == "" {
-			sourceType = source.SourceType
+		blobReader, canInspect := s.blobStore.(interface {
+			ReadFinal(string) (*os.File, error)
+		})
+		if !canInspect || registeredBlobPresent(blobReader, existing.StorageKey, existing.SizeBytes) {
+			_ = s.blobStore.RemoveStaging(stagingPath)
+			return s.recordDeduplicatedSource(ctx, existing, source, cmd, reference)
 		}
-		if insertErr := s.repo.InsertSource(ctx, AssetSourceRecord{
-			SourceID: sourceID, AssetID: existing.AssetID, SourceType: sourceType,
-			SourceReference: reference, MetadataJSON: cmd.MetadataJSON,
-			CreatedAt: s.clock.Now().UTC().Format(time.RFC3339),
-		}); insertErr != nil {
-			return nil, fmt.Errorf("insert deduplicated source: %w", insertErr)
+		restorer, ok := s.repo.(MissingReadyBlobRestorer)
+		if !ok {
+			_ = s.blobStore.RemoveStaging(stagingPath)
+			return nil, fmt.Errorf("asset repository cannot safely restore a missing READY blob")
 		}
-		return s.recordToAsset(existing), nil
+		finalPath := s.blobStore.FinalPath("assets", existing.AssetID, ext)
+		storageKey, promoteErr := s.blobStore.PromoteToFinal(stagingPath, finalPath)
+		if promoteErr != nil {
+			return nil, fmt.Errorf("promote restored asset blob: %w", promoteErr)
+		}
+		now := s.clock.Now().UTC().Format(time.RFC3339)
+		changed, restoreErr := restorer.RestoreMissingReadyBlob(ctx, existing.AssetID, sha256hex, sizeBytes, existing.StorageKey, storageKey, validation.MIMEType, now)
+		if restoreErr != nil || !changed {
+			if remover, ok := s.blobStore.(FinalBlobRemover); ok {
+				_ = remover.RemoveFinal(storageKey)
+			}
+			if restoreErr != nil {
+				return nil, fmt.Errorf("restore missing READY asset blob: %w", restoreErr)
+			}
+			return nil, fmt.Errorf("restore missing READY asset blob: registry identity changed")
+		}
+		existing.StorageKey = storageKey
+		existing.MimeType = validation.MIMEType
+		existing.VerifiedAt = now
+		s.persistMediaMetadata(ctx, existing.AssetID, finalPath, validation.MIMEType)
+		return s.recordDeduplicatedSource(ctx, existing, source, cmd, reference)
 	}
 
 	// 5. Promote to final storage
@@ -335,4 +363,23 @@ func (s *AssetService) registerResolvedSource(ctx context.Context, cmd ResolveAs
 		CreatedAt:       now,
 		VerifiedAt:      now,
 	}, nil
+}
+
+func (s *AssetService) recordDeduplicatedSource(ctx context.Context, existing *AssetRecord, source *Source, cmd ResolveAssetCommand, reference string) (*Asset, error) {
+	sourceID, err := identity.NewHex128()
+	if err != nil {
+		return nil, fmt.Errorf("generate source ID: %w", err)
+	}
+	sourceType := strings.TrimSpace(cmd.SourceType)
+	if sourceType == "" && source != nil {
+		sourceType = source.SourceType
+	}
+	if err := s.repo.InsertSource(ctx, AssetSourceRecord{
+		SourceID: sourceID, AssetID: existing.AssetID, SourceType: sourceType,
+		SourceReference: reference, MetadataJSON: cmd.MetadataJSON,
+		CreatedAt: s.clock.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		return nil, fmt.Errorf("insert deduplicated source: %w", err)
+	}
+	return s.recordToAsset(existing), nil
 }

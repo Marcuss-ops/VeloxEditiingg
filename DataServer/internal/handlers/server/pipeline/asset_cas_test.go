@@ -11,7 +11,9 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -136,5 +138,73 @@ func TestAssetCASRejectsMismatchedHashAndQuarantinedIdentity(t *testing.T) {
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "asset_cas_reconciliation_required") {
 		t.Fatalf("quarantined asset response status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestAssetCASRestoresMissingBlobForExactReadyIdentity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := openHandlerTestDB(t)
+	root := t.TempDir()
+	assetStore := voiceoverassets.NewStore(root, 1<<20, []string{root})
+	blobStore, err := store.NewFilesystemBlobStore(filepath.Join(root, "stage"), filepath.Join(root, "assets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := store.NewSQLiteAssetRepository(db)
+	service := voiceoverassets.NewAssetService(repo, blobStore,
+		voiceoverassets.NewResolverRegistry(voiceoverassets.NewTypedResolversFromStore(assetStore, nil, nil)...), nil)
+
+	var imageBytes bytes.Buffer
+	fixture := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	fixture.Set(0, 0, color.RGBA{G: 0xff, A: 0xff})
+	if err := png.Encode(&imageBytes, fixture); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(imageBytes.Bytes())
+	hash := hex.EncodeToString(digest[:])
+	missingStorageKey := filepath.Join(root, "assets", "missing-original.png")
+	if err := repo.Insert(context.Background(), store.AssetRecord{
+		AssetID: hash, Kind: "image", Status: voiceoverassets.AssetStatusReady, SHA256: hash,
+		MimeType: "image/png", SizeBytes: int64(imageBytes.Len()), StorageProvider: "local",
+		StorageKey: missingStorageKey,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &Handlers{store: db, assetService: service}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set(m2mCtxKeyClientID, "producer-77"); c.Next() })
+	router.PUT("/api/v1/cas/blobs/:sha256", h.AssetCASUpload())
+	router.POST("/api/v1/cas/missing", h.AssetCASMissing())
+
+	manifest := `{"assets":[{"sha256":"` + hash + `","size_bytes":` + strconv.Itoa(imageBytes.Len()) + `}]}`
+	missingResponse := httptest.NewRecorder()
+	router.ServeHTTP(missingResponse, httptest.NewRequest(http.MethodPost, "/api/v1/cas/missing", strings.NewReader(manifest)))
+	if missingResponse.Code != http.StatusOK || !strings.Contains(missingResponse.Body.String(), `"missing":[{"sha256":"`+hash+`"`) {
+		t.Fatalf("missing response status=%d body=%s", missingResponse.Code, missingResponse.Body.String())
+	}
+
+	upload := httptest.NewRequest(http.MethodPut, "/api/v1/cas/blobs/"+hash+"?kind=image", bytes.NewReader(imageBytes.Bytes()))
+	upload.Header.Set("Content-Type", "image/png")
+	restored := httptest.NewRecorder()
+	router.ServeHTTP(restored, upload)
+	if restored.Code != http.StatusCreated || !strings.Contains(restored.Body.String(), `"idempotent":false`) {
+		t.Fatalf("restore response status=%d body=%s", restored.Code, restored.Body.String())
+	}
+	registered, err := repo.GetBySHA256(context.Background(), hash)
+	if err != nil || registered == nil || registered.Status != voiceoverassets.AssetStatusReady || registered.StorageKey == missingStorageKey {
+		t.Fatalf("restored asset=%+v err=%v", registered, err)
+	}
+	info, err := os.Stat(registered.StorageKey)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(imageBytes.Len()) {
+		t.Fatalf("restored blob stat=%v info=%v", err, info)
+	}
+
+	retry := httptest.NewRequest(http.MethodPut, "/api/v1/cas/blobs/"+hash+"?kind=image", bytes.NewReader(imageBytes.Bytes()))
+	retry.Header.Set("Content-Type", "image/png")
+	repeated := httptest.NewRecorder()
+	router.ServeHTTP(repeated, retry)
+	if repeated.Code != http.StatusOK || !strings.Contains(repeated.Body.String(), `"idempotent":true`) {
+		t.Fatalf("repeat response status=%d body=%s", repeated.Code, repeated.Body.String())
 	}
 }

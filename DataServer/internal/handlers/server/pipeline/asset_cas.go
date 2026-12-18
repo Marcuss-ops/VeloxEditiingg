@@ -76,9 +76,13 @@ func (h *Handlers) AssetCASMissing() gin.HandlerFunc {
 				missing = append(missing, item)
 				continue
 			}
-			if err := validateLocalCASRecord(record, item.SizeBytes); err != nil {
+			present, err := inspectLocalCASRecord(record, item.SizeBytes)
+			if err != nil {
 				c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "asset_cas_reconciliation_required", "index": i})
 				return
+			}
+			if !present {
+				missing = append(missing, item)
 			}
 		}
 		c.JSON(http.StatusOK, gin.H{"ok": true, "missing": missing, "checked": len(seen)})
@@ -140,12 +144,15 @@ func (h *Handlers) AssetCASUpload() gin.HandlerFunc {
 			return
 		}
 		if record != nil {
-			if err := validateLocalCASRecord(record, c.Request.ContentLength); err != nil {
+			present, inspectErr := inspectLocalCASRecord(record, c.Request.ContentLength)
+			if inspectErr != nil {
 				c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "asset_cas_reconciliation_required"})
 				return
 			}
-			c.JSON(http.StatusOK, gin.H{"ok": true, "asset_id": record.AssetID, "sha256": record.SHA256, "size_bytes": record.SizeBytes, "status": record.Status, "idempotent": true})
-			return
+			if present {
+				c.JSON(http.StatusOK, gin.H{"ok": true, "asset_id": record.AssetID, "sha256": record.SHA256, "size_bytes": record.SizeBytes, "status": record.Status, "idempotent": true})
+				return
+			}
 		}
 
 		cmd := voiceoverassets.ResolveAssetCommand{
@@ -170,14 +177,17 @@ func canonicalAssetCASHash(raw string) (string, error) {
 	return strings.ToLower(hash.String()), nil
 }
 
-func validateLocalCASRecord(record *store.AssetRecord, expectedSize int64) error {
+func inspectLocalCASRecord(record *store.AssetRecord, expectedSize int64) (bool, error) {
 	if record == nil || record.Status != voiceoverassets.AssetStatusReady || record.SizeBytes != expectedSize ||
 		record.StorageProvider != "local" || strings.TrimSpace(record.StorageKey) == "" {
-		return fmt.Errorf("asset is not a ready local CAS entry")
+		return false, fmt.Errorf("asset is not a ready local CAS entry")
 	}
 	info, err := os.Stat(record.StorageKey)
-	if err != nil || !info.Mode().IsRegular() || info.Size() != expectedSize {
-		return fmt.Errorf("asset registry and local CAS file disagree")
+	if os.IsNotExist(err) {
+		return false, nil
 	}
-	return nil
+	if err != nil || !info.Mode().IsRegular() || info.Size() != expectedSize {
+		return false, fmt.Errorf("asset registry and local CAS file disagree")
+	}
+	return true, nil
 }

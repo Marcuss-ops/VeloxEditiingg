@@ -1,7 +1,7 @@
 # M51-02 — CAS persistente e prewarm incrementale
 
 Priorità: P0 · Master 51 + integrazione Producer 77  
-Stato: endpoint CAS M2M Master implementati; Producer 77 non li ha ancora adottati. Congelamento del manifest e benchmark end-to-end restano aperti.
+Stato: endpoint CAS M2M Master e ripristino fail-closed di blob `READY` mancanti implementati; Producer 77 non li ha ancora adottati. Congelamento del manifest e benchmark end-to-end restano aperti.
 
 ## Problema da chiudere
 
@@ -21,12 +21,15 @@ sono ammessi solo se l'interfaccia attuale non soddisfa questo contratto.
 Il Master ora espone `POST /api/v1/cas/missing` e
 `PUT /api/v1/cas/blobs/:sha256?kind=...`, entrambi sotto M2M `jobs.submit`.
 Il controllo `missing` legge l'identità dal registro e verifica stato, size e
-presenza del file con `stat`, senza rileggere il blob. L'upload raw passa
-direttamente allo staging CAS, calcola SHA-256 durante lo streaming, applica il
-limite configurato e promuove attraverso la registrazione asset esistente.
-Upload ripetuti di asset locali `READY` restituiscono la stessa identità;
-record quarantinati o file mancanti/incoerenti rispondono 409 per richiedere
-riconciliazione, senza mascherarli come asset disponibili.
+presenza del file con `stat`, senza rileggere blob caldi. Un record `READY` con
+blob assente viene restituito come missing. L'upload raw passa direttamente allo
+staging CAS, calcola SHA-256 durante lo streaming, applica il limite configurato
+e promuove attraverso la registrazione asset esistente. Se il registro contiene
+già la stessa identità ma il blob manca, la riparazione aggiorna il puntatore
+storage con un CAS su asset ID, SHA-256, dimensione e vecchio storage key, solo
+dopo la validazione completa dei nuovi bytes. I retry dopo riparazione sono
+idempotenti. Record `QUARANTINED`, hash/dimensioni discordanti o storage
+presente ma incoerente continuano a richiedere riconciliazione operatore.
 
 ## Implementazione
 
@@ -50,7 +53,9 @@ riconciliazione, senza mascherarli come asset disponibili.
 
 - Input ripetuto con stesso SHA/size non duplica blob né byte; hash o size
   discordanti vengono rifiutati. Upload ripetuti di blob `READY` locali e
-  coerenti sono idempotenti; stati quarantined/inconsistenti producono 409.
+  coerenti sono idempotenti; un blob mancante per una riga `READY` viene
+  ripristinato solo con gli stessi bytes certificati; stati
+  `QUARANTINED`/inconsistenti producono 409.
 - Crash prima/dopo rename atomico non espone file incompleti.
 - GC non rimuove asset usati da job attivi e rimuove in sicurezza staging orfani.
 - Benchmark concorrenza 1, 2, 4, 8, 12 con bytes, throughput, CPU, RSS e attese;

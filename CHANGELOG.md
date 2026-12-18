@@ -1,4 +1,4 @@
-## [Unreleased] - 2026-11-26
+## [Unreleased] - 2026-12-18
 
 ### Added — M2M content-addressed asset ingress
 
@@ -7,8 +7,11 @@
   The batch check confirms registry status, immutable size, and local-file
   presence without rereading warm blobs. Uploads use the asset service's CAS
   staging and validation path, enforce declared SHA-256 and size, and are
-  idempotent for a ready local entry. Quarantined or inconsistent storage
-  returns a conflict requiring reconciliation.
+  idempotent for a ready local entry. A missing blob for an otherwise READY
+  registry row is returned as missing and can be restored only after the
+  re-upload passes validation and matches the immutable SHA-256/size identity.
+  Quarantined rows and inconsistent non-missing storage still return a
+  conflict requiring operator reconciliation.
 - Producer 77 still needs to adopt the batch check and upload during rendering;
   manifest freeze and end-to-end warm-CAS timing remain open.
 
