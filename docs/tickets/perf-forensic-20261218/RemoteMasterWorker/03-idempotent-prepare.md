@@ -1,7 +1,7 @@
 # M51-03 — Idempotenza transazionale dei job remoti
 
 Priorità: P0 · Master 51  
-Stato: da confrontare con l'idempotenza già presente su job ID/PREPARE.
+Stato: già implementato nel percorso Master locale; ticket chiuso dopo verifica dei vincoli e test. Producer 77 deve mantenere la stessa chiave stabile attraverso i retry.
 
 ## Problema da chiudere
 
@@ -11,35 +11,34 @@ La chiave proposta è stabile rispetto a retry e riavvio:
 
 ## Evidenza locale
 
-Il submit normalizza un `IdempotencyKey`/job ID e gli invii al remote engine
-propagano già `Idempotency-Key`; PREPARE/FINALIZE persistono richieste e stato.
-Verificare che il vincolo univoco sia sulla chiave composta e che le richieste
-con la stessa chiave ma piano diverso siano rifiutate, non sovrascritte.
+Forwarding ha vincolo univoco persistente su
+`(source_provider, source_job_id, target_executor_id)`; la creazione Job + Task +
+delivery plan avviene nella transazione `AtomicForwardAndEnqueue`. Il resolver
+confronta il payload SHA persistito: riuso della stessa chiave con piano diverso
+produce `ErrIdempotencyKeyReused`/HTTP 409. I retry dopo commit convergono sul
+forwarding/job già presente. La chiave non include il SHA nel suo indice: il
+payload hash è il vincolo di coerenza.
 
 ## Implementazione
 
-1. Calcolare una chiave canonica da producer, parent e SHA-256 del piano
-   normalizzato (escludere token, URL firmati e campi volatili).
-2. Aggiungere indice univoco persistente e migration compatibile; preservare
-   l'identità di job esistente e fornire una proiezione/lookup indicizzata.
-3. Creare record di idempotenza e job/PREPARE nella stessa transazione; risolvere
-   le collisioni concorrenti leggendo il record vincente.
-4. Stessa chiave e stesso payload: restituire sempre lo stesso remote_job_id e
-   stato. Stessa chiave con producer/parent/plan diversi: conflitto permanente.
-5. Conservare il record per la durata dei retry e dell'audit; definire retention
-   solo con vincoli FK e storico chiariti.
+1. Usare l'identità source tripla già persistita come chiave stabile; il
+   Producer deve riutilizzare `parent_job_id`/idempotency key e non generarne una
+   nuova quando il timeout avviene dopo il commit.
+2. Riutilizzare il payload SHA già persistito per rifiutare lo stesso source
+   key con piano diverso; non aggiungere una seconda tabella d'idempotenza.
+3. Job, Task, delivery plan e transizione forwarding vengono committati
+   atomicamente; la unique constraint risolve i submit concorrenti.
 
 ## Verifica e accettazione
 
-- Cinque submit concorrenti uguali producono un solo job e lo stesso ID.
-- Test con connessione interrotta dopo commit e prima della risposta: il retry
-  recupera il job già creato.
-- Chiave riusata con hash di piano diverso restituisce conflitto senza mutazioni.
-- Test migration da database precedente e crash transaction rollback.
+- `go test ./internal/store -run 'TestInsertCreatorForwarding_ConcurrentRetriesConverge|TestAtomicForwardAndEnqueue' -count=1`
+- `go test ./internal/creatorflow -run TestPayloadHashIdempotency -count=1`
+- Transazione atomica e risposta idempotente coprono il retry post-commit; il
+  fault-injection HTTP che tronca la risposta di rete rimane da aggiungere se
+  l'adapter Producer richiede quel test a livello transport.
 
 ## Rollout
 
-Deploy schema additive prima del writer; dual-read breve se necessario, poi
-monitorare conflitti e duplicati. Nessun cambio al protocollo Producer finché
-Producer 77 non applica la stessa chiave stabile.
+Nessuna migrazione o deploy richiesti nel Master. Verificare che Producer 77
+riusi la chiave stabile e riconosca `409 idempotency_key_reused`.
 

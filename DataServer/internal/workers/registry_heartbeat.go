@@ -52,6 +52,9 @@ func (r *Registry) HeartbeatWithSession(ctx context.Context, sessionID, workerID
 		info.LastHB = now
 		info.CurrentJob = currentJob
 	}
+	if sessionID != "" {
+		info.SessionActive = true
+	}
 
 	if extra != nil {
 		if v, ok := extra["drain"]; ok {
@@ -131,6 +134,9 @@ func (r *Registry) HeartbeatWithSession(ctx context.Context, sessionID, workerID
 	// committed. A failed SQLite write must not leave placement/admin reads
 	// ahead of the authoritative worker state.
 	r.inMem[id] = info
+	if sessionID != "" {
+		r.sessions[id] = sessionID
+	}
 	return nil
 }
 

@@ -80,6 +80,31 @@ func TestRegistryStatusSnapshotSeparatesRegisteredFromLive(t *testing.T) {
 	}
 }
 
+func TestRegistryLiveCapabilitySnapshotTracksCurrentStreamWithoutDBReads(t *testing.T) {
+	reg := New(nil)
+	ctx := context.Background()
+	if err := reg.RegisterWorker(ctx, "capability-worker", "worker", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.HeartbeatWithSession(ctx, "session-old", "capability-worker", "worker", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.ListLiveCapabilitySnapshot(time.Now().UTC()); len(got) != 1 || got[0].ConnectionStatus != StatusConnected {
+		t.Fatalf("live snapshot = %+v, want one CONNECTED worker", got)
+	}
+	if err := reg.HeartbeatWithSession(ctx, "session-new", "capability-worker", "worker", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	reg.MarkSessionInactive("capability-worker", "session-old")
+	if got := reg.ListLiveCapabilitySnapshot(time.Now().UTC()); len(got) != 1 {
+		t.Fatalf("late old-session teardown demoted replacement: %+v", got)
+	}
+	reg.MarkSessionInactive("capability-worker", "session-new")
+	if got := reg.ListLiveCapabilitySnapshot(time.Now().UTC()); len(got) != 0 {
+		t.Fatalf("inactive worker remained in live capability snapshot: %+v", got)
+	}
+}
+
 func TestRegistryGetStaleWorkers(t *testing.T) {
 	reg := newTestRegistry(t)
 	ctx := context.Background()

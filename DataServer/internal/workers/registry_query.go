@@ -101,6 +101,51 @@ func (r *Registry) List(ctx context.Context) []Worker {
 	return infos
 }
 
+// ListLiveCapabilitySnapshot returns the heartbeat-fed in-memory worker view
+// used by the capability endpoint. Unlike List, it performs no SQLite reads;
+// active-session membership is maintained by the authenticated stream
+// lifecycle and stale heartbeat timestamps still demote disconnected workers.
+func (r *Registry) ListLiveCapabilitySnapshot(now time.Time) []Worker {
+	if r == nil {
+		return nil
+	}
+	ids, infos := r.snapshotRegistered(func(id string, w Worker) bool { return true })
+	_ = ids
+	out := make([]Worker, 0, len(infos))
+	for i := range infos {
+		if !infos[i].SessionActive {
+			continue
+		}
+		ConnectionStatusForInfo(&infos[i], true, now)
+		if infos[i].ConnectionStatus == StatusConnected {
+			out = append(out, infos[i])
+		}
+	}
+	return out
+}
+
+// MarkSessionInactive only clears the cached session if the disconnect belongs
+// to the session currently represented in the registry. A late old-stream
+// teardown cannot demote a replacement connection.
+func (r *Registry) MarkSessionInactive(workerID, sessionID string) {
+	if r == nil || workerID == "" || sessionID == "" {
+		return
+	}
+	id := identity.ParseWorkerID(workerID).Normalized()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sessions[id] != sessionID {
+		return
+	}
+	delete(r.sessions, id)
+	info, ok := r.inMem[id]
+	if ok {
+		info.SessionActive = false
+		info.ConnectionStatus = StatusDisconnected
+		r.inMem[id] = info
+	}
+}
+
 // StatusSnapshot returns (registered, live) where both lists have
 // SessionActive + ConnectionStatus populated. Registered excludes
 // revoked entries; live filters by heartbeat freshness plus session

@@ -296,6 +296,9 @@ func (h *Handler) Stream(stream grpc.BidiStreamingServer[pb.WorkerToMasterEnvelo
 				logGRPCf(stream.Context(), logging.LevelWarn, logging.CodeGRPCSessionCleanupFailed, "[GRPC] Failed to revoke session %s on disconnect: %v", sessionID, revokeErr)
 			}
 		}
+		if h.registry != nil {
+			h.registry.MarkSessionInactive(workerID, sessionID)
+		}
 
 		// P0 #6: use doneOnce to avoid double-close when closeOldSessionLocked
 		// already signalled the notifier goroutine to stop.

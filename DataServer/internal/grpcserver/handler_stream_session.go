@@ -73,6 +73,9 @@ func (h *Handler) closeOldSessionLocked(workerID string) {
 				logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCSessionCleanupFailed, "[GRPC] Failed to revoke old session %s during reconnect: %v", oldSID, revokeErr)
 			}
 		}
+		if h.registry != nil {
+			h.registry.MarkSessionInactive(workerID, oldSID)
+		}
 	}
 	delete(h.sessions, oldSID)
 	delete(h.workerSessions, workerID)

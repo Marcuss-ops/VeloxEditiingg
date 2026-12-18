@@ -1,7 +1,7 @@
 # M51-05 — Snapshot capability e compatibilità codec
 
 Priorità: P1 · Master 51 + Worker 57  
-Stato: endpoint già usa registry in memoria; schema codec da verificare.
+Stato: GET capability ora usa snapshot heartbeat in memoria e non interroga SQLite; compatibilità codec tra segmenti resta da verificare e completare insieme al Producer 77.
 
 ## Problema da chiudere
 
@@ -11,17 +11,20 @@ i segmenti, non da una allowlist di hash avcC isolati.
 
 ## Evidenza locale
 
-`GET /api/v1/jobs/capabilities` legge `workerRegistry.List` e i relativi snapshot
-di executor; verificare che `List` non interroghi SQLite, che il registry venga
-aggiornato da heartbeat/disconnessione e che query e status scadano dopo la
-disconnessione. Sono già presenti certificati video con profilo e revision.
+`GET /api/v1/jobs/capabilities` prima chiamava `workerRegistry.List`, che
+idratava sessioni, capacità e scorecard da SQLite. Ora usa
+`ListLiveCapabilitySnapshot`: il registry aggiorna lo stato dal heartbeat e
+marca inattiva solo la sessione corrente alla disconnessione; un teardown tardivo
+di una vecchia sessione non demote la connessione rinnovata. Le capability
+certificate video hanno profilo e revision, ma non esiste ancora un fingerprint
+versionato della configurazione di tutti i segmenti del piano.
 
 ## Implementazione
 
-1. Misurare P50/P95/P99 dell'endpoint sotto preparation concorrente e profiling
-   del lock; mantenere il read model O(n worker) in memoria se rispetta il budget.
-2. Se serve, pubblicare snapshot immutabile atomico aggiornato solo su cambio
-   worker/config/capability; nessuna query DB, scansione file o FFmpeg nella GET.
+1. Il percorso GET è ora O(n worker) in memoria, senza query DB o FFmpeg.
+   Misurare P50/P95/P99 sul server prima di fissare il budget operativo.
+2. Lo snapshot viene aggiornato dal heartbeat/sessione; la GET filtra worker non
+   connessi o con heartbeat scaduto.
 3. Aggiungere capability versionata per codec, pixel format, profile, level,
    timebase, extradata fingerprint e limiti di stream copy, separata da
    `worker_id` e dalle capability esecutore esistenti.
@@ -36,6 +39,7 @@ disconnessione. Sono già presenti certificati video con profilo e revision.
 - P95 server <10 ms con job preparation concorrenti, nessun lock DB o processi
   FFmpeg nel percorso HTTP.
 - Test snapshot aggiornato atomicamente da heartbeat e invalidato su disconnect.
+- `go test ./internal/workers ./internal/grpcserver ./internal/handlers/server/pipeline -run 'TestRegistryLiveCapabilitySnapshotTracksCurrentStreamWithoutDBReads|TestGetSubmittedJob' -count=1`
 - Matrice codec: x264/x264 compatibile, NVENC/x264 dove stream-copy compatibile,
   parametri incompatibili e certificati scaduti; nessun piano misto ammesso per
   semplice corrispondenza di hash individuali.

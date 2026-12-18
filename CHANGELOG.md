@@ -1,5 +1,14 @@
 ## [Unreleased] - 2026-11-26
 
+### Changed — serve job capabilities from the live worker snapshot
+
+- `GET /api/v1/jobs/capabilities` no longer hydrates session, capacity, and
+  scorecard rows from SQLite. It reads the in-memory heartbeat snapshot and
+  excludes disconnected/stale workers. Stream teardown only demotes the matching
+  session, so an old connection cannot hide a replacement worker.
+- Codec compatibility across every segment remains open; this removes I/O from
+  the endpoint but does not expand the accepted stream-copy profile matrix.
+
 ### Added — bounded job status long polling
 
 - Added `GET /api/v1/jobs/:id/status?wait=...` with a 25-second maximum wait,

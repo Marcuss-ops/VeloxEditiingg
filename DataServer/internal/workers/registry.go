@@ -17,18 +17,20 @@ var registryLog = logging.NewLogger("workers.registry")
 // Registry manages worker registration, heartbeats, and revocation.
 // SQLite is the single source of truth; in-memory map is a cache rebuilt at startup.
 type Registry struct {
-	mu      sync.RWMutex
-	inMem   map[identity.WorkerID]Worker
-	revoked map[identity.WorkerID]bool
-	dbStore *store.SQLiteStore
+	mu       sync.RWMutex
+	inMem    map[identity.WorkerID]Worker
+	revoked  map[identity.WorkerID]bool
+	sessions map[identity.WorkerID]string
+	dbStore  *store.SQLiteStore
 }
 
 // New creates a Registry with SQLite as the backing store.
 func New(dbStore *store.SQLiteStore) *Registry {
 	r := &Registry{
-		inMem:   make(map[identity.WorkerID]Worker),
-		revoked: make(map[identity.WorkerID]bool),
-		dbStore: dbStore,
+		inMem:    make(map[identity.WorkerID]Worker),
+		revoked:  make(map[identity.WorkerID]bool),
+		sessions: make(map[identity.WorkerID]string),
+		dbStore:  dbStore,
 	}
 	if err := r.load(); err != nil {
 		registryLog.ErrorWithMsg(logging.CodeRegistryLoadWorkersFail,
@@ -43,9 +45,10 @@ func New(dbStore *store.SQLiteStore) *Registry {
 // when SQLite cannot provide the worker or revocation projections.
 func NewWithError(dbStore *store.SQLiteStore) (*Registry, error) {
 	r := &Registry{
-		inMem:   make(map[identity.WorkerID]Worker),
-		revoked: make(map[identity.WorkerID]bool),
-		dbStore: dbStore,
+		inMem:    make(map[identity.WorkerID]Worker),
+		revoked:  make(map[identity.WorkerID]bool),
+		sessions: make(map[identity.WorkerID]string),
+		dbStore:  dbStore,
 	}
 	if err := r.load(); err != nil {
 		return nil, err

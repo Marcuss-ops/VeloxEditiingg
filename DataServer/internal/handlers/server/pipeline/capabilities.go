@@ -3,6 +3,7 @@ package pipeline
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -27,7 +28,7 @@ func (h *Handlers) Capabilities() gin.HandlerFunc {
 		certificationAvailable := false
 		overlayProjectionAvailable := false
 		overlayProjectionWired := h.finalJobOverlayProjectionWired()
-		for _, worker := range h.workerRegistry.List(c.Request.Context()) {
+		for _, worker := range h.workerRegistry.ListLiveCapabilitySnapshot(time.Now().UTC()) {
 			if hasVideoSourceCertification(worker) {
 				certificationAvailable = true
 			}
