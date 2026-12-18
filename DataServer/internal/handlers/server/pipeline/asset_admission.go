@@ -109,14 +109,20 @@ func (h *Handlers) assetAdmissionEnvelope(ctx context.Context, req SubmitJobRequ
 			continue
 		}
 		certifierAvailable := false
+		assemblyAvailable := false
 		for _, worker := range h.workerRegistry.ListLiveCapabilitySnapshot(time.Now().UTC()) {
 			if hasVideoSourceCertification(worker) {
 				certifierAvailable = true
-				break
+			}
+			if hasVideoAssemblyCopyWorker(worker) {
+				assemblyAvailable = true
 			}
 		}
 		if !certifierAvailable {
 			return http.StatusServiceUnavailable, gin.H{"ok": false, "error_code": "VIDEO_SOURCE_CERTIFICATION_UNAVAILABLE", "asset_id": asset.AssetID, "retryable": true}, true
+		}
+		if !assemblyAvailable {
+			return http.StatusServiceUnavailable, gin.H{"ok": false, "error_code": "VIDEO_ASSEMBLY_UNAVAILABLE", "asset_id": asset.AssetID, "retryable": true}, true
 		}
 		if h == nil || h.assetService == nil {
 			if h.cfg != nil {

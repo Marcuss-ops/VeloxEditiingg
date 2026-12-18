@@ -3,7 +3,8 @@
 Priorità: P0 · Master 51 + Producer 77  
 Stato: `/api/v1/jobs/validate` ora passa dallo stesso `submitJobCore` del
 submit con `DryRun=true`. Producer 77, snapshot completo dei side effect e
-prova con receipt/certificati live restano aperti.
+prova con receipt/certificati live restano aperti. Il gate Master ora rifiuta
+anche quando manca un Worker live con l'executor di assembly richiesto.
 
 ## Evidenza
 
@@ -13,7 +14,9 @@ quota e preflight di pubblicazione. Gli URL `source_uri`/`url` nelle runtime
 assets vengono validati anche sul submit sincrono e sul dry run. Test mirati
 confermano rifiuto identico di un URL loopback e assenza di righe job/task/
 forwarding sui percorsi di dry run. Manca una prova completa di ogni tabella,
-registry/cache e receipt positivo con snapshot Worker live.
+registry/cache e receipt positivo con snapshot Worker live. In produzione, la
+capability di certificazione e quella di assembly sono controllate separatamente
+prima di ammettere il piano.
 
 ## Implementazione
 
@@ -25,6 +28,8 @@ registry/cache e receipt positivo con snapshot Worker live.
    gli stessi binding già validati.
 3. Se manca un certificato, restituire un errore dedicato e istruzioni per la
    richiesta di certificazione separata; niente certificazione implicita.
+   Registry Worker assente o capability di certificazione/assembly non pronta
+   restituiscono 503 retryable, senza accettare il job.
 4. Restituire tutti gli errori con asset/segment id e campo, in una risposta
    machine-readable, senza mascherarli come warnings.
 5. In caso positivo emettere un receipt breve-lived secondo VC-07, senza

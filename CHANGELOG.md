@@ -6,7 +6,9 @@
   `VIDEO_SOURCE_CERTIFICATION_UNAVAILABLE` response when the live Worker
   registry is missing. Test-only handlers without production configuration
   retain their isolated fixture behavior. A missing bootstrap dependency can
-  no longer bypass certificate and capability admission.
+  no longer bypass certificate and capability admission. Video intake also
+  requires at least one live Worker advertising the packet-copy assembly
+  executor; missing assembly capacity returns `VIDEO_ASSEMBLY_UNAVAILABLE`.
 
 ### Changed — make preparation lease limits configurable
 

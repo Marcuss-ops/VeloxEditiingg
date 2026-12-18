@@ -112,6 +112,10 @@ func (h *Handlers) finalJobOverlayProjectionWired() bool {
 }
 
 func hasFinalJobOverlayProjectionWorker(worker workers.Worker) bool {
+	return hasVideoAssemblyCopyWorker(worker)
+}
+
+func hasVideoAssemblyCopyWorker(worker workers.Worker) bool {
 	return worker.SessionActive &&
 		strings.EqualFold(worker.ConnectionStatus, workers.StatusConnected) &&
 		worker.ExecutorRegistrySnapshot().Has(contract.VideoAssemblyCopyExecutorID, 1)

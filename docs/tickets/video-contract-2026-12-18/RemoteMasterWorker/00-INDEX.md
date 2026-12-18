@@ -41,6 +41,8 @@ Il flusso resta Producer 77 → Master 51 → Worker 57 → Google Drive. Il Pro
 - Nei handler Master configurati, un registry Worker mancante ora rifiuta i
   piani video con `VIDEO_SOURCE_CERTIFICATION_UNAVAILABLE`; l'assenza di una
   dipendenza di bootstrap non salta più il controllo della certificazione.
+  Il preflight richiede anche un Worker live con l'executor di assembly; se
+  manca, risponde `VIDEO_ASSEMBLY_UNAVAILABLE`.
 - Il piano V2 è canonicalizzato, hashato e validato. Mantiene i campi temporali
   legacy e accetta in aggiunta `source_start_frame` + `source_frame_count`,
   vincolati al certificato CFR e ai microsecondi corrispondenti. L'adozione del
