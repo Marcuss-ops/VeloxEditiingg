@@ -2,12 +2,17 @@
 
 Data: 2026-12-18  
 Stato: audit locale del sorgente completato; nessun canary del Producer o
-deploy di questa revisione ancora eseguito. Le immagini firmate sono scaricate
-localmente: Master `sha256:1fc3df6d…` dal commit `b5f54fcb`, Worker `v1.4.70`
-`sha256:bc0a43ab…` dal commit `86a4b9dc`. I servizi attivi non sono stati
-sostituiti; Worker 57 è connesso/pronto ma schedulato `DRAINING`. La cache
-Worker sarà riconciliata e ripulita dopo canary e verifica dei riferimenti,
-attraverso il cleaner protetto del Worker.
+deploy di questa revisione ancora eseguito. Le immagini finali firmate sono
+scaricate localmente: Master
+`sha256:caa743d5d1c3bd194978db4908b5aa93899fe9c121b5be181575d45830b6e29e`
+dal commit `25b15101` e Worker `v1.4.71`
+`sha256:becc5217bf9bec34c9541f707e83e28d1a04cc3f0f33f7b8e30526f99ca36eac`
+dallo stesso commit. Master 51 resta sul digest attivo precedente perché il
+pin risiede in `/etc/velox-server.env` e non è stato modificato. Worker 57 è
+connesso e health `HEALTHY`, ma la pianificazione resta `DRAINING`. Mancano
+integrazione Producer 77, canary e prova post-deploy. La cache Worker sarà
+riconciliata/ripulita soltanto dopo canary e verifica dei riferimenti, usando
+il cleaner protetto del Worker.
 
 ## Obiettivo
 

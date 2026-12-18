@@ -1,8 +1,10 @@
 # VC-10 — Rollout graduale e regressione di produzione
 
 Priorità: P1 · Producer 77 + Master 51 + Worker 57  
-Stato: immagini `v1.4.70` disponibili ma non installate; rollout finale sospeso
-fino alla chiusura dei P0.
+Stato: immagini Master e Worker firmate (`v1.4.71` Worker) e scaricate in
+locale, non installate. Rollout finale sospeso finché il Master non può essere
+aggiornato rispettando il vincolo no-sudo, Producer 77 non integra il preflight
+e i P0 non sono verificati end-to-end.
 
 ## Ordine
 

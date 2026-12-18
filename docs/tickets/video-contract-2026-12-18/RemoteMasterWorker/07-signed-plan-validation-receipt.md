@@ -2,8 +2,10 @@
 
 Priorità: P0 · Master 51 + Worker 57  
 Stato: Ed25519 receipt V1 integrato nel submit/FINALIZE del Master e verificato
-dal Worker prima dell'assembly. Restano revoca individuale, provisioning e
-rotazione sicura delle chiavi, nonché verifica live sul canary.
+dal Worker prima dell'assembly. La chiave privata è stata provisionata nel
+volume persistente locale del Master e la chiave pubblica è disponibile per
+Fleet; non è ancora installata sul Worker 57 perché il Master aggiornato non è
+in esecuzione. Restano revoca individuale, prova live e rotazione verificata.
 
 ## Obiettivo e contratto
 

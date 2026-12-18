@@ -6,13 +6,21 @@ Stato: aperto; installazione finale e verifica post-deploy non eseguite.
 ## Evidenza
 
 Il Master 51 è questo host e il percorso canonico è
-`scripts/operator/deploy-production.sh --local`: non richiede SSH al Master.
+`scripts/operator/deploy-production.sh --local`: non richiede SSH al Master,
+ma la convergenza aggiorna l'env root-owned e il servizio locale. L'utente ha
+escluso `sudo`, quindi il pin attivo in `/etc/velox-server.env` è rimasto
+immutato. L'immagine Master firmata e scaricata localmente è
+`ghcr.io/marcuss-ops/velox-server@sha256:caa743d5d1c3bd194978db4908b5aa93899fe9c121b5be181575d45830b6e29e`
+(commit `25b15101`).
+
 Il Worker 57 è raggiungibile da FleetController con identità mTLS immutabile
-`host_57_129_132_133`; update e stato possono essere controllati attraverso
-Fleet. `fleetctl inspect` riporta digest, versione, heartbeat, readiness e
-operazioni. Lo stato attuale visto nel report operativo era `DRAINING` a causa
-dell'asset smoke in quarantena. Le immagini `v1.4.70` sono firmate ma non
-installate; i due canary non sono provati.
+`host_57_129_132_133`; il nuovo Worker firmato e scaricato localmente è
+`ghcr.io/marcuss-ops/velox-worker@sha256:becc5217bf9bec34c9541f707e83e28d1a04cc3f0f33f7b8e30526f99ca36eac`
+(v1.4.71). L'ultimo inspect lo riporta connesso e `HEALTHY`, zero slot attivi,
+ma schedulato `DRAINING`; digest/versione non sono restituiti dall'inspect
+attuale. Il Worker nuovo non è installato perché la sua chiave pubblica di
+trust del receipt deve prima essere provisionata dal Master aggiornato. I due
+canary non sono provati.
 
 ## Implementazione
 
