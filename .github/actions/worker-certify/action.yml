@@ -115,6 +115,8 @@ runs:
           -e VELOX_GRPC_MASTER_URL=127.0.0.1:9999 \
           -e VELOX_ALLOW_INSECURE_GRPC_DEV=true \
           -e VELOX_ENV=dev \
+          -e VELOX_MASTER_PLAN_RECEIPT_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+          -e VELOX_MASTER_PLAN_RECEIPT_KEY_ID=ci-smoke-only \
           -v /tmp/velox-real-bootstrap:/var/lib/velox-worker \
           -v /tmp/velox-real-bootstrap/worker_config.json:/opt/velox/worker_config.json:ro \
           "$IMAGE" \
@@ -188,6 +190,8 @@ runs:
           -e VELOX_GRPC_MASTER_URL=127.0.0.1:9999 \
           -e VELOX_ALLOW_INSECURE_GRPC_DEV=true \
           -e VELOX_ENV=dev \
+          -e VELOX_MASTER_PLAN_RECEIPT_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+          -e VELOX_MASTER_PLAN_RECEIPT_KEY_ID=ci-smoke-only \
           -e VELOX_BUNDLE_HASH="$BUNDLE_HASH" \
           -v /tmp/velox-real-bootstrap:/var/lib/velox-worker \
           -v /tmp/velox-real-bootstrap/worker_config.json:/opt/velox/worker_config.json:ro \

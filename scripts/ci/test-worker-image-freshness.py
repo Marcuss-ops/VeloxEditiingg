@@ -73,6 +73,8 @@ def test_worker_certification_preserves_immutable_digest_gates() -> None:
     assert "worker-audio-canary.sh" in certify
     assert "worker-mixed-canary.sh" in certify
     assert 'IMAGE="${{ inputs.image-repo }}@${{ inputs.digest }}"' in certify
+    assert certify.count("VELOX_MASTER_PLAN_RECEIPT_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=") == 2
+    assert certify.count("VELOX_MASTER_PLAN_RECEIPT_KEY_ID=ci-smoke-only") == 2
 
 
 def test_deploy_worker_signature_is_commit_bound() -> None:
