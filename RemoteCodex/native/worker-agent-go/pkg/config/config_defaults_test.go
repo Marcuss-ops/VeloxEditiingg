@@ -15,7 +15,6 @@ import (
 
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig("/opt/velox")
-
 	if cfg == nil {
 		t.Fatal("Expected non-nil config")
 	}
@@ -59,6 +58,9 @@ func TestDefaultConfig(t *testing.T) {
 func TestDefaultConfigAfterApplyDefaults(t *testing.T) {
 	cfg := DefaultConfig("/opt/velox")
 	cfg.applyDefaults()
+	if cfg.AssetPrewarmConcurrency != DefaultAssetPrewarmConcurrency {
+		t.Fatalf("asset_prewarm_concurrency = %d, want safe default %d", cfg.AssetPrewarmConcurrency, DefaultAssetPrewarmConcurrency)
+	}
 	if cfg.Environment != "production" {
 		t.Errorf("after applyDefaults, expected environment production, got %q", cfg.Environment)
 	}

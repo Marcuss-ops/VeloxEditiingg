@@ -142,6 +142,9 @@ func (c *WorkerConfig) Validate() error {
 			"prefetch_max_concurrent=%d must be less than asset_download_concurrency=%d to reserve a foreground download slot",
 			prefetchSlots, assetDownloadSlots))
 	}
+	if c.AssetPrewarmConcurrency != 0 && (c.AssetPrewarmConcurrency < 1 || c.AssetPrewarmConcurrency > 12) {
+		errs = append(errs, fmt.Sprintf("asset_prewarm_concurrency=%d must be in range 1..12", c.AssetPrewarmConcurrency))
+	}
 
 	// Chunked download is opt-in, but when enabled it must be fail-closed: a
 	// zero/negative threshold or a zero chunk pool would otherwise silently

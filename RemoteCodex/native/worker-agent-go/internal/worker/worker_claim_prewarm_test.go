@@ -7,6 +7,7 @@ import (
 
 	"velox-shared/contract"
 	pb "velox-shared/controltransport/pb"
+	"velox-worker-agent/pkg/config"
 )
 
 func TestValidateAssetPrewarmItemChecksCertificationIdentity(t *testing.T) {
@@ -62,4 +63,14 @@ func TestAssetPrewarmRequestPoolsHaveBoundedAdmission(t *testing.T) {
 	}
 	w.releaseAssetPrewarmPool()
 	w.releaseAssetPrewarmPool()
+}
+
+func TestAssetPrewarmConcurrencyUsesBoundedWorkerConfig(t *testing.T) {
+	cases := []struct{ configured, want int }{{0, assetPrewarmWorkers}, {1, 1}, {4, 4}, {8, 8}, {12, 12}, {99, assetPrewarmMaxWorkers}}
+	for _, tc := range cases {
+		w := &Worker{config: &config.WorkerConfig{AssetPrewarmConcurrency: tc.configured}}
+		if got := w.assetPrewarmConcurrency(); got != tc.want {
+			t.Errorf("configured prewarm concurrency %d -> %d, want %d", tc.configured, got, tc.want)
+		}
+	}
 }

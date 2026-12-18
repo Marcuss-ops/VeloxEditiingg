@@ -21,6 +21,7 @@ import (
 
 const (
 	assetPrewarmWorkers      = 2
+	assetPrewarmMaxWorkers   = 12
 	assetPrewarmRequestLimit = 2
 	assetPrewarmItemTimeout  = 20 * time.Minute
 	assetPrewarmSendTimeout  = 5 * time.Second
@@ -76,7 +77,7 @@ func (w *Worker) handleAssetPrewarmMessage(ctx context.Context, msg controltrans
 		}
 		return
 	}
-	w.logger.Info("[PREWARM] accepted request=%s assets=%d max_concurrent=%d", request.GetRequestId(), len(request.GetAssets()), min(assetPrewarmWorkers, len(request.GetAssets())))
+	w.logger.Info("[PREWARM] accepted request=%s assets=%d max_concurrent=%d", request.GetRequestId(), len(request.GetAssets()), min(w.assetPrewarmConcurrency(), len(request.GetAssets())))
 	go func() {
 		defer w.releaseAssetPrewarmPool()
 		w.runAssetPrewarmPool(ctx, request)
@@ -94,6 +95,13 @@ func (w *Worker) reserveAssetPrewarmPool() bool {
 }
 
 func (w *Worker) releaseAssetPrewarmPool() { <-w.prewarmPoolSem }
+
+func (w *Worker) assetPrewarmConcurrency() int {
+	if w != nil && w.config != nil && w.config.AssetPrewarmConcurrency > 0 {
+		return min(w.config.AssetPrewarmConcurrency, assetPrewarmMaxWorkers)
+	}
+	return assetPrewarmWorkers
+}
 
 func validateAssetPrewarmItem(item *pb.AssetPrewarmItem) error {
 	if item == nil {
@@ -141,8 +149,9 @@ func (w *Worker) runAssetPrewarmPool(parent context.Context, request *pb.AssetPr
 	defer cancel()
 	items := request.GetAssets()
 	jobs := make(chan *pb.AssetPrewarmItem)
-	workerCount := min(assetPrewarmWorkers, len(items))
-	w.prewarmSemOnce.Do(func() { w.prewarmSem = make(chan struct{}, assetPrewarmWorkers) })
+	concurrency := w.assetPrewarmConcurrency()
+	workerCount := min(concurrency, len(items))
+	w.prewarmSemOnce.Do(func() { w.prewarmSem = make(chan struct{}, concurrency) })
 	var wg sync.WaitGroup
 	for range workerCount {
 		wg.Add(1)

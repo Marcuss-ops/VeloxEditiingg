@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-11-26
 
+### Changed — configure Worker speculative prewarm concurrency
+
+- Added `asset_prewarm_concurrency` / `VELOX_ASSET_PREWARM_CONCURRENCY`, with a
+  safe default of 2 and a validated range of 1..12. The default on Worker 57 is
+  unchanged; benchmark 1/2/4/8/12 before tuning the deployed config.
+
 ### Changed — serve job capabilities from the live worker snapshot
 
 - `GET /api/v1/jobs/capabilities` no longer hydrates session, capacity, and

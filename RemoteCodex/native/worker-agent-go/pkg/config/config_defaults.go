@@ -22,6 +22,7 @@ const DefaultTmpfsThresholdBytes int64 = 64 * 1024 * 1024
 
 const (
 	DefaultAssetDownloadConcurrency                 = 8
+	DefaultAssetPrewarmConcurrency                  = 2
 	DefaultPublisherConcurrency                     = 4
 	DefaultProgressivePartConcurrency               = 4
 	DefaultAssetChunkedDownloadThresholdBytes int64 = 64 * 1024 * 1024
@@ -190,6 +191,9 @@ func (c *WorkerConfig) applyDefaults() {
 	}
 	if c.AssetDownloadConcurrency <= 0 {
 		c.AssetDownloadConcurrency = DefaultAssetDownloadConcurrency
+	}
+	if c.AssetPrewarmConcurrency <= 0 {
+		c.AssetPrewarmConcurrency = DefaultAssetPrewarmConcurrency
 	}
 	if c.PublisherConcurrency <= 0 {
 		c.PublisherConcurrency = DefaultPublisherConcurrency

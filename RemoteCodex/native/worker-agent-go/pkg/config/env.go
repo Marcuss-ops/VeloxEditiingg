@@ -66,6 +66,7 @@ const (
 	// EnvAssetDownloadConcurrency caps the number of simultaneous asset byte
 	// transfers the canonical download manager runs per worker. Default 8.
 	EnvAssetDownloadConcurrency           = "VELOX_ASSET_DOWNLOAD_CONCURRENCY"
+	EnvAssetPrewarmConcurrency            = "VELOX_ASSET_PREWARM_CONCURRENCY"
 	EnvPublisherConcurrency               = "VELOX_PUBLISHER_CONCURRENCY"
 	EnvRenderX264Preset                   = "VELOX_RENDER_X264_PRESET"
 	EnvRenderFastStart                    = "VELOX_RENDER_FASTSTART"
@@ -161,7 +162,7 @@ var EnvBindings = []string{
 	EnvStateDir,
 	EnvTelemetryJSONDir,
 	EnvPrometheusPort,
-	EnvAssetDownloadConcurrency, EnvRenderX264Preset, EnvRenderFastStart,
+	EnvAssetDownloadConcurrency, EnvAssetPrewarmConcurrency, EnvRenderX264Preset, EnvRenderFastStart,
 	EnvPublisherConcurrency, EnvProgressivePartConcurrency,
 	EnvCapacityBenchmarkEnabled, EnvCapacityBenchmarkURL,
 	EnvAssetChunkedDownloadEnabled, EnvAssetChunkedDownloadThresholdBytes, EnvAssetChunkedDownloadConcurrency,
@@ -298,6 +299,11 @@ func applyEnvOverrides(cfg *WorkerConfig) error {
 	if v := strings.TrimSpace(os.Getenv(EnvAssetDownloadConcurrency)); v != "" {
 		if n, perr := strconv.Atoi(v); perr == nil && n > 0 {
 			cfg.AssetDownloadConcurrency = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvAssetPrewarmConcurrency)); v != "" {
+		if n, perr := strconv.Atoi(v); perr == nil && n > 0 {
+			cfg.AssetPrewarmConcurrency = n
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv(EnvPublisherConcurrency)); v != "" {

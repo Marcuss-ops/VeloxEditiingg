@@ -77,6 +77,10 @@ type WorkerConfig struct {
 	// VELOX_ASSET_DOWNLOAD_CONCURRENCY; default 8.
 	AssetDownloadConcurrency int `json:"asset_download_concurrency,omitempty"`
 
+	// AssetPrewarmConcurrency caps speculative prewarm transfers independently
+	// from runtime asset downloads. Defaults to 2; supported tuning range is 1..12.
+	AssetPrewarmConcurrency int `json:"asset_prewarm_concurrency,omitempty"`
+
 	// PublisherConcurrency caps simultaneous artifact publications per worker.
 	// A non-positive value uses the safe default. Binds from
 	// VELOX_PUBLISHER_CONCURRENCY when configuration is loaded.
