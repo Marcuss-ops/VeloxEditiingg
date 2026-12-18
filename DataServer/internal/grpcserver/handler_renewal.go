@@ -6,6 +6,7 @@ package grpcserver
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -17,6 +18,35 @@ import (
 	"velox-server/internal/telemetry"
 	pb "velox-shared/controltransport/pb"
 )
+
+const (
+	preparationNoProgressTimeout = 120 * time.Second
+	preparationMaxDuration       = 60 * time.Minute
+)
+
+// preparationLeaseFailure returns a terminal reason only for expired
+// preparation work. Progress timestamps come from the worker runtime
+// projection; a missing projection does not turn a live, newly accepted lease
+// into a false stall.
+func preparationLeaseFailure(now, startedAt, lastProgressAt time.Time, phase string) (string, bool) {
+	if startedAt.IsZero() {
+		return "", false
+	}
+	phase = strings.ToLower(strings.TrimSpace(phase))
+	if phase != "prefetching" && phase != "waiting_runtime_assets" && phase != "verifying_assets" {
+		return "", false
+	}
+	if now.Sub(startedAt) >= preparationMaxDuration {
+		return "PREPARATION_MAX_DURATION", true
+	}
+	if lastProgressAt.IsZero() {
+		lastProgressAt = startedAt
+	}
+	if now.Sub(lastProgressAt) >= preparationNoProgressTimeout {
+		return "PREPARATION_NO_PROGRESS", true
+	}
+	return "", false
+}
 
 // handleTaskRenewal processes a typed TaskLeaseRenewal via gRPC stream.
 // fix/identity-tuple-mandatory: the worker sends the full 6-field
@@ -99,6 +129,31 @@ func (h *Handler) handleTaskRenewal(workerID string, tr *pb.TaskLeaseRenewal, se
 	if !h.isCurrentSessionLocked(workerID, sess) {
 		logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCLeaseRenewalRefused, "[GRPC] TaskLeaseRenewal from worker %s refused — session was replaced before CAS for task %s", workerID, taskID)
 		return
+	}
+
+	if h.dbStore != nil {
+		runtime, runtimeErr := h.dbStore.GetWorkerTaskRuntimeByTask(ctx, taskID, t.JobID)
+		if runtimeErr != nil {
+			logGRPCf(ctx, logging.LevelError, logging.CodeGRPCLeaseRenewalFailed, "[GRPC] TaskLeaseRenewal progress lookup failed for task %s: %v", taskID, runtimeErr)
+			return
+		}
+		if runtime != nil && runtime.AttemptID == attemptID && runtime.LeaseID == leaseID && runtime.WorkerID == workerID {
+			startedAt := time.Time{}
+			if t.StartedAt != nil {
+				startedAt = *t.StartedAt
+			} else if parsed, parseErr := time.Parse(time.RFC3339Nano, runtime.StartedAt); parseErr == nil {
+				startedAt = parsed
+			}
+			lastProgressAt, _ := time.Parse(time.RFC3339Nano, runtime.LastProgressAt)
+			if code, expired := preparationLeaseFailure(time.Now().UTC(), startedAt, lastProgressAt, runtime.ProgressPhase); expired {
+				if err := h.taskRepo.TransitionTaskToTerminalAtomic(ctx, taskID, workerID, leaseID, taskgraph.StatusFailed, taskattempts.AttemptStatusFailed, code, "preparation lease exceeded its progress or absolute-duration limit"); err != nil {
+					logGRPCf(ctx, logging.LevelError, logging.CodeGRPCLeaseRenewalFailed, "[GRPC] TaskLeaseRenewal expiry transition failed for task %s: %v", taskID, err)
+				} else {
+					logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCLeaseRenewalRefused, "[GRPC] TaskLeaseRenewal expired task %s: %s", taskID, code)
+				}
+				return
+			}
+		}
 	}
 
 	expiry := time.Now().UTC().Add(30 * time.Minute)

@@ -1,7 +1,7 @@
 # M51-01 — Lease persistente della preparation
 
 Priorità: P0 · Master 51 + Worker 57  
-Stato: da implementare dopo audit dei lease correnti.
+Stato: enforcement iniziale implementato su Master; recovery dal checkpoint, fencing di ogni side effect e prova di trasferimento 2 GB restano da chiudere.
 
 ## Problema da chiudere
 
@@ -12,19 +12,22 @@ terminare entro un limite massimo e impedire a esecutori obsoleti di scrivere.
 ## Evidenza locale
 
 Il Master implementa già rinnovo persistente CAS del task e lease che legano
-worker, lease e revision; il Worker invia `TaskLeaseRenewal`. Verificare dove
-viene registrato il progresso degli asset e se il rinnovo può continuare anche
-senza progresso. Non duplicare il lease task esistente con un secondo lock di
-job se i task di preparation possono essere fenced nel medesimo store.
+worker, lease e revision; il Worker invia `TaskLeaseRenewal`, checkpoint di
+download e `last_progress_at` nel runtime heartbeat. Prima della modifica il
+Master rinnovava anche preparation bloccate e non aveva una deadline assoluta.
+Non viene introdotto un secondo lock di job.
 
 ## Implementazione
 
-1. Modellare separatamente `lease_expires_at`, `last_progress_at` e
-   `operation_deadline_at` per l'unità persistente di preparation.
-2. Registrare byte verificati, asset corrente e identità SHA-256/size; gli
-   aggiornamenti devono essere monotoni e condizionati da attempt/lease/revision.
-3. Rinnovare il lease solo per un esecutore attivo; il progresso aggiorna il
-   timeout di inattività ma mai la deadline assoluta.
+1. Il rinnovo legge il runtime del task per identità completa
+   (attempt/lease/worker); per `prefetching`, `waiting_runtime_assets` e
+   `verifying_assets` applica 120 s senza progresso e 60 min assoluti.
+2. Alla scadenza, il Master converte atomicamente task e attempt in FAILED con
+   `PREPARATION_NO_PROGRESS` o `PREPARATION_MAX_DURATION`; assembly e publishing
+   non sono soggetti a questi limiti.
+3. I checkpoint asset esistenti persistono byte, hash e lease generation; il
+   worker aggiorna il timestamp di progresso durante il trasferimento. La
+   deadline assoluta non si sposta con il progresso.
 4. Alla scadenza, interrompere/revocare l'esecutore e recuperare solo asset
    mancanti o non verificati, riusando quelli già nel CAS.
 5. Rendere ogni commit finale fenced: un lease vecchio non può aggiornare job,
@@ -41,10 +44,15 @@ job se i task di preparation possono essere fenced nel medesimo store.
   persistito.
 - Test di deadline assoluta e di fencing: l'esecutore vecchio non può scrivere
   dopo scadenza/reclaim.
+- Unit test Master: preparation lenta con progresso oltre il vecchio TTL resta
+  rinnovabile; stallo e limite assoluto scadono; rendering resta fuori da questi
+  limiti. Verificato con `go test ./internal/grpcserver -run
+  'TestPreparationLeaseFailureUsesProgressAndAbsoluteDeadline|TestHandleTaskAcceptedGrantUsesPostTransitionRevision'`.
 - Crash/restart tra download, verifica e promozione: nessun blob parziale visibile.
 
 ## Rollout
 
-Migrazione additive e compatibile; prima shadow telemetry, poi enforce dopo
-verifica di compatibilità con il Worker 57. Nessun aggiornamento live incluso.
+Enforcement compatibile con il Worker già presente, senza migrazione DB. Nessun
+aggiornamento live incluso. Il test lento 2 GB e la verifica del retry dal
+checkpoint persistito restano obbligatori prima del rollout.
 
