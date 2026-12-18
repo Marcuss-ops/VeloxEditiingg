@@ -1,16 +1,19 @@
 package main
 
 import (
+	"encoding/base64"
 	"testing"
 
 	"velox-worker-agent/internal/executor"
 	"velox-worker-agent/internal/taskrunner/executors"
+	"velox-worker-agent/pkg/config"
 	"velox-worker-agent/pkg/video/pipeline"
 )
 
 func TestRegisterCanonicalRenderExecutorsRegistersOnlySourceCertificationAndCopy(t *testing.T) {
 	reg := executor.NewRegistry()
-	if err := registerCanonicalRenderExecutors(reg, t.TempDir(), []*pipeline.Runner{pipeline.NewRunner(nil, nil, nil)}); err != nil {
+	workerConfig := &config.WorkerConfig{MasterPlanReceiptPublicKey: base64.StdEncoding.EncodeToString(make([]byte, 32)), MasterPlanReceiptKeyID: "test-key"}
+	if err := registerCanonicalRenderExecutors(reg, t.TempDir(), []*pipeline.Runner{pipeline.NewRunner(nil, nil, nil)}, workerConfig); err != nil {
 		t.Fatalf("register canonical render executors: %v", err)
 	}
 

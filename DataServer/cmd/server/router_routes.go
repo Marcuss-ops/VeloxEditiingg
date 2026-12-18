@@ -90,7 +90,7 @@ func registerPipelineRoutes(r *gin.Engine, auth, m2mAuth gin.HandlerFunc, deps P
 		pipeline.NewRemoteClientFromConfig(deps.Cfg),
 		deps.Resolver,
 		deps.JobsRepo, deps.JobsRepo, deps.CmdMgr,
-	).WithStore(deps.SQLiteStore).WithArtifactBlobStore(deps.BlobStore).WithTaskReader(deps.TaskReader).WithAssetService(deps.AssetService).WithWorkerRegistry(deps.WorkerRegistry).WithStockFolderLister(deps.StockFolderLister).WithIntakeSink(velmetrics.NewCreatorIntakeSink()).WithIntakeSourceRecorder(velmetrics.NewIntakeSourceSink()).WithIntakeRejectionRecorder(velmetrics.NewIntakeRejectionSink()).RegisterRoutes(r, auth, m2mAuth, pipeline.NewM2MOrAdminAuthMiddleware(deps.Cfg, deps.SQLiteStore, nil, deps.Cfg.Auth.AdminToken, auth))
+	).WithStore(deps.SQLiteStore).WithArtifactBlobStore(deps.BlobStore).WithTaskReader(deps.TaskReader).WithAssetService(deps.AssetService).WithWorkerRegistry(deps.WorkerRegistry).WithPlanReceiptSigningKey(deps.Cfg.Runtime.PlanReceiptSigningKeyFile, deps.Cfg.Runtime.PlanReceiptKeyID).WithStockFolderLister(deps.StockFolderLister).WithIntakeSink(velmetrics.NewCreatorIntakeSink()).WithIntakeSourceRecorder(velmetrics.NewIntakeSourceSink()).WithIntakeRejectionRecorder(velmetrics.NewIntakeRejectionSink()).RegisterRoutes(r, auth, m2mAuth, pipeline.NewM2MOrAdminAuthMiddleware(deps.Cfg, deps.SQLiteStore, nil, deps.Cfg.Auth.AdminToken, auth))
 }
 
 // registerUploadRoutes mounts upload-completed + chunked-upload routes.

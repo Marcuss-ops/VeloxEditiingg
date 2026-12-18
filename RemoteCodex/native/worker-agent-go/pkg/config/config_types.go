@@ -35,15 +35,17 @@ type GRPCTLSConfig struct {
 // WorkerConfig holds the worker configuration loaded from JSON.
 // Example config file: /opt/velox/worker_config.json
 type WorkerConfig struct {
-	MasterURL       string `json:"master_url"`  // URL of the master server (e.g., http://master.example.com:8000)
-	WorkerID        string `json:"worker_id"`   // Unique worker identifier (e.g., worker-001 or auto-generated)
-	WorkerName      string `json:"worker_name"` // Human-readable worker name (e.g., video-worker-1)
-	WorkDir         string `json:"work_dir"`    // Base directory for velox installations (e.g., /opt/velox)
-	LogLevel        string `json:"log_level"`   // Log level: debug, info, warn, error
-	BundleVersion   string `json:"bundle_version,omitempty"`
-	BundleHash      string `json:"bundle_hash,omitempty"`
-	ProtocolVersion string `json:"protocol_version,omitempty"`
-	EngineVersion   string `json:"engine_version,omitempty"`
+	MasterURL                  string `json:"master_url"`  // URL of the master server (e.g., http://master.example.com:8000)
+	WorkerID                   string `json:"worker_id"`   // Unique worker identifier (e.g., worker-001 or auto-generated)
+	WorkerName                 string `json:"worker_name"` // Human-readable worker name (e.g., video-worker-1)
+	WorkDir                    string `json:"work_dir"`    // Base directory for velox installations (e.g., /opt/velox)
+	LogLevel                   string `json:"log_level"`   // Log level: debug, info, warn, error
+	BundleVersion              string `json:"bundle_version,omitempty"`
+	BundleHash                 string `json:"bundle_hash,omitempty"`
+	ProtocolVersion            string `json:"protocol_version,omitempty"`
+	EngineVersion              string `json:"engine_version,omitempty"`
+	MasterPlanReceiptPublicKey string `json:"master_plan_receipt_public_key,omitempty"`
+	MasterPlanReceiptKeyID     string `json:"master_plan_receipt_key_id,omitempty"`
 
 	// Environment tags the deployment lifecycle: "dev" / "staging" / "production".
 	// Binds from env var VELOX_ENV. Used by Validate() to gate dev-only

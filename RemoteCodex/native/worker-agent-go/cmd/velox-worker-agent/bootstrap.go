@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"time"
@@ -97,12 +98,19 @@ var Version = "dev"
 
 // registerCanonicalRenderExecutors installs the sole worker entry point for
 // compiled V2 video plans: packet-copy assembly.
-func registerCanonicalRenderExecutors(reg *executor.Registry, outputRoot string, runners []*pipeline.Runner) error {
+func registerCanonicalRenderExecutors(reg *executor.Registry, outputRoot string, runners []*pipeline.Runner, cfg *config.WorkerConfig) error {
 	if err := reg.Register(executors.NewVideoSourceCertification(filepath.Join(outputRoot, "prepared-windows"))); err != nil {
 		return err
 	}
 	if len(runners) > 0 && runners[0] != nil {
-		if err := reg.Register(executors.NewVideoAssembleCopy(runners[0], outputRoot)); err != nil {
+		if cfg == nil {
+			return fmt.Errorf("Master plan receipt verification config is required")
+		}
+		assembler, err := executors.NewVideoAssembleCopyWithReceiptPublicKey(runners[0], outputRoot, cfg.MasterPlanReceiptPublicKey, cfg.MasterPlanReceiptKeyID)
+		if err != nil {
+			return err
+		}
+		if err := reg.Register(assembler); err != nil {
 			return err
 		}
 	}

@@ -23,6 +23,9 @@ func submitRequestToRawPayload(req *SubmitJobRequest) map[string]interface{} {
 		contract.PayloadKeyCompiledRenderPlanJSON: req.CompiledRenderPlanJSON,
 		contract.PayloadKeyCompiledRenderPlanSHA:  req.CompiledRenderPlanSHA256,
 	}
+	if req.CertifiedPlanReceipt != nil {
+		raw[contract.PayloadKeyCertifiedPlanReceipt] = req.CertifiedPlanReceipt
+	}
 	if req.JobType != "" {
 		raw["job_type"] = req.JobType
 	}

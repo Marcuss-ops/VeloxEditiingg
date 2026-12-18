@@ -3,6 +3,8 @@ package executors
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -64,6 +66,32 @@ func TestVerifyFinalVideoOutputRejectsWrongDecodedFrameCount(t *testing.T) {
 	_, err = verifyFinalVideoOutput(context.Background(), "unused-by-probe-stub", plan, profile, pipeline.RenderMetrics{Frames: 24})
 	if err == nil || !strings.Contains(err.Error(), "exact frame count mismatch") {
 		t.Fatalf("output verification error = %v, want exact decoded frame count rejection", err)
+	}
+}
+
+func TestWorkerReceiptVerifierRejectsTamperingAndExpiry(t *testing.T) {
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := copyOnlyPlan(strings.Repeat("a", 64), strings.Repeat("b", 64), 100, 100)
+	now := time.Now().UTC()
+	receipt, err := contract.NewCertifiedPlanReceiptV1(plan, "1.0.0", "master-key", now.Add(time.Minute), privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCertifiedPlanReceipt(receipt, plan, publicKey, "master-key", now); err != nil {
+		t.Fatalf("valid receipt rejected: %v", err)
+	}
+	if err := verifyCertifiedPlanReceipt(receipt, plan, publicKey, "other-key", now); err == nil {
+		t.Fatal("receipt signed by an untrusted key id was accepted")
+	}
+	if err := verifyCertifiedPlanReceipt(receipt, plan, publicKey, "master-key", now.Add(time.Minute)); err == nil {
+		t.Fatal("expired receipt was accepted")
+	}
+	plan.DurationUS++
+	if err := verifyCertifiedPlanReceipt(receipt, plan, publicKey, "master-key", now); err == nil {
+		t.Fatal("receipt was accepted after plan mutation")
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 )
 
 const capabilityDiscoverySchemaVersion = 2
+const CertifiedPlanReceiptCapability = "video.plan.receipt.v1"
 
 type capabilityWorkerInfo struct {
 	WorkerID                 string    `json:"worker_id"`
@@ -68,12 +69,18 @@ func (h *Handlers) Capabilities() gin.HandlerFunc {
 		if overlayProjectionAvailable {
 			capabilities = append(capabilities, FinalJobOverlayProjectionCapability)
 		}
+		receiptStatus := "unavailable"
+		if h.planReceiptSigner != nil {
+			receiptStatus = "ready"
+			capabilities = append(capabilities, CertifiedPlanReceiptCapability)
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"protocol_version": capabilityDiscoverySchemaVersion,
 			"capabilities":     capabilities,
 			"capability_inventory": []capabilityStatus{
 				{Name: controltransport.CapabilityVideoSourceCertificationV1, Status: readyOrUnavailable(len(certificationWorkers)), Workers: certificationWorkers},
 				{Name: contract.VideoAssemblyCopyExecutorID, Status: readyOrUnavailable(len(assemblyWorkers)), Workers: assemblyWorkers},
+				{Name: CertifiedPlanReceiptCapability, Status: receiptStatus, Workers: []capabilityWorkerInfo{}},
 			},
 		})
 	}

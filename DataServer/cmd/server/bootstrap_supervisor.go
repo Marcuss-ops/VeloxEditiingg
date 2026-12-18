@@ -139,6 +139,7 @@ func buildSupervisor(cfg *config.Config, a *assetDeps, m *moduleDeps, j *jobsDep
 		if err != nil {
 			return nil, fmt.Errorf("bootstrap runtime finalizer: %w", err)
 		}
+		processor.WithPlanReceiptSigningKey(cfg.Runtime.PlanReceiptSigningKeyFile, cfg.Runtime.PlanReceiptKeyID)
 		if err := sup.Register(supervisor.Runner{
 			Name:   "runtime-finalizer",
 			Class:  supervisor.ClassCritical,

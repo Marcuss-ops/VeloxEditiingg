@@ -29,12 +29,14 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/creatorflow"
 	"velox-server/internal/m2mkeys"
 	"velox-shared/compatibility"
+	"velox-shared/contract"
 )
 
 // intakeSurfaceAPIv1Jobs is the legacy CreatorIntakeSink / accept-log
@@ -228,6 +230,18 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	if status, body, stop := h.assetAdmissionEnvelope(ctx, req, plan, identity); stop {
 		return intakeResponse{Status: status, Body: body}
 	}
+	var issuedReceipt *contract.CertifiedPlanReceiptV1
+	if planContainsVideoSource(plan) && !req.RuntimeAssetsPending && h != nil && h.workerRegistry != nil {
+		if identity.DryRun {
+			var receiptErr error
+			issuedReceipt, receiptErr = h.issuePlanReceipt(plan, time.Now().UTC().Add(5*time.Minute))
+			if receiptErr != nil {
+				return reject(http.StatusServiceUnavailable, "PLAN_RECEIPT_SIGNING_UNAVAILABLE", "Master cannot issue a certified plan receipt")
+			}
+		} else if err := h.verifyPlanReceipt(req.CertifiedPlanReceipt, plan, time.Now().UTC()); err != nil {
+			return reject(http.StatusUnprocessableEntity, "PLAN_RECEIPT_INVALID", err.Error())
+		}
+	}
 
 	// Derive Creator-compatible identity via the canonical pipeline path:
 	// SubmitJobRequest → ParseRemotePipelineResult (typed DTO) → ToWorkerPayload
@@ -247,13 +261,17 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	// telemetry, no usage stats (Usage stays nil).
 	if identity.DryRun {
 		summary := SummarizeWorkerPayloadForDryRun(canonical.WorkerPayload)
-		return intakeResponse{Status: http.StatusOK, Body: gin.H{
+		body := gin.H{
 			"ok":              true,
 			"dry_run":         true,
 			"accepted_from":   "api_v1_jobs",
 			"idempotency_key": req.IdempotencyKey,
 			"summary":         summary,
-		}}
+		}
+		if issuedReceipt != nil {
+			body[contract.PayloadKeyCertifiedPlanReceipt] = issuedReceipt
+		}
+		return intakeResponse{Status: http.StatusOK, Body: body}
 	}
 
 	// Delegate to the same resolver used by CreatorPush (and, through it, to

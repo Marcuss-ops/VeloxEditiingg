@@ -1,7 +1,10 @@
 // Package pipeline — request DTOs for the external job intake contract.
 package pipeline
 
-import "velox-shared/contract/assembly"
+import (
+	"velox-shared/contract"
+	"velox-shared/contract/assembly"
+)
 
 // MaxSubmitJobBatchItems bounds the number of independent jobs accepted by
 // POST /api/v1/jobs/batch. The limit protects request latency and keeps a
@@ -37,8 +40,9 @@ type SubmitJobRequest struct {
 	// CompiledRenderPlanJSON/SHA256 are producer-owned V2 bytes. When present,
 	// the Master passes them through byte-for-byte and routes the task to the
 	// canonical packet-copy executor; it never recompiles or infers the plan.
-	CompiledRenderPlanJSON   string `json:"compiled_render_plan_json,omitempty"`
-	CompiledRenderPlanSHA256 string `json:"compiled_render_plan_sha256,omitempty"`
+	CompiledRenderPlanJSON   string                           `json:"compiled_render_plan_json,omitempty"`
+	CompiledRenderPlanSHA256 string                           `json:"compiled_render_plan_sha256,omitempty"`
+	CertifiedPlanReceipt     *contract.CertifiedPlanReceiptV1 `json:"certified_plan_receipt,omitempty"`
 
 	// Scenes is accepted only as transitional intake metadata. V2 render
 	// submissions must provide a producer-compiled plan or a strict manifest

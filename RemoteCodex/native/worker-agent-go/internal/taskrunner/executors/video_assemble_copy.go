@@ -2,6 +2,8 @@ package executors
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,9 +32,12 @@ var (
 )
 
 type videoAssembleCopyExecutor struct {
-	runner     *pipeline.Runner
-	outputRoot string
-	chunkStore *chunkfactory.Store
+	runner           *pipeline.Runner
+	outputRoot       string
+	chunkStore       *chunkfactory.Store
+	receiptPublicKey ed25519.PublicKey
+	receiptKeyID     string
+	receiptRequired  bool
 }
 
 // NewVideoAssembleCopy creates the strict receiver-side assembler. The
@@ -50,6 +55,23 @@ func NewVideoAssembleCopyWithChunkStore(runner *pipeline.Runner, outputRoot stri
 		outputRoot = filepath.Join(os.TempDir(), "velox", "video-assemble-copy")
 	}
 	return &videoAssembleCopyExecutor{runner: runner, outputRoot: outputRoot, chunkStore: store}
+}
+
+func NewVideoAssembleCopyWithReceiptPublicKey(runner *pipeline.Runner, outputRoot, encodedPublicKey, keyID string) (executor.Executor, error) {
+	encodedPublicKey = strings.TrimSpace(encodedPublicKey)
+	keyID = strings.TrimSpace(keyID)
+	publicKeyBytes, err := base64.RawStdEncoding.DecodeString(encodedPublicKey)
+	if err != nil {
+		publicKeyBytes, err = base64.StdEncoding.DecodeString(encodedPublicKey)
+	}
+	if err != nil || len(publicKeyBytes) != ed25519.PublicKeySize || keyID == "" {
+		return nil, errors.New("video.assemble.copy.v1: valid Master plan receipt public key and key id are required")
+	}
+	assembler := NewVideoAssembleCopy(runner, outputRoot).(*videoAssembleCopyExecutor)
+	assembler.receiptPublicKey = ed25519.PublicKey(append([]byte(nil), publicKeyBytes...))
+	assembler.receiptKeyID = keyID
+	assembler.receiptRequired = true
+	return assembler, nil
 }
 
 // AttachChunkStore is called only by the composition root after a READY store
@@ -92,7 +114,30 @@ func (e *videoAssembleCopyExecutor) validatedPlan(spec executor.TaskSpec) (*cont
 	if err := validateCopyOnlyPlan(plan); err != nil {
 		return nil, err
 	}
+	if e.receiptRequired {
+		if len(e.receiptPublicKey) != ed25519.PublicKeySize {
+			return nil, errors.New("PLAN_RECEIPT_INVALID: Master verification key is not configured")
+		}
+		if err := verifyCertifiedPlanReceipt(spec.Payload[contract.PayloadKeyCertifiedPlanReceipt], plan, e.receiptPublicKey, e.receiptKeyID, time.Now().UTC()); err != nil {
+			return nil, fmt.Errorf("PLAN_RECEIPT_INVALID: %w", err)
+		}
+	}
 	return plan, nil
+}
+
+func verifyCertifiedPlanReceipt(raw interface{}, plan *contract.CompiledRenderPlanV2, publicKey ed25519.PublicKey, keyID string, now time.Time) error {
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return fmt.Errorf("encode receipt: %w", err)
+	}
+	var receipt contract.CertifiedPlanReceiptV1
+	if err := json.Unmarshal(encoded, &receipt); err != nil || receipt.Version == 0 {
+		return errors.New("certified plan receipt is missing or malformed")
+	}
+	if receipt.KeyID != keyID {
+		return errors.New("certified plan receipt key id is not trusted")
+	}
+	return receipt.Verify(plan, publicKey, now)
 }
 
 func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executor.ExecutionContext, spec executor.TaskSpec) (executor.ExecutionResult, error) {

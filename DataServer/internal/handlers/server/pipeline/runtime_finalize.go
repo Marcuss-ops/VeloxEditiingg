@@ -86,14 +86,16 @@ type RuntimeFinalizationReconciler interface {
 }
 
 type RuntimeFinalizationProcessor struct {
-	queue     taskgraph.RuntimeFinalizationQueue
-	specs     taskgraph.TaskSpecStore
-	finalizer taskgraph.RuntimeTaskFinalizer
-	failures  taskgraph.RuntimeFinalizationFailures
-	expander  RuntimeTaskGraphExpander
-	evidence  taskattempts.SuccessfulSegmentTimingReader
-	assets    RuntimeFinalizationAssetPlanner
-	notifier  RuntimeTaskUpdateNotifier
+	queue            taskgraph.RuntimeFinalizationQueue
+	specs            taskgraph.TaskSpecStore
+	finalizer        taskgraph.RuntimeTaskFinalizer
+	failures         taskgraph.RuntimeFinalizationFailures
+	expander         RuntimeTaskGraphExpander
+	evidence         taskattempts.SuccessfulSegmentTimingReader
+	assets           RuntimeFinalizationAssetPlanner
+	notifier         RuntimeTaskUpdateNotifier
+	receiptSigner    *planReceiptSigner
+	receiptSignerErr error
 }
 
 // NewRuntimeFinalizationProcessor fails bootstrap when the persistent queue,
@@ -271,8 +273,16 @@ func (p *RuntimeFinalizationProcessor) processOne(ctx context.Context, candidate
 		if err := p.validateFinalizedAdmission(ctx, patch, current); err != nil {
 			return p.fail(ctx, candidate, err)
 		}
+		finalPlanJSON, _ := patch[contract.PayloadKeyCompiledRenderPlanJSON].(string)
+		if strings.TrimSpace(finalPlanJSON) == "" {
+			finalPlanJSON, _ = current[contract.PayloadKeyCompiledRenderPlanJSON].(string)
+		}
+		if err := p.issueFinalPlanReceipt(patch, finalPlanJSON); err != nil {
+			return p.fail(ctx, candidate, err)
+		}
 		return p.commitFinalization(ctx, candidate, patch)
 	}
+
 	if strings.TrimSpace(planJSON) != "" {
 		enriched, enrichErr := p.assets.EnrichPlanWithSourceCertificates(ctx, planJSON, bindings)
 		if enrichErr != nil {
@@ -345,7 +355,28 @@ func (p *RuntimeFinalizationProcessor) processOne(ctx context.Context, candidate
 	if err := p.validateFinalizedAdmission(ctx, patch, current); err != nil {
 		return p.fail(ctx, candidate, err)
 	}
+	finalPlanJSON, _ := patch[contract.PayloadKeyCompiledRenderPlanJSON].(string)
+	if strings.TrimSpace(finalPlanJSON) == "" {
+		finalPlanJSON, _ = current[contract.PayloadKeyCompiledRenderPlanJSON].(string)
+	}
+	if err := p.issueFinalPlanReceipt(patch, finalPlanJSON); err != nil {
+		return p.fail(ctx, candidate, err)
+	}
 	return p.commitFinalization(ctx, candidate, patch)
+}
+
+func (p *RuntimeFinalizationProcessor) WithPlanReceiptSigningKey(path, keyID string) {
+	p.receiptSigner, p.receiptSignerErr = loadPlanReceiptSigner(path, keyID)
+}
+
+func (p *RuntimeFinalizationProcessor) issueFinalPlanReceipt(patch map[string]interface{}, planJSON string) error {
+	if err := issuePlanReceiptIntoPayload(p.receiptSigner, patch, planJSON); err != nil {
+		if p.receiptSignerErr != nil {
+			return fmt.Errorf("runtime finalizer: issue certified plan receipt: %w", p.receiptSignerErr)
+		}
+		return fmt.Errorf("runtime finalizer: issue certified plan receipt: %w", err)
+	}
+	return nil
 }
 
 func (p *RuntimeFinalizationProcessor) validateFinalizedAdmission(ctx context.Context, patch, current map[string]interface{}) error {

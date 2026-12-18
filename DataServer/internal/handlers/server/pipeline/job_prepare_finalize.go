@@ -283,6 +283,10 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "invalid_runtime_assets", "message": err.Error()})
 			return
 		}
+		if err := issuePlanReceiptIntoPayload(h.planReceiptSigner, patch, planJSON); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error_code": "PLAN_RECEIPT_SIGNING_UNAVAILABLE", "message": err.Error()})
+			return
+		}
 		if _, err := specStore.MergeTaskSpecPayload(c.Request.Context(), task.ID, patch); err != nil {
 			status := http.StatusConflict
 			if strings.Contains(err.Error(), "not initialized") || strings.Contains(err.Error(), "not found") {

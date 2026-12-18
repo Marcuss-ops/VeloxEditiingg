@@ -116,6 +116,10 @@ type RuntimeConfig struct {
 	// set this to a random secret. Validate() fail-closes on
 	// Environment == production with a missing or short key.
 	CommitHMACKey string
+	// PlanReceiptSigningKeyFile is a base64-encoded Ed25519 private key read
+	// only by the Master. Workers receive the matching public key separately.
+	PlanReceiptSigningKeyFile string
+	PlanReceiptKeyID          string
 }
 
 // DatabaseConfig holds database connection settings for the

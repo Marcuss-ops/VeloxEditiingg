@@ -32,6 +32,11 @@ const (
 	// EnvWorkerSecret is the explicit raw worker secret and takes precedence
 	// over the mounted file fallback.
 	EnvWorkerSecret = "VELOX_WORKER_SECRET"
+	// EnvMasterPlanReceiptPublicKey is the base64 Ed25519 verification key
+	// used to validate Master-signed video plan receipts.
+	EnvMasterPlanReceiptPublicKey = "VELOX_MASTER_PLAN_RECEIPT_PUBLIC_KEY"
+	// EnvMasterPlanReceiptKeyID pins the trusted signing-key identifier.
+	EnvMasterPlanReceiptKeyID = "VELOX_MASTER_PLAN_RECEIPT_KEY_ID"
 	// EnvWorkerCredentialFile points at the migration-mounted raw worker
 	// secret. It is used only when EnvWorkerSecret is absent.
 	EnvWorkerCredentialFile = "VELOX_WORKER_CREDENTIAL_FILE"
@@ -277,6 +282,12 @@ func applyEnvOverrides(cfg *WorkerConfig) error {
 	}
 	if v := strings.TrimSpace(os.Getenv(EnvRolloutGroup)); v != "" {
 		cfg.RolloutGroup = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvMasterPlanReceiptPublicKey)); v != "" {
+		cfg.MasterPlanReceiptPublicKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvMasterPlanReceiptKeyID)); v != "" {
+		cfg.MasterPlanReceiptKeyID = v
 	}
 	// Step 6/8: VELOX_STATE_DIR canonicalizes where the worker
 	// materializes cache, blob, executor spool, and scratch assets.

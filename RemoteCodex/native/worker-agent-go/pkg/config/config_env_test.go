@@ -6,6 +6,18 @@ import (
 	"testing"
 )
 
+func TestEnvMasterPlanReceiptTrustOverrides(t *testing.T) {
+	t.Setenv(EnvMasterPlanReceiptPublicKey, "trusted-public-key")
+	t.Setenv(EnvMasterPlanReceiptKeyID, "master-key-2026-12")
+	cfg := &WorkerConfig{MasterPlanReceiptPublicKey: "file-key", MasterPlanReceiptKeyID: "file-id"}
+	if err := applyEnvOverrides(cfg); err != nil {
+		t.Fatalf("applyEnvOverrides: %v", err)
+	}
+	if cfg.MasterPlanReceiptPublicKey != "trusted-public-key" || cfg.MasterPlanReceiptKeyID != "master-key-2026-12" {
+		t.Fatalf("receipt trust config = %q/%q, want env override", cfg.MasterPlanReceiptPublicKey, cfg.MasterPlanReceiptKeyID)
+	}
+}
+
 // =====================================================================
 //  VELOX_ENV / VELOX_GRPC_TLS_* env-var override + helper tests
 // =====================================================================

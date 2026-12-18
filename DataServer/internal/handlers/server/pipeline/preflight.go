@@ -48,7 +48,16 @@ func (h *Handlers) ValidateJob() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "PUBLICATION_NOT_REALIZABLE", "error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"ok": true, "valid": true, "payload_valid": true, "destination_compatible": true, "credential_valid": true, "artifact_identifiable": len(req.Publications) == 0 || publicationsHaveOutputRefs(req.Publications), "publication_realizable": true})
+		response := gin.H{"ok": true, "valid": true, "payload_valid": true, "destination_compatible": true, "credential_valid": true, "artifact_identifiable": len(req.Publications) == 0 || publicationsHaveOutputRefs(req.Publications), "publication_realizable": true}
+		if planContainsVideoSource(plan) && h != nil && h.workerRegistry != nil {
+			receipt, receiptErr := h.issuePlanReceipt(plan, time.Now().UTC().Add(5*time.Minute))
+			if receiptErr != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error_code": "PLAN_RECEIPT_SIGNING_UNAVAILABLE", "retryable": true})
+				return
+			}
+			response[contract.PayloadKeyCertifiedPlanReceipt] = receipt
+		}
+		c.JSON(http.StatusOK, response)
 	}
 }
 

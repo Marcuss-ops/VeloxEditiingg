@@ -46,6 +46,8 @@ type Handlers struct {
 	credentialVault         *credentials.Vault
 	finalizeMu              sync.Mutex
 	assetCASLocks           [256]sync.Mutex
+	planReceiptSigner       *planReceiptSigner
+	planReceiptSignerErr    error
 }
 
 // JobsDeps bundles the optional jobs-layer dependencies used by
@@ -154,6 +156,11 @@ func (h *Handlers) WithIntakeSourceRecorder(recorder creatorflow.IntakeSourceRec
 func (h *Handlers) WithAssetService(svc *voiceoverassets.AssetService) *Handlers {
 	h.assetService = svc
 	h.assetAdmissionChecker = svc
+	return h
+}
+
+func (h *Handlers) WithPlanReceiptSigningKey(path, keyID string) *Handlers {
+	h.planReceiptSigner, h.planReceiptSignerErr = loadPlanReceiptSigner(path, keyID)
 	return h
 }
 

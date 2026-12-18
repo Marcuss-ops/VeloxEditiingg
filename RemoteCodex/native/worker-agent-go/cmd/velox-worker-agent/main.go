@@ -244,7 +244,7 @@ func main() {
 	// A hardcoded /tmp path can belong to another service account on a
 	// multi-user host and would make remote execution fail at finalization.
 	// Register the sole V2 packet-copy executor.
-	if err := registerCanonicalRenderExecutors(registry, cfg.OutputDir, []*pipeline.Runner{pipelineRunner}); err != nil {
+	if err := registerCanonicalRenderExecutors(registry, cfg.OutputDir, []*pipeline.Runner{pipelineRunner}, cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: failed to register render executors: %v\n", err)
 		os.Exit(1)
 	}

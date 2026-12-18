@@ -22,4 +22,5 @@ const (
 	// job→attempt→plan_version→plan_sha256→renderer_version→artifact_sha256
 	// determinism chain on the wire.
 	PayloadKeyCompiledRenderPlanSHA = "compiled_render_plan_sha256"
+	PayloadKeyCertifiedPlanReceipt  = "certified_plan_receipt"
 )
