@@ -1,5 +1,12 @@
 ## [Unreleased] - 2026-12-18
 
+### Fixed — make job validation share the submit preflight
+
+- `/api/v1/jobs/validate` now uses the same canonical dry-run path as job
+  submission, including runtime asset URL/SSRF checks before intake. Dry-run
+  requests and successful validation remain free of job/task/forwarding rows.
+- Producer 77 adoption and live certificate/receipt coverage remain open.
+
 ### Fixed — require independent output verification before artifact registration
 
 - Video artifact registration now rejects muxer-only metadata and reuses only
