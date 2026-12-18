@@ -1,5 +1,13 @@
 ## [Unreleased] - 2026-12-18
 
+### Test — exercise slow preparation beyond the previous lease TTL
+
+- Added a deterministic 2 GiB bounded-memory transfer simulation that advances
+  a fake clock by 15 seconds per persisted progress checkpoint. It runs past the
+  previous 120-second TTL and asserts that progress prevents premature expiry.
+  A real Worker 57 slow-transfer/restart test remains a production acceptance
+  item; this unit test does not claim network or checkpoint recovery coverage.
+
 ### Added — M2M content-addressed asset ingress
 
 - Added `POST /api/v1/cas/missing` and streaming

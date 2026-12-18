@@ -41,17 +41,19 @@ Non viene introdotto un secondo lock di job.
 
 ## Verifica e accettazione
 
-- Test deterministico di download da 2 GB deliberatamente rallentato oltre il
-  vecchio TTL: completa con heartbeat/progresso, riusa i byte acquisiti e non
-  produce `REMOTE_JOB_STALE`.
+- Unit test deterministico simula 2 GiB a blocchi con orologio avanzato di 15 s
+  per checkpoint. Attraversa il vecchio TTL senza scadenza; verificato da
+  `go test ./internal/grpcserver -run
+  'TestPreparationLease(AllowsSlowTwoGiBTransferWithProgress|FailureUsesProgressAndAbsoluteDeadline)' -count=1`.
+- Il test sul Worker 57 con trasferimento di rete realmente rallentato, riuso
+  dei byte acquisiti e assenza di `REMOTE_JOB_STALE` resta aperto.
 - Test di stallo: scatta il no-progress timeout e un retry riparte dal progresso
   persistito.
 - Test di deadline assoluta e di fencing: l'esecutore vecchio non può scrivere
   dopo scadenza/reclaim.
 - Unit test Master: preparation lenta con progresso oltre il vecchio TTL resta
   rinnovabile; stallo e limite assoluto scadono; rendering resta fuori da questi
-  limiti. Verificato con `go test ./internal/grpcserver -run
-  'TestPreparationLeaseFailureUsesProgressAndAbsoluteDeadline|TestHandleTaskAcceptedGrantUsesPostTransitionRevision'`.
+  limiti.
 - Crash/restart tra download, verifica e promozione: nessun blob parziale visibile.
 
 ## Rollout

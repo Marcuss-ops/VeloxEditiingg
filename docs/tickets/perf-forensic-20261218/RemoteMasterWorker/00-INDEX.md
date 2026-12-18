@@ -39,7 +39,7 @@ una lacuna misurabile.
 
 | Ordine | Ticket | Tema | Stato |
 |---:|---|---|---|
-| 1 | [M51-01](01-preparation-lease.md) | Lease preparation, progresso, heartbeat e fencing | Enforcement iniziale; test slow-transfer/recovery aperti |
+| 1 | [M51-01](01-preparation-lease.md) | Lease preparation, progresso, heartbeat e fencing | Unit 2 GiB simulato oltre TTL verificato; prova Worker reale, recovery e fencing aperti |
 | 2 | [M51-03](03-idempotent-prepare.md) | Idempotenza transazionale di PREPARE | Implementato già esistente e verificato |
 | 3 | [M51-02](02-persistent-cas-prewarm.md) | CAS e prewarm incrementale | API CAS e ripristino dei blob READY mancanti implementati; manifest e adozione Producer aperti |
 | 4 | [M51-05](05-capabilities-avcc.md) | Snapshot capability e compatibilità codec | Snapshot in-memory; fingerprint matrix da documentare |
