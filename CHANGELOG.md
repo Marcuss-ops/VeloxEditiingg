@@ -1,5 +1,12 @@
 ## [Unreleased] - 2026-12-18
 
+### Fixed — require independent output verification before artifact registration
+
+- Video artifact registration now rejects muxer-only metadata and reuses only
+  the `ffprobe` evidence produced by the output-validation gate. This prevents
+  a future caller from bypassing the independent frame/profile check while
+  avoiding a duplicate full-file probe for already verified output.
+
 ### Fixed — preserve READY artifact retention during Master env resolution
 
 - The OpenBao resolver now materializes `VELOX_RETENTION_ARTIFACT_READY_DAYS`
