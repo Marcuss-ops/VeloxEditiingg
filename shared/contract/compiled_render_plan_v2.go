@@ -123,6 +123,12 @@ type VideoSegmentV2 struct {
 
 	SourceInUS       int64 `json:"source_in_us"`
 	SourceDurationUS int64 `json:"source_duration_us"`
+	// SourceStartFrame and SourceFrameCount optionally state the exact
+	// half-open source interval [start, start+count). When present, both must
+	// be set and agree with the microsecond compatibility fields under the
+	// immutable source certificate's rational frame rate.
+	SourceStartFrame *int64 `json:"source_start_frame,omitempty"`
+	SourceFrameCount *int64 `json:"source_frame_count,omitempty"`
 }
 
 // AssetRefV2 is a typed, path-free reference to one plan asset. Ordinary and

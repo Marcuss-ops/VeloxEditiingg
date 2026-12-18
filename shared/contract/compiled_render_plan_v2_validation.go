@@ -395,6 +395,35 @@ func validateSegment(violations *CompiledRenderPlanV2ValidationErrors, path stri
 			violations.add(path, "source_range_out_of_bounds", fmt.Sprintf("source_in_us + source_duration_us <= %d", sourceDurationBound), fmt.Sprintf("%d + %d", segment.SourceInUS, segment.SourceDurationUS))
 		}
 	}
+	if (segment.SourceStartFrame == nil) != (segment.SourceFrameCount == nil) {
+		violations.add(path, "incomplete_source_frame_window", "source_start_frame and source_frame_count together", "one field is absent")
+	} else if segment.SourceStartFrame != nil && segment.SourceFrameCount != nil {
+		start, count := *segment.SourceStartFrame, *segment.SourceFrameCount
+		if start < 0 {
+			violations.add(path+".source_start_frame", "out_of_range", "non-negative source frame", fmt.Sprint(start))
+		}
+		if count <= 0 {
+			violations.add(path+".source_frame_count", "out_of_range", "positive source frame count", fmt.Sprint(count))
+		}
+		end, endOK := nonNegativeSum(start, count)
+		if !endOK {
+			violations.add(path, "source_frame_range_overflow", "source_start_frame + source_frame_count within int64", "overflow")
+		} else if assetFound && asset.FrameCount > 0 && end > asset.FrameCount {
+			violations.add(path, "source_range_out_of_bounds", fmt.Sprintf("source frame end <= %d", asset.FrameCount), fmt.Sprintf("[%d,%d)", start, end))
+		}
+		if assetFound {
+			certificate := asset.SourceCertificate
+			if certificate == nil || certificate.Validate() != nil || certificate.SHA256 != asset.SHA256 || certificate.SizeBytes != asset.SizeBytes {
+				violations.add(path, "source_frame_certificate_required", "valid certificate for the referenced asset", "missing or mismatched certificate")
+			} else if endOK && start >= 0 && count > 0 {
+				startUS, startOK := certifiedCFRMicrosecondsAtFrame(start, certificate.Evidence.FPSNum, certificate.Evidence.FPSDen)
+				endUS, timeEndOK := certifiedCFRMicrosecondsAtFrame(end, certificate.Evidence.FPSNum, certificate.Evidence.FPSDen)
+				if !startOK || !timeEndOK || end > certificate.Evidence.FrameCount || !withinDuration(segment.SourceInUS, startUS, 1) || !withinDuration(segment.SourceDurationUS, endUS-startUS, 1) {
+					violations.add(path, "source_frame_time_mismatch", "microsecond range matching the certified half-open source frame window", fmt.Sprintf("frames=[%d,%d) time=[%d,%d)", start, end, segment.SourceInUS, segment.SourceInUS+segment.SourceDurationUS))
+				}
+			}
+		}
+	}
 	if segment.TimelineStartFrame < 0 {
 		violations.add(path+".timeline_start_frame", "out_of_range", "non-negative frame", fmt.Sprint(segment.TimelineStartFrame))
 	}
@@ -412,6 +441,21 @@ func validateSegment(violations *CompiledRenderPlanV2ValidationErrors, path stri
 	} else if totalFramesOK && endFrame > totalFrames {
 		violations.add(path, "timeline_out_of_bounds", fmt.Sprintf("timeline end <= %d frames", totalFrames), fmt.Sprint(endFrame))
 	}
+}
+
+func certifiedCFRMicrosecondsAtFrame(frame int64, fpsNum, fpsDen int) (int64, bool) {
+	if frame < 0 || fpsNum <= 0 || fpsDen <= 0 {
+		return 0, false
+	}
+	numerator := new(big.Int).Mul(big.NewInt(frame), big.NewInt(int64(fpsDen)))
+	numerator.Mul(numerator, big.NewInt(1_000_000))
+	denominator := big.NewInt(int64(fpsNum))
+	numerator.Add(numerator, new(big.Int).Rsh(new(big.Int).Set(denominator), 1))
+	numerator.Quo(numerator, denominator)
+	if !numerator.IsInt64() {
+		return 0, false
+	}
+	return numerator.Int64(), true
 }
 
 // assetSourceDurationUpperBoundUS preserves the exact frame boundary for a

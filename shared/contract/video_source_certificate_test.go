@@ -107,6 +107,16 @@ func TestStockPoolChoosesCertifiedKeyframesAfterPartialConsumption(t *testing.T)
 		if segment.SourceInUS != want || !PacketCopySourceWindowCertified(plan, segment, plan.Assets[0]) {
 			t.Fatalf("slot %d did not choose a certified cut: %+v", i, segment)
 		}
+		start, count := int64(i*12), int64(12)
+		segment.SourceStartFrame, segment.SourceFrameCount = &start, &count
+		if !PacketCopySourceWindowCertified(plan, segment, plan.Assets[0]) {
+			t.Fatalf("slot %d rejected matching explicit source-frame coordinates: %+v", i, segment)
+		}
+		wrongCount := count + 1
+		segment.SourceFrameCount = &wrongCount
+		if PacketCopySourceWindowCertified(plan, segment, plan.Assets[0]) {
+			t.Fatalf("slot %d accepted source-frame coordinates that disagree with the time window", i)
+		}
 	}
 	bad := source
 	bad.KeyframesUS = []int64{1000000}

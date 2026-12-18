@@ -269,6 +269,66 @@ func TestValidateCompiledRenderPlanV2_RejectsCoreContractViolations(t *testing.T
 	}
 }
 
+func TestValidateCompiledRenderPlanV2_RequiresCompleteBoundedSourceFrameWindow(t *testing.T) {
+	plan := validPlanForValidation()
+	start := int64(3)
+	plan.VideoTracks[0].Segments[0].SourceStartFrame = &start
+	plan.Assets[0].FrameCount = 100
+	if err := ValidateCompiledRenderPlanV2(plan); err == nil || !strings.Contains(err.Error(), "incomplete_source_frame_window") {
+		t.Fatalf("partial source frame window error = %v", err)
+	}
+
+	count := int64(98)
+	plan.VideoTracks[0].Segments[0].SourceFrameCount = &count
+	if err := ValidateCompiledRenderPlanV2(plan); err == nil || !strings.Contains(err.Error(), "source_range_out_of_bounds") {
+		t.Fatalf("out-of-bounds source frame window error = %v", err)
+	}
+}
+
+func TestValidateCompiledRenderPlanV2_BindsFrameWindowToCertificateAndTimeFields(t *testing.T) {
+	plan := validPlanForValidation()
+	source := sourceCertificateFixture(t)
+	asset := &plan.Assets[0]
+	asset.SHA256 = source.SHA256
+	asset.SizeBytes = source.SizeBytes
+	asset.DurationUS = source.DurationUS
+	asset.FrameCount = source.Evidence.FrameCount
+	asset.Width = source.Evidence.Width
+	asset.Height = source.Evidence.Height
+	asset.ProfileID = CanonicalVideoProfileV1Default.StreamProfile()
+	asset.FirstFrameKeyframe = true
+	asset.ClosedGOP = true
+	asset.ExtradataSHA256 = source.Evidence.ExtradataSHA256
+	asset.SourceCertificate = &source
+	segment := &plan.VideoTracks[0].Segments[0]
+	segment.SHA256 = source.SHA256
+	segment.SourceInUS = 0
+	segment.SourceDurationUS = 1_000_000
+	start, count := int64(0), int64(24)
+	segment.SourceStartFrame = &start
+	segment.SourceFrameCount = &count
+
+	if err := ValidateCompiledRenderPlanV2(plan); err != nil {
+		t.Fatalf("matching certified frame/time window rejected: %v", err)
+	}
+	count = 23
+	if err := ValidateCompiledRenderPlanV2(plan); err == nil || !strings.Contains(err.Error(), "source_frame_time_mismatch") {
+		t.Fatalf("mismatched frame/time window error = %v", err)
+	}
+}
+
+func TestCertifiedCFRMicrosecondsAtFrameUsesRationalRateAndRejectsOverflow(t *testing.T) {
+	// 30000/1001 fps has non-integral microsecond frame boundaries. The wire
+	// representation rounds each boundary to the nearest microsecond.
+	got, ok := certifiedCFRMicrosecondsAtFrame(30_000, 30_000, 1_001)
+	if !ok || got != 1_001_000_000 {
+		t.Fatalf("30,000-frame boundary = (%d, %t), want (1001000000, true)", got, ok)
+	}
+	if _, ok := certifiedCFRMicrosecondsAtFrame(int64(^uint64(0)>>1), 1, 1); ok {
+		t.Fatal("overflowing frame-to-time conversion accepted")
+	}
+}
+
 func TestValidateCompiledRenderPlanV2_RejectsReferencesAndBounds(t *testing.T) {
 	tests := []struct {
 		name   string

@@ -36,6 +36,15 @@ func PacketCopySourceWindowCertified(
 		if !startOK || !endOK || endFrame-startFrame != segment.FrameCount || endFrame > source.Evidence.FrameCount {
 			return false
 		}
+		if (segment.SourceStartFrame == nil) != (segment.SourceFrameCount == nil) {
+			return false
+		}
+		if segment.SourceStartFrame != nil && segment.SourceFrameCount != nil {
+			declaredEnd, ok := nonNegativeSum(*segment.SourceStartFrame, *segment.SourceFrameCount)
+			if !ok || *segment.SourceStartFrame != startFrame || *segment.SourceFrameCount != endFrame-startFrame || declaredEnd != endFrame {
+				return false
+			}
+		}
 		// Packet copy can only stop exactly at the source's final frame or at
 		// a certified random-access boundary. Otherwise the mux may include
 		// extra packets from the next GOP and silently exceed the requested

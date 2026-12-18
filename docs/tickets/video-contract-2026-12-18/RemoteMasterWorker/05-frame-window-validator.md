@@ -3,16 +3,20 @@
 Priorità: P0 · Master 51 + Producer 77 + Worker 57  
 Stato: il gate packet-copy verifica ora che la finestra CFR abbia il conteggio
 frame esatto e termini su un keyframe certificato o alla fine del file. Il wire
-V2 esplicito in frame, gli errori uniformi e l'integrazione Producer restano
-aperti.
+V2 accetta anche `source_start_frame` + `source_frame_count` e li lega al
+certificato e ai campi temporali legacy; il Producer non li invia ancora e la
+modalità obbligatoria attende la migrazione coordinata.
 
 ## Evidenza
 
-Il piano V2 lega segmenti ad asset/hash, `source_in_us`, `source_duration_us`,
-timeline frame e frame count. Il validatore usa il limite di durata derivato
-dalla certificazione esatta, e il gate packet-copy richiede confini certificati
-e closed GOP. Il wire non dichiara ancora un intervallo sorgente esplicito
-`[start_frame,end_frame)` né l'errore `WINDOW_PAST_SOURCE` uniforme richiesto.
+Il piano V2 lega segmenti ad asset/hash, coordinate frame della timeline e
+`frame_count`. Le finestre sorgente possono dichiarare anche l'intervallo
+esplicito `[source_start_frame, source_start_frame + source_frame_count)`;
+Master e Worker lo verificano contro certificato CFR, hash, conteggio frame e
+microsecondi compatibili. Il validatore usa il limite di durata derivato dalla
+certificazione esatta, e il gate packet-copy richiede confini certificati e
+closed GOP. Restano migrazione del Producer, obbligo del nuovo wire e
+diagnostica `WINDOW_PAST_SOURCE` uniforme.
 
 ## Implementazione
 
@@ -28,7 +32,7 @@ e closed GOP. Il wire non dichiara ancora un intervallo sorgente esplicito
    frammenti esatti prima del packet mux o rifiutare. Il gate Worker/shared ora
    controlla esatta corrispondenza frame e confine GOP finale.
 5. Applicare lo stesso validatore al submit, dry run e lato Worker; completare
-   il contratto frame esplicito e la diagnostica stabile per il Producer.
+   la migrazione del Producer al wire frame esplicito e la diagnostica stabile.
 
 ## Verifica e accettazione
 
