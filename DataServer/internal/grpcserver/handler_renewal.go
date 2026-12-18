@@ -20,15 +20,15 @@ import (
 )
 
 const (
-	preparationNoProgressTimeout = 120 * time.Second
-	preparationMaxDuration       = 60 * time.Minute
+	defaultPreparationNoProgressTimeout = 120 * time.Second
+	defaultPreparationMaxDuration       = 60 * time.Minute
 )
 
 // preparationLeaseFailure returns a terminal reason only for expired
 // preparation work. Progress timestamps come from the worker runtime
 // projection; a missing projection does not turn a live, newly accepted lease
 // into a false stall.
-func preparationLeaseFailure(now, startedAt, lastProgressAt time.Time, phase string) (string, bool) {
+func preparationLeaseFailure(now, startedAt, lastProgressAt time.Time, phase string, noProgressTimeout, maxDuration time.Duration) (string, bool) {
 	if startedAt.IsZero() {
 		return "", false
 	}
@@ -36,13 +36,19 @@ func preparationLeaseFailure(now, startedAt, lastProgressAt time.Time, phase str
 	if phase != "prefetching" && phase != "waiting_runtime_assets" && phase != "verifying_assets" {
 		return "", false
 	}
-	if now.Sub(startedAt) >= preparationMaxDuration {
+	if maxDuration <= 0 {
+		maxDuration = defaultPreparationMaxDuration
+	}
+	if noProgressTimeout <= 0 {
+		noProgressTimeout = defaultPreparationNoProgressTimeout
+	}
+	if now.Sub(startedAt) >= maxDuration {
 		return "PREPARATION_MAX_DURATION", true
 	}
 	if lastProgressAt.IsZero() {
 		lastProgressAt = startedAt
 	}
-	if now.Sub(lastProgressAt) >= preparationNoProgressTimeout {
+	if now.Sub(lastProgressAt) >= noProgressTimeout {
 		return "PREPARATION_NO_PROGRESS", true
 	}
 	return "", false
@@ -145,7 +151,7 @@ func (h *Handler) handleTaskRenewal(workerID string, tr *pb.TaskLeaseRenewal, se
 				startedAt = parsed
 			}
 			lastProgressAt, _ := time.Parse(time.RFC3339Nano, runtime.LastProgressAt)
-			if code, expired := preparationLeaseFailure(time.Now().UTC(), startedAt, lastProgressAt, runtime.ProgressPhase); expired {
+			if code, expired := preparationLeaseFailure(time.Now().UTC(), startedAt, lastProgressAt, runtime.ProgressPhase, h.config.PreparationNoProgressTimeout, h.config.PreparationMaxDuration); expired {
 				logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCLeaseRenewalRefused, "[GRPC] TaskLeaseRenewal expired task %s: %s", taskID, code)
 				if h.cmdMgr == nil {
 					logGRPCf(ctx, logging.LevelError, logging.CodeGRPCLeaseRenewalFailed, "[GRPC] cannot cancel expired preparation job %s: command manager is not configured", t.JobID)

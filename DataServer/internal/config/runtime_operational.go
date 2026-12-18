@@ -40,6 +40,13 @@ type SchedulerConfig struct {
 	StaleExecutionLimit int
 }
 
+// PreparationConfig bounds how long a worker may spend acquiring and
+// verifying assets before the task leaves its preparation phase.
+type PreparationConfig struct {
+	NoProgressTimeout time.Duration
+	MaxDuration       time.Duration
+}
+
 // MetricsConfig controls the periodic metrics supervisor.
 type MetricsConfig struct {
 	Tick           time.Duration
@@ -115,7 +122,7 @@ func operationalParseErrors(raw RawConfig) []string {
 			}
 		}
 	}
-	for _, key := range []string{"VELOX_CACHE_SNAPSHOT_INTERVAL", "VELOX_PREFETCH_PLAN_TTL", "VELOX_TASKGRAPH_TICK", "VELOX_ARTIFACT_RECONCILE_INTERVAL", "VELOX_METRICS_SNAPSHOT_INTERVAL", "VELOX_METRICS_TICK", "VELOX_ALERT_EVALUATION_INTERVAL", "VELOX_ALERT_COOLDOWN", "VELOX_RECONCILIATION_TICK"} {
+	for _, key := range []string{"VELOX_CACHE_SNAPSHOT_INTERVAL", "VELOX_PREFETCH_PLAN_TTL", "VELOX_TASKGRAPH_TICK", "VELOX_ARTIFACT_RECONCILE_INTERVAL", "VELOX_METRICS_SNAPSHOT_INTERVAL", "VELOX_METRICS_TICK", "VELOX_ALERT_EVALUATION_INTERVAL", "VELOX_ALERT_COOLDOWN", "VELOX_RECONCILIATION_TICK", "VELOX_PREPARATION_NO_PROGRESS_TIMEOUT", "VELOX_PREPARATION_MAX_DURATION"} {
 		checkDuration(key)
 	}
 	for _, item := range []struct {
@@ -167,6 +174,10 @@ func loadOperationalRuntimeConfigInto(c *Config, raw RawConfig) {
 	c.Runtime.Supervisor = supervisor
 	c.Runtime.Cache = cache
 	c.Runtime.Scheduler = scheduler
+	c.Runtime.Preparation = PreparationConfig{
+		NoProgressTimeout: raw.Duration("VELOX_PREPARATION_NO_PROGRESS_TIMEOUT", 120*time.Second),
+		MaxDuration:       raw.Duration("VELOX_PREPARATION_MAX_DURATION", 60*time.Minute),
+	}
 	c.Runtime.Metrics = metrics
 	c.Runtime.Alerts = alerts
 	c.Runtime.Social = loadSocialConfig(raw)
@@ -256,6 +267,8 @@ func (c *Config) Snapshot() RuntimeSnapshot {
 		"runtime.scheduler.restartable_max_retries":     fmt.Sprint(c.Runtime.Scheduler.RestartableMaxRetries),
 		"runtime.scheduler.reconciliation_tick":         c.Runtime.Scheduler.ReconciliationTick.String(),
 		"runtime.scheduler.stale_execution_limit":       fmt.Sprint(c.Runtime.Scheduler.StaleExecutionLimit),
+		"runtime.preparation.no_progress_timeout":       c.Runtime.Preparation.NoProgressTimeout.String(),
+		"runtime.preparation.max_duration":              c.Runtime.Preparation.MaxDuration.String(),
 		"runtime.metrics.tick":                          c.Runtime.Metrics.Tick.String(),
 		"runtime.metrics.attempt_limit":                 fmt.Sprint(c.Runtime.Metrics.AttemptLimit),
 		"runtime.metrics.seen_ids_cap":                  fmt.Sprint(c.Runtime.Metrics.SeenIDsCap),

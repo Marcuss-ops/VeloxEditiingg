@@ -78,6 +78,8 @@ func buildGRPCHandlerConfig(cfg *config.Config, insecureDev bool) *grpcserver.Ha
 		FutureAssetProtectionLookahead: cfg.Runtime.Cache.FutureAssetProtectionLookahead,
 		FutureAssetPlanTTL:             cfg.Runtime.Cache.FutureAssetPlanTTL,
 		StrictPrefetchClaim:            cfg.Runtime.Cache.StrictPrefetchClaim,
+		PreparationNoProgressTimeout:   cfg.Runtime.Preparation.NoProgressTimeout,
+		PreparationMaxDuration:         cfg.Runtime.Preparation.MaxDuration,
 		CommitHMACKey:                  cfg.Runtime.CommitHMACKey,
 	}
 }

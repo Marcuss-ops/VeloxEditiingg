@@ -39,6 +39,8 @@ type HandlerConfig struct {
 	FutureAssetProtectionLookahead int
 	FutureAssetPlanTTL             time.Duration
 	StrictPrefetchClaim            bool
+	PreparationNoProgressTimeout   time.Duration
+	PreparationMaxDuration         time.Duration
 	CommitHMACKey                  string
 }
 

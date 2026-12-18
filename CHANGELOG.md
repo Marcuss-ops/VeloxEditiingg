@@ -1,5 +1,15 @@
 ## [Unreleased] - 2026-12-18
 
+### Changed — make preparation lease limits configurable
+
+- Master preparation now reads `VELOX_PREPARATION_NO_PROGRESS_TIMEOUT`
+  (default `120s`) and `VELOX_PREPARATION_MAX_DURATION` (default `60m`) from
+  the validated runtime configuration and passes them into the gRPC lease
+  renewal gate. Invalid or non-positive values fail configuration validation;
+  active values are included in the startup configuration snapshot.
+- The limits remain scoped to asset preparation; real Worker 57 transfer,
+  checkpoint recovery, and stale-executor fencing remain open acceptance work.
+
 ### Fixed — make job validation share the submit preflight
 
 - `/api/v1/jobs/validate` now uses the same canonical dry-run path as job

@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"velox-server/internal/config"
 )
@@ -149,6 +150,18 @@ func TestBuildGRPCHandlerConfig_EmptyAllowedWorkers(t *testing.T) {
 	}
 	if got.AllowInsecure {
 		t.Fatal("AllowInsecure should be false when insecureDev=false")
+	}
+}
+
+func TestBuildGRPCHandlerConfig_PropagatesPreparationLeaseSettings(t *testing.T) {
+	cfg := &config.Config{Runtime: config.RuntimeConfig{Preparation: config.PreparationConfig{
+		NoProgressTimeout: 45 * time.Second,
+		MaxDuration:       2 * time.Hour,
+	}}}
+
+	got := buildGRPCHandlerConfig(cfg, false)
+	if got.PreparationNoProgressTimeout != 45*time.Second || got.PreparationMaxDuration != 2*time.Hour {
+		t.Fatalf("preparation lease settings = (%s, %s), want (45s, 2h)", got.PreparationNoProgressTimeout, got.PreparationMaxDuration)
 	}
 }
 

@@ -15,6 +15,7 @@ func TestLoadOperationalRuntimeDefaults(t *testing.T) {
 		"VELOX_METRICS_TICK", "VELOX_CACHE_LOOKAHEAD_JOBS",
 		"VELOX_CACHE_SNAPSHOT_INTERVAL", "VELOX_CALENDAR_SCHEDULER_INTERVAL_SECONDS",
 		"VELOX_ALERT_EVALUATION_INTERVAL", "VELOX_ALERT_COOLDOWN",
+		"VELOX_PREPARATION_NO_PROGRESS_TIMEOUT", "VELOX_PREPARATION_MAX_DURATION",
 		"VELOX_RETENTION_WORKER_METRICS_DAYS", "VELOX_RETENTION_WORKER_EVENTS_DAYS",
 		"VELOX_RETENTION_WORKER_RESOURCE_RAW_DAYS", "VELOX_RETENTION_WORKER_RESOURCE_ROLLUP_DAYS",
 		"VELOX_CPU_CORE_SECOND_COST", "VELOX_NETWORK_GB_COST", "VELOX_STORAGE_GB_COST",
@@ -33,6 +34,9 @@ func TestLoadOperationalRuntimeDefaults(t *testing.T) {
 	}
 	if cfg.Runtime.Cache.SnapshotInterval != 30*time.Second {
 		t.Fatalf("cache interval = %s", cfg.Runtime.Cache.SnapshotInterval)
+	}
+	if cfg.Runtime.Preparation.NoProgressTimeout != 120*time.Second || cfg.Runtime.Preparation.MaxDuration != 60*time.Minute {
+		t.Fatalf("preparation defaults = %+v", cfg.Runtime.Preparation)
 	}
 	if !cfg.Runtime.Cache.StrictPrefetchClaim {
 		t.Fatal("strict prefetch claim default is disabled")
@@ -81,17 +85,19 @@ func TestRuntimeSnapshotRedactsSecretsAndIsDeterministic(t *testing.T) {
 }
 
 func TestMalformedOperationalEnvironmentIsRejected(t *testing.T) {
-	for _, key := range []string{"VELOX_TASKGRAPH_TICK", "VELOX_CACHE_LOOKAHEAD_JOBS", "SOCIAL_API_TIMEOUT_MS"} {
+	for _, key := range []string{"VELOX_TASKGRAPH_TICK", "VELOX_CACHE_LOOKAHEAD_JOBS", "SOCIAL_API_TIMEOUT_MS", "VELOX_PREPARATION_NO_PROGRESS_TIMEOUT", "VELOX_PREPARATION_MAX_DURATION"} {
 		t.Setenv(key, "")
 	}
 	t.Setenv("VELOX_TASKGRAPH_TICK", "not-a-duration")
 	t.Setenv("VELOX_CACHE_LOOKAHEAD_JOBS", "zero")
 	t.Setenv("VELOX_CALENDAR_SCHEDULER_INTERVAL_SECONDS", "zero")
 	t.Setenv("SOCIAL_API_TIMEOUT_MS", "-1")
+	t.Setenv("VELOX_PREPARATION_NO_PROGRESS_TIMEOUT", "0s")
+	t.Setenv("VELOX_PREPARATION_MAX_DURATION", "not-a-duration")
 	cfg := FromRaw(RawConfigFromEnv())
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("Validate accepted malformed operational environment")
-	} else if !strings.Contains(err.Error(), "VELOX_TASKGRAPH_TICK") || !strings.Contains(err.Error(), "VELOX_CACHE_LOOKAHEAD_JOBS") {
+	} else if !strings.Contains(err.Error(), "VELOX_TASKGRAPH_TICK") || !strings.Contains(err.Error(), "VELOX_CACHE_LOOKAHEAD_JOBS") || !strings.Contains(err.Error(), "VELOX_PREPARATION_NO_PROGRESS_TIMEOUT") || !strings.Contains(err.Error(), "VELOX_PREPARATION_MAX_DURATION") {
 		t.Fatalf("Validate error omitted malformed keys: %v", err)
 	}
 }

@@ -1,7 +1,7 @@
 # M51-01 — Lease persistente della preparation
 
 Priorità: P0 · Master 51 + Worker 57  
-Stato: enforcement iniziale implementato su Master; recovery dal checkpoint, fencing di ogni side effect e prova di trasferimento 2 GB restano da chiudere.
+Stato: enforcement iniziale implementato su Master; limiti configurabili. Recovery dal checkpoint, fencing di ogni side effect e prova di trasferimento 2 GB restano da chiudere.
 
 ## Problema da chiudere
 
@@ -21,7 +21,10 @@ Non viene introdotto un secondo lock di job.
 
 1. Il rinnovo legge il runtime del task per identità completa
    (attempt/lease/worker); per `prefetching`, `waiting_runtime_assets` e
-   `verifying_assets` applica 120 s senza progresso e 60 min assoluti.
+   `verifying_assets` applica i limiti `VELOX_PREPARATION_NO_PROGRESS_TIMEOUT`
+   (default 120 s) e `VELOX_PREPARATION_MAX_DURATION` (default 60 min). I
+   valori non positivi vengono rifiutati da `Validate()` e quelli attivi sono
+   inclusi nello snapshot runtime.
 2. Alla scadenza, il Master rifiuta il rinnovo e accoda `cancel_job` con chiave
    idempotente per task/lease, così i rinnovi ripetuti non riempiono l'outbox.
    Il comando porta `PREPARATION_NO_PROGRESS` o `PREPARATION_MAX_DURATION`; il risultato di
@@ -54,6 +57,8 @@ Non viene introdotto un secondo lock di job.
 - Unit test Master: preparation lenta con progresso oltre il vecchio TTL resta
   rinnovabile; stallo e limite assoluto scadono; rendering resta fuori da questi
   limiti.
+- Test di configurazione: default, override e rifiuto di durate invalide; wiring
+  verificato da config bootstrap fino al gRPC handler.
 - Crash/restart tra download, verifica e promozione: nessun blob parziale visibile.
 
 ## Rollout

@@ -36,11 +36,12 @@ type RuntimeConfig struct {
 	// Typed operational domains. These replace direct environment reads in
 	// long-lived runtime consumers and are the sole runtime configuration
 	// surface.
-	Supervisor SupervisorConfig
-	Cache      CacheConfig
-	Scheduler  SchedulerConfig
-	Metrics    MetricsConfig
-	Alerts     AlertConfig
+	Supervisor  SupervisorConfig
+	Cache       CacheConfig
+	Scheduler   SchedulerConfig
+	Preparation PreparationConfig
+	Metrics     MetricsConfig
+	Alerts      AlertConfig
 
 	// DeliveryDisabled disables the delivery runner for renderer-only
 	// isolation benchmarks. It is intentionally false by default and is
