@@ -49,11 +49,11 @@ Il flusso resta Producer 77 → Master 51 → Worker 57 → Google Drive. Il Pro
 | 1 | [Accesso e deploy](01-remote-access-deploy-recovery.md) | Accesso autorizzato, stato remoto e prova deploy | Aperto: deploy finale e prova autenticata assenti |
 | 2 | [Certificazione preventiva](02-video-source-certification.md) | Obbligo Producer prima del rendering | Motore esistente; integrazione Producer e gate obbligatorio aperti |
 | 3 | [Registro persistente](03-persistent-certificate-registry.md) | Identità immutabile e schema/versione della prova | Registro esistente; ownership, invalidazione e retention da pinzare |
-| 4 | [Capability discovery](04-certified-capability-discovery.md) | Inventario versionato, vivo e azionabile | Snapshot vivo esistente; wire strutturato da completare |
-| 5 | [Validatore frame](05-frame-window-validator.md) | Range `[start,end)`, limiti certi e GOP | Controlli temporali esistenti; diagnostica/frame contract da completare |
-| 6 | [Dry run completo](06-side-effect-free-dry-run.md) | Stesso validatore del submit, senza effetti | Endpoint esistente; copertura certificati/capability/receipt aperta |
-| 7 | [Receipt firmato](07-signed-plan-validation-receipt.md) | Piano e prove firmati dal Master, verificati dal Worker | Da implementare |
-| 8 | [Verifica output](08-worker-output-verification.md) | Probe indipendente prima di ASSEMBLED | Controllo hash/size presente; probe finale fail-closed da implementare |
+| 4 | [Capability discovery](04-certified-capability-discovery.md) | Inventario versionato, vivo e azionabile | Implementato localmente; release e verifica live aperte |
+| 5 | [Validatore frame](05-frame-window-validator.md) | Range `[start,end)`, limiti certi e GOP | CFR: conteggio e fine GOP verificati; wire esplicito in frame e integrazione Producer aperti |
+| 6 | [Dry run completo](06-side-effect-free-dry-run.md) | Stesso validatore del submit, senza effetti | Endpoint esistente; copertura completa di capability/receipt e Producer aperta |
+| 7 | [Receipt firmato](07-signed-plan-validation-receipt.md) | Piano e prove firmati dal Master, verificati dal Worker | Codice Master/Worker implementato; revoca, provisioning chiavi e prova live aperti |
+| 8 | [Verifica output](08-worker-output-verification.md) | Probe indipendente prima di ASSEMBLED | Probe finale fail-closed implementato; rollout, misure e test restart aperti |
 | 9 | [Canary Garlasco/Malanga](09-garlasco-malanga-canary.md) | Evidenza video reale end-to-end | Da eseguire dopo l'integrazione Producer |
 | 10 | [Rollout e regressione](10-production-rollout-regression.md) | Distribuzione graduale, test negativi, rollback | Da eseguire sull'insieme dei componenti |
 

@@ -81,6 +81,10 @@ func sourceCertificateFixture(t *testing.T) VideoSourceCertificateV1 {
 
 func TestStockPoolChoosesCertifiedKeyframesAfterPartialConsumption(t *testing.T) {
 	source := sourceCertificateFixture(t)
+	source.KeyframesUS = []int64{0, 500000, 1000000, 1500000}
+	if err := source.Validate(); err != nil {
+		t.Fatalf("test certificate invalid: %v", err)
+	}
 	p := CanonicalVideoProfileV1Default
 	asset := AssetRefV2{AssetID: "stockpool:clip", Kind: "video", SHA256: source.SHA256, SizeBytes: source.SizeBytes, ProfileID: p.StreamProfile(), Width: p.Width, Height: p.Height, FrameCount: source.Evidence.FrameCount, DurationUS: source.DurationUS, FirstFrameKeyframe: true, ClosedGOP: true, ExtradataSHA256: CanonicalVideoExtradataSHA256, SourceCertificate: &source}
 	plan := &CompiledRenderPlanV2{StockPool: &StockPoolV2{DriveFolderID: "folder", Selection: "shuffle"}, Output: OutputContractV2{ProfileID: p.ProfileID, FPSNum: 24, FPSDen: 1}, Assets: []AssetRefV2{asset}, VideoTracks: []VideoTrackV2{{Segments: []VideoSegmentV2{{SegmentID: "first", StockPoolSlot: true, FrameCount: 12}, {SegmentID: "second", StockPoolSlot: true, TimelineStartFrame: 12, FrameCount: 12}, {SegmentID: "third", StockPoolSlot: true, TimelineStartFrame: 24, FrameCount: 12}}}}}
@@ -98,7 +102,7 @@ func TestStockPoolChoosesCertifiedKeyframesAfterPartialConsumption(t *testing.T)
 	if len(plan.Assets) != 1 {
 		t.Fatalf("unreferenced candidates survived expansion: %+v", plan.Assets)
 	}
-	for i, want := range []int64{0, 1000000, 0} {
+	for i, want := range []int64{0, 500000, 1000000} {
 		segment := plan.VideoTracks[0].Segments[i]
 		if segment.SourceInUS != want || !PacketCopySourceWindowCertified(plan, segment, plan.Assets[0]) {
 			t.Fatalf("slot %d did not choose a certified cut: %+v", i, segment)

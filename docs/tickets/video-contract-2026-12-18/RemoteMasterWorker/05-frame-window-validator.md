@@ -1,8 +1,10 @@
 # VC-05 — Validazione esatta delle finestre video e dei limiti GOP
 
 Priorità: P0 · Master 51 + Producer 77 + Worker 57  
-Stato: piano V2 controlla range temporali e prove; formato frame esplicito e
-diagnostica stabile restano da completare.
+Stato: il gate packet-copy verifica ora che la finestra CFR abbia il conteggio
+frame esatto e termini su un keyframe certificato o alla fine del file. Il wire
+V2 esplicito in frame, gli errori uniformi e l'integrazione Producer restano
+aperti.
 
 ## Evidenza
 
@@ -23,8 +25,10 @@ e closed GOP. Il wire non dichiara ancora un intervallo sorgente esplicito
    frame disponibili e overflow. Il Producer può correggere solo il segmento.
 4. Separare range valido da compatibilità stream-copy: ogni taglio deve
    coincidere con access point indipendenti attestati; altrimenti preparare
-   frammenti esatti prima del packet mux o rifiutare.
-5. Applicare lo stesso validatore al submit, dry run e lato Worker.
+   frammenti esatti prima del packet mux o rifiutare. Il gate Worker/shared ora
+   controlla esatta corrispondenza frame e confine GOP finale.
+5. Applicare lo stesso validatore al submit, dry run e lato Worker; completare
+   il contratto frame esplicito e la diagnostica stabile per il Producer.
 
 ## Verifica e accettazione
 

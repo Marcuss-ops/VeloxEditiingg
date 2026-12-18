@@ -1,7 +1,9 @@
 # VC-07 — Receipt firmato del piano validato
 
 Priorità: P0 · Master 51 + Worker 57  
-Stato: non implementato nel contratto render corrente.
+Stato: Ed25519 receipt V1 integrato nel submit/FINALIZE del Master e verificato
+dal Worker prima dell'assembly. Restano revoca individuale, provisioning e
+rotazione sicura delle chiavi, nonché verifica live sul canary.
 
 ## Obiettivo e contratto
 
@@ -16,13 +18,15 @@ chiave condivisa Worker.
 
 1. Definire canonical JSON byte-stable e fixture golden; includere ogni campo
    che può cambiare il rendering, le finestre e la consegna.
-2. Firmare solo dopo esito positivo del validatore VC-06. Receipt breve-lived,
-   audience vincolata al Master/Worker pool e revocabile per piano/certificato.
+2. Firmare solo dopo esito positivo del validatore VC-06. Il receipt attuale è
+   breve-lived; completare audience vincolata al Master/Worker pool e revoca
+   individuale per piano/certificato.
 3. Passare il receipt nel TaskOffer; il Worker verifica firma, scadenza,
    revoca, protocollo, hash del piano e tutte le SHA/size effettive prima di
    acquisire risorse o eseguire il renderer.
-4. La firma pubblica fidata arriva da config firmata/versionata del Worker e
-   il bootstrap rifiuta configurazione mancante/malformata in produzione.
+4. Il bootstrap Worker rifiuta configurazione mancante/malformata in
+   produzione; completare provisioning della chiave pubblica tramite la
+   configurazione Fleet protetta e piano di rotazione.
 5. Il Master ricontrolla il receipt al finalize e rifiuta piani modificati o
    prove che non corrispondono più al registry.
 

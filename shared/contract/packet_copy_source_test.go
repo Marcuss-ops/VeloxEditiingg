@@ -71,3 +71,29 @@ func TestPacketCopySourceWindowCertifiedAllowsCertifiedFrameRounding(t *testing.
 		t.Fatal("duration beyond the certified frame boundary should be rejected")
 	}
 }
+
+func TestPacketCopySourceWindowCertifiedRequiresExactHalfOpenFrameAndGOPEnd(t *testing.T) {
+	profile := CanonicalVideoProfileV1Default
+	certificate := sourceCertificateFixture(t)
+	asset := AssetRefV2{
+		AssetID: "source", SHA256: certificate.SHA256, SizeBytes: certificate.SizeBytes, Kind: "video",
+		DurationUS: certificate.DurationUS, Width: profile.Width, Height: profile.Height,
+		ProfileID: profile.StreamProfile(), FrameCount: certificate.Evidence.FrameCount, FirstFrameKeyframe: true,
+		ClosedGOP: true, ExtradataSHA256: CanonicalVideoExtradataSHA256, SourceCertificate: &certificate,
+	}
+	plan := &CompiledRenderPlanV2{Output: OutputContractV2{ProfileID: profile.ProfileID}}
+	segment := VideoSegmentV2{AssetID: asset.AssetID, SHA256: asset.SHA256, SourceInUS: 0, SourceDurationUS: 1_000_000, FrameCount: 24}
+	if !PacketCopySourceWindowCertified(plan, segment, asset) {
+		t.Fatal("an exact 24-frame window ending at a certified keyframe should be accepted")
+	}
+	segment.SourceDurationUS = 1_250_000
+	segment.FrameCount = 30
+	if PacketCopySourceWindowCertified(plan, segment, asset) {
+		t.Fatal("window ending inside a GOP should not be packet-copy certified")
+	}
+	segment.SourceDurationUS = 1_000_000
+	segment.FrameCount = 23
+	if PacketCopySourceWindowCertified(plan, segment, asset) {
+		t.Fatal("frame count that disagrees with the half-open source window should be rejected")
+	}
+}
