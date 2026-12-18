@@ -184,6 +184,7 @@ for line in \
     'VELOX_CONTROL_PLANE_GRPC_URL=master.example.com:9000' \
     'VELOX_ALLOWED_WORKERS=worker-1,worker-2' \
     "VELOX_SERVER_IMAGE=ghcr.io/marcuss-ops/velox-server@sha256:$PINNED_SHA" \
+    'VELOX_RETENTION_ARTIFACT_READY_DAYS=0' \
     'SOCIAL_API_URL=https://social.example.com/api' \
     'SOCIAL_CALLBACK_BASE_URL=https://social.example.com/cb' \
     'VELOX_PROMOTE_MODE=shadow' \
@@ -194,6 +195,16 @@ if grep -q 'vault_velox_' "$ENV_FILE"; then
     fail 'naming legacy vault_velox_* presente nell env materializzato'
 fi
 pass 'risoluzione completa → env file 0600 con chiavi canoniche, zero vault_velox_*'
+
+rm -f "$ENV_FILE"
+env "${REQUIRED_ENV[@]}" \
+    OPENBAO_ROLE_ID=r OPENBAO_SECRET_ID=valid-secret-id \
+    VELOX_RETENTION_ARTIFACT_READY_DAYS=1 \
+    bash "$RESOLVE" >/dev/null \
+    || fail 'retention artifact READY esplicita deve essere materializzabile'
+grep -qxF 'VELOX_RETENTION_ARTIFACT_READY_DAYS=1' "$ENV_FILE" \
+    || fail 'resolver non conserva VELOX_RETENTION_ARTIFACT_READY_DAYS=1'
+pass 'VELOX_RETENTION_ARTIFACT_READY_DAYS=1 → preservato nel runtime env'
 
 # The storage promotion mode is a non-secret operator setting. It defaults
 # safely to shadow and accepts enforce only when explicitly selected.

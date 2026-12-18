@@ -1,5 +1,12 @@
 ## [Unreleased] - 2026-12-18
 
+### Fixed — preserve READY artifact retention during Master env resolution
+
+- The OpenBao resolver now materializes `VELOX_RETENTION_ARTIFACT_READY_DAYS`
+  with the existing default of `0`. Local Master rollouts retain an explicit
+  operator value instead of silently dropping it; the resolver test pins both
+  the default and an explicit one-day retention setting.
+
 ### Test — exercise slow preparation beyond the previous lease TTL
 
 - Added a deterministic 2 GiB bounded-memory transfer simulation that advances
