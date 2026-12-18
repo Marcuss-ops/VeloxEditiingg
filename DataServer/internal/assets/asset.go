@@ -78,6 +78,9 @@ type ResolveAssetCommand struct {
 	// ExpectedSHA256 binds a deferred source refresh to the digest certified
 	// by the submitting plan. Empty preserves the generic ingestion contract.
 	ExpectedSHA256 string
+	// ExpectedSizeBytes binds a streamed upload to its declared immutable size.
+	// Zero keeps the existing resolver-ingestion behavior.
+	ExpectedSizeBytes int64
 	// UnboundedSize is reserved for the authenticated direct-publish MP4
 	// upload path. It disables only the byte ceiling for this registered
 	// asset; path, MIME, MP4, and media-probe checks still apply.

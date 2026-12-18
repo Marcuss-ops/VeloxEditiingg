@@ -47,6 +47,10 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	if m2mJobsAuth == nil {
 		panic("pipeline.RegisterRoutes: M2M publishing/job routes require m2mJobsAuth")
 	}
+	cas := r.Group("/api/v1/cas")
+	cas.Use(m2mJobsAuth)
+	cas.POST("/missing", h.AssetCASMissing())
+	cas.PUT("/blobs/:sha256", h.AssetCASUpload())
 
 	// Legacy discovery routes remain retired. Catalog and status reads use
 	// their read-only scope; writes and retries stay jobs.submit-gated.

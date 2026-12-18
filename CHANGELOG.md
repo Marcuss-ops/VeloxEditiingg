@@ -1,5 +1,17 @@
 ## [Unreleased] - 2026-11-26
 
+### Added — M2M content-addressed asset ingress
+
+- Added `POST /api/v1/cas/missing` and streaming
+  `PUT /api/v1/cas/blobs/:sha256?kind=...` for the Producer-to-Master CAS path.
+  The batch check confirms registry status, immutable size, and local-file
+  presence without rereading warm blobs. Uploads use the asset service's CAS
+  staging and validation path, enforce declared SHA-256 and size, and are
+  idempotent for a ready local entry. Quarantined or inconsistent storage
+  returns a conflict requiring reconciliation.
+- Producer 77 still needs to adopt the batch check and upload during rendering;
+  manifest freeze and end-to-end warm-CAS timing remain open.
+
 ### Changed — configure Worker speculative prewarm concurrency
 
 - Added `asset_prewarm_concurrency` / `VELOX_ASSET_PREWARM_CONCURRENCY`, with a

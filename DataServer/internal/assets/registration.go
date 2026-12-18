@@ -22,8 +22,9 @@ import (
 // the per-asset-role collectors/applicators live in rewrite_voiceover.go
 // and rewrite_scene_images.go.
 
-// ResolveAndRegister resolves a reference, content-addresses the bytes,
-// deduplicates by SHA-256, stores via BlobStore, and registers in the DB.
+// ResolveAndRegister resolves a reference (or a trusted internal reader),
+// content-addresses the bytes, deduplicates by SHA-256, stores via BlobStore,
+// and registers in the DB.
 //
 //nolint:funlen // Staging, verification, promotion, and registration share one cleanup lifecycle.
 func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetCommand) (*Asset, error) {
@@ -34,21 +35,8 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 	if reference == "" {
 		return nil, fmt.Errorf("empty reference")
 	}
-	kind := strings.TrimSpace(cmd.Kind)
-	if kind == "" {
-		return nil, fmt.Errorf("empty kind")
-	}
-	expectedSHA256 := strings.ToLower(strings.TrimSpace(cmd.ExpectedSHA256))
-	if expectedSHA256 != "" {
-		if len(expectedSHA256) != sha256.Size*2 {
-			return nil, fmt.Errorf("expected SHA-256 must be 64 hexadecimal characters")
-		}
-		if _, decodeErr := hex.DecodeString(expectedSHA256); decodeErr != nil {
-			return nil, fmt.Errorf("expected SHA-256 must be 64 hexadecimal characters")
-		}
-	}
-
-	// 1. Resolve via resolver registry → Source
+	// 1. Resolve via resolver registry → Source, unless an internal caller
+	// provided a bounded direct reader (for example an authenticated CAS PUT).
 	var source *Source
 	var err error
 	if cmd.UnboundedSize {
@@ -58,6 +46,57 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", reference, err)
+	}
+	if source == nil || source.Reader == nil {
+		return nil, fmt.Errorf("resolver returned no reader for %s", reference)
+	}
+	return s.registerResolvedSource(ctx, cmd, source)
+}
+
+// RegisterReader streams bytes from an authenticated upload directly into the
+// canonical CAS staging file. It shares the same validation, checksum,
+// deduplication, atomic promotion, and registry path as resolver ingestion.
+func (s *AssetService) RegisterReader(ctx context.Context, cmd ResolveAssetCommand, reader io.ReadCloser, mimeType string) (*Asset, error) {
+	if reader == nil {
+		return nil, fmt.Errorf("nil asset reader")
+	}
+	return s.registerResolvedSource(ctx, cmd, &Source{
+		Reader: reader, MIMEType: strings.TrimSpace(mimeType), SourceType: strings.TrimSpace(cmd.SourceType),
+	})
+}
+
+//nolint:funlen // Staging, verification, promotion, and registration share one cleanup lifecycle.
+func (s *AssetService) registerResolvedSource(ctx context.Context, cmd ResolveAssetCommand, source *Source) (*Asset, error) {
+	if s == nil || s.repo == nil {
+		if source != nil && source.Reader != nil {
+			_ = source.Reader.Close()
+		}
+		return nil, fmt.Errorf("asset service unavailable")
+	}
+	reference := strings.TrimSpace(cmd.Reference)
+	if reference == "" {
+		if source != nil && source.Reader != nil {
+			_ = source.Reader.Close()
+		}
+		return nil, fmt.Errorf("empty reference")
+	}
+	kind := strings.TrimSpace(cmd.Kind)
+	if kind == "" {
+		if source != nil && source.Reader != nil {
+			_ = source.Reader.Close()
+		}
+		return nil, fmt.Errorf("empty kind")
+	}
+	expectedSHA256 := strings.ToLower(strings.TrimSpace(cmd.ExpectedSHA256))
+	if expectedSHA256 != "" {
+		if len(expectedSHA256) != sha256.Size*2 {
+			_ = source.Reader.Close()
+			return nil, fmt.Errorf("expected SHA-256 must be 64 hexadecimal characters")
+		}
+		if _, decodeErr := hex.DecodeString(expectedSHA256); decodeErr != nil {
+			_ = source.Reader.Close()
+			return nil, fmt.Errorf("expected SHA-256 must be 64 hexadecimal characters")
+		}
 	}
 	if source == nil || source.Reader == nil {
 		return nil, fmt.Errorf("resolver returned no reader for %s", reference)
@@ -110,6 +149,10 @@ func (s *AssetService) ResolveAndRegister(ctx context.Context, cmd ResolveAssetC
 	if sizeBytes == 0 {
 		_ = s.blobStore.RemoveStaging(stagingPath)
 		return nil, fmt.Errorf("empty asset from %s", reference)
+	}
+	if cmd.ExpectedSizeBytes > 0 && sizeBytes != cmd.ExpectedSizeBytes {
+		_ = s.blobStore.RemoveStaging(stagingPath)
+		return nil, fmt.Errorf("asset size mismatch: expected %d bytes, got %d", cmd.ExpectedSizeBytes, sizeBytes)
 	}
 	if !cmd.UnboundedSize && sizeBytes > maxBytes {
 		securityErr := inputsecurity.NewError(inputsecurity.NormalizeKind(cmd.Kind), inputsecurity.ErrDownloadTooLarge, "asset exceeds the input byte limit", nil)

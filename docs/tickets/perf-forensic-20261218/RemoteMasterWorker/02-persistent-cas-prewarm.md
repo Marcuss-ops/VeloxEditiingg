@@ -1,7 +1,7 @@
 # M51-02 — CAS persistente e prewarm incrementale
 
 Priorità: P0 · Master 51 + integrazione Producer 77  
-Stato: Master/Worker da verificare; Producer 77 è fuori da questo repository.
+Stato: endpoint CAS M2M Master implementati; Producer 77 non li ha ancora adottati. Congelamento del manifest e benchmark end-to-end restano aperti.
 
 ## Problema da chiudere
 
@@ -18,28 +18,39 @@ permette al Producer di chiedere `missing` e trasferire bytes verso il CAS del
 Master senza creare un job o passare attraverso un Worker. Nuovi endpoint CAS
 sono ammessi solo se l'interfaccia attuale non soddisfa questo contratto.
 
+Il Master ora espone `POST /api/v1/cas/missing` e
+`PUT /api/v1/cas/blobs/:sha256?kind=...`, entrambi sotto M2M `jobs.submit`.
+Il controllo `missing` legge l'identità dal registro e verifica stato, size e
+presenza del file con `stat`, senza rileggere il blob. L'upload raw passa
+direttamente allo staging CAS, calcola SHA-256 durante lo streaming, applica il
+limite configurato e promuove attraverso la registrazione asset esistente.
+Upload ripetuti di asset locali `READY` restituiscono la stessa identità;
+record quarantinati o file mancanti/incoerenti rispondono 409 per richiedere
+riconciliazione, senza mascherarli come asset disponibili.
+
 ## Implementazione
 
-1. Registrare sul Master la coppia immutabile SHA-256/size e un manifest di
-   preparation associato al producer; non usare un percorso per episodio.
-2. Esporre un controllo batch `missing` idempotente e un upload streaming di
-   singolo blob, con autenticazione M2M, limiti di dimensione e checksum.
-3. Scrivere in staging sul filesystem del CAS, verificare digest e size, quindi
-   promuovere atomicamente; staging e CAS devono condividere filesystem se
-   possibile.
+1. Il CAS Master registra la coppia immutabile SHA-256/size nel record di asset;
+   non usa un percorso per episodio. Il manifest congelato associato al submit
+   resta da implementare.
+2. `POST /api/v1/cas/missing` è idempotente e limitato a 500 identità; il PUT
+   streaming è M2M, controlla SHA-256, size, MIME e limiti di input.
+3. I bytes entrano direttamente nello staging del BlobStore. Il registro
+   promuove atomicamente sul key content-addressed e persiste solo dopo verifica.
 4. Riutilizzare trasporti HTTP, limitare concorrenza da configurazione e
    supportare resume solo se il protocollo può dimostrare offset e checksum.
 5. Impedire GC degli asset referenziati da job, snapshot o lease attivi; verificare
    che `VELOX_PROMOTE_MODE=enforce` governi la promozione effettiva.
-6. Al submit confrontare il manifest congelato con il CAS e scaricare/trasferire
-   soltanto gli SHA mancanti.
+6. Il producer può trasferire soltanto gli SHA restituiti da `missing`; al submit
+   il confronto col manifest congelato resta aperto.
 7. Documentare il contratto necessario al Producer (hash, size, certify_video e
    readback); l'implementazione nel repo Producer è un ticket esterno.
 
 ## Verifica e accettazione
 
 - Input ripetuto con stesso SHA/size non duplica blob né byte; hash o size
-  discordanti vengono rifiutati.
+  discordanti vengono rifiutati. Upload ripetuti di blob `READY` locali e
+  coerenti sono idempotenti; stati quarantined/inconsistenti producono 409.
 - Crash prima/dopo rename atomico non espone file incompleti.
 - GC non rimuove asset usati da job attivi e rimuove in sicurezza staging orfani.
 - Benchmark concorrenza 1, 2, 4, 8, 12 con bytes, throughput, CPU, RSS e attese;

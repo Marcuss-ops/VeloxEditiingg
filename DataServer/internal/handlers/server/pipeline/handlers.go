@@ -45,6 +45,7 @@ type Handlers struct {
 	assetPrewarmTracker     AssetPrewarmTracker
 	credentialVault         *credentials.Vault
 	finalizeMu              sync.Mutex
+	assetCASLocks           [256]sync.Mutex
 }
 
 // JobsDeps bundles the optional jobs-layer dependencies used by
