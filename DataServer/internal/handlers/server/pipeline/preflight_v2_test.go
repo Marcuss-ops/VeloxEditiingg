@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"velox-server/internal/config"
 )
 
 func TestPreflightRejectsDigestMismatchBeforePublicationLookup(t *testing.T) {
@@ -31,6 +32,7 @@ func TestPreflightRejectsDigestMismatchBeforePublicationLookup(t *testing.T) {
 func TestValidateJobAndSubmitDryRunShareRuntimeAssetURLPolicy(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	h, db := newSubmitJobE2EStack(t)
+	h.cfg = &config.Config{}
 	r := gin.New()
 	h.RegisterRoutes(r, adminAuthFake, m2mJobsAuthFake)
 

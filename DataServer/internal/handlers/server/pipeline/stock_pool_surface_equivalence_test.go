@@ -119,10 +119,6 @@ func TestDryRunRejectsDeferredVideoUntilCertificationReadback(t *testing.T) {
 
 func TestSubmitJobBatchAndSinglePreserveSameCompiledPlan(t *testing.T) {
 	h, db := newSubmitJobE2EStack(t)
-	// This test covers transport equivalence with a deliberately isolated
-	// handler. Production-configured video intake must also provide the live
-	// certification registry, covered by TestConfiguredVideoPreflightRequiresWorkerRegistry.
-	h.cfg = nil
 	h.WithAssetAdmissionChecker(readyAssetAdmission{})
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

@@ -111,7 +111,7 @@ func TestSubmitThenPoll_M2MClientIsolationWithRealMiddleware(t *testing.T) {
 	r := gin.New()
 	h.RegisterRoutes(r, func(c *gin.Context) { c.Next() }, NewM2MJwAuthMiddleware(&config.Config{}, db, newM2MRateLimiter()))
 
-	body := validSubmitJobBody(t, "ownership-e2e-client-a")
+	body := validPreparedFragmentSubmitBody(t, "ownership-e2e-client-a")
 	payload, err := json.Marshal(body)
 	if err != nil {
 		t.Fatalf("marshal submit body: %v", err)

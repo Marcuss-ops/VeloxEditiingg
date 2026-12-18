@@ -55,7 +55,11 @@ func newSubmitJobE2EStack(t *testing.T) (*Handlers, *store.SQLiteStore) {
 	atomic := store.NewAtomicJobTaskCreator(db)
 	testEnqueuer := enqueue.NewEnqueuer(atomic, jobRepo, nil, noopPlanResolver{})
 	resolver := creatorflow.NewResolverMinimal(testEnqueuer, db.Forwarding())
+	// This fixture isolates intake/resolver behavior from production video
+	// capability wiring. Production-configured video routes are covered by
+	// admission tests that provide or intentionally omit the Worker registry.
 	h := NewHandlersWithResolver(&config.Config{}, testEnqueuer, nil, resolver, jobRepo, nil, nil).WithStore(db).WithAssetAdmissionChecker(readyAssetAdmission{})
+	h.cfg = nil
 	return h, db
 }
 

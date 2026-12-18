@@ -72,6 +72,43 @@ func submitBodyWithPlan(t *testing.T, body SubmitJobRequest, durationUS int64, s
 	return body
 }
 
+func validPreparedFragmentSubmitBody(t *testing.T, idemKey string) SubmitJobRequest {
+	t.Helper()
+	body := validSubmitJobBody(t, idemKey)
+	plan, err := contract.DecodeCompiledRenderPlanV2([]byte(body.CompiledRenderPlanJSON))
+	if err != nil {
+		t.Fatalf("decode test plan: %v", err)
+	}
+	profile := contract.CanonicalVideoProfileFMP4StreamV1Default
+	for i := range plan.Assets {
+		asset := &plan.Assets[i]
+		if asset.Kind != "video" {
+			continue
+		}
+		asset.Kind = "prepared_video_fragment"
+		asset.ProfileID = profile.StreamProfile()
+		asset.Width, asset.Height = profile.Width, profile.Height
+		asset.FrameCount = 24
+		asset.TimelineRevision = plan.TimelineRevision
+		asset.TimelineSHA256 = plan.TimelineSHA256
+		asset.TimelineStartFrame = 0
+		asset.FirstFrameKeyframe = true
+		asset.ClosedGOP = true
+		asset.ExtradataSHA256 = contract.CanonicalVideoExtradataSHA256
+	}
+	canonical, err := plan.CanonicalJSON()
+	if err != nil {
+		t.Fatalf("canonicalize prepared-fragment test plan: %v", err)
+	}
+	sha, err := plan.PlanSHA256()
+	if err != nil {
+		t.Fatalf("hash prepared-fragment test plan: %v", err)
+	}
+	body.CompiledRenderPlanJSON = string(canonical)
+	body.CompiledRenderPlanSHA256 = sha
+	return body
+}
+
 // m2mBundle is the typed M2M stack used by scenario 11 / 12 tests.
 // Sharing the same SQLite-on-tempfile + Enqueuer + Resolver + M2M
 // middleware keeps the test wiring hermetic to the closure of the
@@ -192,7 +229,7 @@ func TestSubmitJobE2E_M2MAuthEnvelopes(t *testing.T) {
 	m2mMW := NewM2MJwAuthMiddleware(&config.Config{}, bundle.st, bundle.limiter)
 	bundle.h.RegisterRoutes(r, adminAuthFake, m2mMW)
 
-	body := validSubmitJobBody(t, "e2e-m2m-001")
+	body := validPreparedFragmentSubmitBody(t, "e2e-m2m-001")
 
 	// Subtest 1: missing Authorization header → 401 m2m_token_required.
 	t.Run("missing_authorization_header", func(t *testing.T) {
@@ -306,7 +343,7 @@ func TestSubmitJobE2E_M2MRateLimitAndQuota(t *testing.T) {
 
 		// Two requests within burst capacity → both 202.
 		for i := 0; i < 2; i++ {
-			body := validSubmitJobBody(t, fmt.Sprintf("e2e-ratelimit-burst-%d", i))
+			body := validPreparedFragmentSubmitBody(t, fmt.Sprintf("e2e-ratelimit-burst-%d", i))
 			w := m2mPost(t, r, body, bundle.plaintext)
 			if w.Code != http.StatusAccepted {
 				t.Fatalf("burst req %d: want 202, got %d body=%s", i, w.Code, w.Body.String())
