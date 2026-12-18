@@ -44,8 +44,8 @@ func TestPreparationLeaseAllowsSlowTwoGiBTransferWithProgress(t *testing.T) {
 		progressBytes = int64(64 << 20)
 	)
 	started := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
-	lastProgress := started
 	now := started
+	var lastProgress time.Time
 	var transferred int64
 	buffer := bytes.Repeat([]byte{0x5a}, int(chunkBytes))
 
