@@ -102,6 +102,24 @@ grep -Fq 'curl -fsS --max-time 5 http://127.0.0.1:8081/health/ready' "$LOG" || f
 [[ ! -e "${ENV_FILE}.config-prev" ]] || fail "happy-path backup not cleaned up"
 pass 'fresh rollout: gate written, sibling settings and identity preserved'
 
+# Receipt verification keys are public but safety-sensitive configuration:
+# only a strict Ed25519 base64 key and a shell-safe key ID may be written.
+receipt_key='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+run_helper --master-plan-receipt-public-key "$receipt_key" --master-plan-receipt-key-id master-video-2026-12 || fail "receipt trust config rollout failed"
+grep -Fxq "VELOX_MASTER_PLAN_RECEIPT_PUBLIC_KEY=$receipt_key" "$ENV_FILE" || fail "receipt public key was not written"
+grep -Fxq 'VELOX_MASTER_PLAN_RECEIPT_KEY_ID=master-video-2026-12' "$ENV_FILE" || fail "receipt key id was not written"
+grep -Fxq 'VELOX_FMP4_STREAM_PROFILE=1' "$ENV_FILE" || fail "receipt config mutation lost fMP4 setting"
+cp "$ENV_FILE" "$TMP/env-before-invalid-receipt"
+: >"$LOG"
+set +e
+run_helper --master-plan-receipt-public-key "$receipt_key" --master-plan-receipt-key-id '$(id)' >/dev/null 2>&1
+rc=$?
+set -e
+[[ "$rc" == 2 ]] || fail "unsafe receipt key id exit code = $rc, want 2"
+cmp -s "$ENV_FILE" "$TMP/env-before-invalid-receipt" || fail "unsafe receipt key id mutated worker.env"
+[[ ! -s "$LOG" ]] || fail "unsafe receipt key id shelled out: $(cat "$LOG")"
+pass 'receipt trust config: allowlisted key fields, unsafe values rejected'
+
 # ── 1b. Cache-retention tuning is bounded, atomically written and survives
 #        subsequent unrelated worker-config operations.
 run_helper --cache-idle-ttl-seconds 86400 || fail "cache idle TTL rollout failed"

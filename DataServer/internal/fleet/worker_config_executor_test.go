@@ -89,6 +89,35 @@ func TestWorkerConfigExecutorCacheIdleTTLArgument(t *testing.T) {
 	}
 }
 
+func TestWorkerConfigExecutorReceiptTrustArguments(t *testing.T) {
+	publicKey := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	payload, err := json.Marshal(WorkerConfigPayload{MasterPlanReceiptPublicKey: publicKey, MasterPlanReceiptKeyID: "master-video-2026-12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssh := &workerConfigSSHStub{}
+	if err := NewWorkerConfigExecutor(ssh).Execute(context.Background(), &store.Operation{WorkerID: "worker-57", Payload: payload}); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if !strings.Contains(ssh.command, "--master-plan-receipt-public-key "+publicKey) || !strings.Contains(ssh.command, "--master-plan-receipt-key-id master-video-2026-12") {
+		t.Fatalf("helper command = %q", ssh.command)
+	}
+}
+
+func TestWorkerConfigExecutorRejectsUnsafeReceiptTrust(t *testing.T) {
+	payload, err := json.Marshal(WorkerConfigPayload{MasterPlanReceiptPublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", MasterPlanReceiptKeyID: "$(id)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssh := &workerConfigSSHStub{}
+	if err := NewWorkerConfigExecutor(ssh).Execute(context.Background(), &store.Operation{WorkerID: "worker-57", Payload: payload}); err == nil {
+		t.Fatal("Execute accepted an unsafe receipt key id")
+	}
+	if ssh.command != "" {
+		t.Fatalf("SSH invoked for rejected key config: %q", ssh.command)
+	}
+}
+
 func TestWorkerConfigExecutorRejectsUnsafeDownloadConcurrency(t *testing.T) {
 	tooLarge := 129
 	payload, err := json.Marshal(WorkerConfigPayload{AssetDownloadConcurrency: &tooLarge})

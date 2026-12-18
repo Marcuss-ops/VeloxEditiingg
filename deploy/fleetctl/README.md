@@ -179,6 +179,7 @@ Allowlisted knobs:
 | `VELOX_AUDIO_MIX_STRATEGY` | `--audio-mix-strategy` | `legacy` / `optimized` / `auto` |
 | `VELOX_AUDIO_MIX_PROFILE` | `--audio-mix-profile` | `0` / `1` |
 | `VELOX_FMP4_STREAM_PROFILE` | `--fmp4-stream-profile` | `0` / `1` |
+| `VELOX_MASTER_PLAN_RECEIPT_PUBLIC_KEY` + `VELOX_MASTER_PLAN_RECEIPT_KEY_ID` | `--master-plan-receipt-public-key` + `--master-plan-receipt-key-id` | 32-byte Ed25519 public key (base64) + safe key ID |
 | `VELOX_CACHE_IDLE_TTL` + `VELOX_CACHE_RECENT_USE_GRACE` | `--cache-idle-ttl-seconds` | `60..604800` seconds (sets both; cleanup uses the lower cutoff) |
 
 Only the knobs named on the invocation are rewritten; every other managed and

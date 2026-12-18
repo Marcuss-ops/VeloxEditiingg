@@ -138,7 +138,7 @@ func runRestart(client *fleetClient, args []string) int {
 
 func runWorkerConfig(client *fleetClient, args []string) int {
 	if len(args) < 2 || args[0] != "set" {
-		fmt.Fprintln(os.Stderr, fmtExit(ExitMisuse, "worker-config requires: set <worker_id> [--audio-mix-strategy ...] [--audio-mix-profile 0|1] [--asset-download-concurrency 1..128] [--prefetch-max-concurrent 1..127] [--cache-idle-ttl-seconds 60..604800] [--fmp4-stream-profile 0|1]"))
+		fmt.Fprintln(os.Stderr, fmtExit(ExitMisuse, "worker-config requires: set <worker_id> [--master-plan-receipt-public-key BASE64 --master-plan-receipt-key-id ID] [other allowlisted settings]"))
 		return ExitMisuse
 	}
 	workerID := args[1]
@@ -148,6 +148,8 @@ func runWorkerConfig(client *fleetClient, args []string) int {
 	assetDownloadConcurrency := (*int)(nil)
 	prefetchMaxConcurrent := (*int)(nil)
 	cacheIdleTTLSeconds := (*int)(nil)
+	receiptPublicKey := ""
+	receiptKeyID := ""
 	reason := "fleetctl worker-config set"
 	reasonSet := false
 	var positional []string
@@ -175,7 +177,7 @@ func runWorkerConfig(client *fleetClient, args []string) int {
 	for i := 2; i < len(args); i++ {
 		arg := args[i]
 		switch {
-		case arg == "--audio-mix-strategy" || arg == "--audio-mix-profile" || arg == "--asset-download-concurrency" || arg == "--prefetch-max-concurrent" || arg == "--cache-idle-ttl-seconds" || arg == "--fmp4-stream-profile" || arg == "--reason":
+		case arg == "--audio-mix-strategy" || arg == "--audio-mix-profile" || arg == "--asset-download-concurrency" || arg == "--prefetch-max-concurrent" || arg == "--cache-idle-ttl-seconds" || arg == "--fmp4-stream-profile" || arg == "--master-plan-receipt-public-key" || arg == "--master-plan-receipt-key-id" || arg == "--reason":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, fmtExit(ExitMisuse, "%s requires a value", arg))
 				return ExitMisuse
@@ -217,6 +219,10 @@ func runWorkerConfig(client *fleetClient, args []string) int {
 					return ExitMisuse
 				}
 				fmp4 = parsed
+			case "--master-plan-receipt-public-key":
+				receiptPublicKey = value
+			case "--master-plan-receipt-key-id":
+				receiptKeyID = value
 			case "--reason":
 				reason = value
 				reasonSet = true
@@ -257,6 +263,10 @@ func runWorkerConfig(client *fleetClient, args []string) int {
 				return ExitMisuse
 			}
 			fmp4 = parsed
+		case strings.HasPrefix(arg, "--master-plan-receipt-public-key="):
+			receiptPublicKey = strings.TrimPrefix(arg, "--master-plan-receipt-public-key=")
+		case strings.HasPrefix(arg, "--master-plan-receipt-key-id="):
+			receiptKeyID = strings.TrimPrefix(arg, "--master-plan-receipt-key-id=")
 		case strings.HasPrefix(arg, "--reason="):
 			reason = strings.TrimPrefix(arg, "--reason=")
 			reasonSet = true
@@ -291,7 +301,7 @@ func runWorkerConfig(client *fleetClient, args []string) int {
 		fmt.Fprintln(os.Stderr, fmtExit(ExitMisuse, "audio-mix-strategy must be legacy, optimized, or auto"))
 		return ExitMisuse
 	}
-	if strategy == "" && profile == nil && assetDownloadConcurrency == nil && prefetchMaxConcurrent == nil && cacheIdleTTLSeconds == nil && fmp4 == nil {
+	if strategy == "" && profile == nil && assetDownloadConcurrency == nil && prefetchMaxConcurrent == nil && cacheIdleTTLSeconds == nil && fmp4 == nil && receiptPublicKey == "" && receiptKeyID == "" {
 		fmt.Fprintln(os.Stderr, fmtExit(ExitMisuse, "worker-config requires at least one supported setting"))
 		return ExitMisuse
 	}
@@ -313,6 +323,12 @@ func runWorkerConfig(client *fleetClient, args []string) int {
 	}
 	if fmp4 != nil {
 		body["fmp4_stream_profile"] = *fmp4
+	}
+	if receiptPublicKey != "" {
+		body["master_plan_receipt_public_key"] = receiptPublicKey
+	}
+	if receiptKeyID != "" {
+		body["master_plan_receipt_key_id"] = receiptKeyID
 	}
 	return runMutation(client, "restart", workerID, workerPath(workerID, "config"), body)
 }

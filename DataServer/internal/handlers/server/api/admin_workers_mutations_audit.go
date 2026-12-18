@@ -17,12 +17,14 @@ func newMutationOperation(workerID, kind string, req MutationRequest, now time.T
 		payload, _ = json.Marshal(map[string]string{"target_digest": req.TargetDigest})
 	} else if kind == fleet.OperationKindRestart {
 		payload, _ = json.Marshal(map[string]any{
-			"audio_mix_strategy":         req.AudioMixStrategy,
-			"audio_mix_profile":          req.AudioMixProfile,
-			"fmp4_stream_profile":        req.FMP4StreamProfile,
-			"asset_download_concurrency": req.AssetDownloadConcurrency,
-			"prefetch_max_concurrent":    req.PrefetchMaxConcurrent,
-			"cache_idle_ttl_seconds":     req.CacheIdleTTLSeconds,
+			"audio_mix_strategy":             req.AudioMixStrategy,
+			"audio_mix_profile":              req.AudioMixProfile,
+			"fmp4_stream_profile":            req.FMP4StreamProfile,
+			"asset_download_concurrency":     req.AssetDownloadConcurrency,
+			"prefetch_max_concurrent":        req.PrefetchMaxConcurrent,
+			"cache_idle_ttl_seconds":         req.CacheIdleTTLSeconds,
+			"master_plan_receipt_public_key": req.MasterPlanReceiptPublicKey,
+			"master_plan_receipt_key_id":     req.MasterPlanReceiptKeyID,
 		})
 	}
 	return &store.Operation{

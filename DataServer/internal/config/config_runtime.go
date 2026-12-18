@@ -71,7 +71,16 @@ func loadRuntimeConfig(dataDir string, raw RawConfig) RuntimeConfig {
 	// validates length on NewCoordinator() and boot fails-fast.
 	c.CommitHMACKey = strings.TrimSpace(raw.Get("VELOX_COMMIT_HMAC_KEY"))
 	c.PlanReceiptSigningKeyFile = strings.TrimSpace(raw.Get("VELOX_PLAN_RECEIPT_SIGNING_KEY_FILE"))
+	if c.PlanReceiptSigningKeyFile == "" {
+		// The production Master container already persists this mounted .velox
+		// secrets directory. A default path lets the operator provision the
+		// owner-only key without editing the root-owned systemd env file.
+		c.PlanReceiptSigningKeyFile = "/opt/velox/current/.velox/secrets/video-plan-receipt-ed25519.key"
+	}
 	c.PlanReceiptKeyID = strings.TrimSpace(raw.Get("VELOX_PLAN_RECEIPT_KEY_ID"))
+	if c.PlanReceiptKeyID == "" {
+		c.PlanReceiptKeyID = "master-video-v1"
+	}
 	c.DeliveryDisabled = raw.Bool("VELOX_DELIVERY_DISABLED", false)
 	c.DeliveryConcurrency = raw.Int("VELOX_DELIVERY_CONCURRENCY", 4, 1)
 	probeDefault := runtime.NumCPU() / 2

@@ -133,6 +133,33 @@ func TestRunWorkerConfigAcceptsCacheIdleTTL(t *testing.T) {
 	}
 }
 
+func TestRunWorkerConfigAcceptsMasterReceiptTrustPair(t *testing.T) {
+	var postBody map[string]any
+	c, srv := newMockClient(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/admin/workers/worker-1/config":
+			if err := json.NewDecoder(r.Body).Decode(&postBody); err != nil {
+				t.Errorf("decode config body: %v", err)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"operation_id":"op-config-receipt","worker_id":"worker-1"}`))
+		case "GET /api/v1/admin/operations/op-config-receipt":
+			_ = json.NewEncoder(w).Encode(polledOperationRow{OperationID: "op-config-receipt", Status: "SUCCEEDED"})
+		default:
+			http.Error(w, "unexpected request", http.StatusNotFound)
+		}
+	})
+	defer srv.Close()
+	publicKey := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	ec := runWorkerConfig(c, []string{"set", "worker-1", "--master-plan-receipt-public-key", publicKey, "--master-plan-receipt-key-id", "master-video-v1"})
+	if ec != ExitOK {
+		t.Fatalf("worker-config exit code = %d, want %d", ec, ExitOK)
+	}
+	if postBody["master_plan_receipt_public_key"] != publicKey || postBody["master_plan_receipt_key_id"] != "master-video-v1" {
+		t.Fatalf("receipt config body = %#v", postBody)
+	}
+}
+
 // TestRunWorkerConfig_AcceptsDocumentedPositionalReason keeps the documented
 // operator form compatible with the explicit --reason form.
 func TestRunWorkerConfig_AcceptsDocumentedPositionalReason(t *testing.T) {

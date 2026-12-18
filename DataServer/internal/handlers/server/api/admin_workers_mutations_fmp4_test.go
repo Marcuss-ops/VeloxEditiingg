@@ -64,6 +64,26 @@ func TestBindMutationRequest_ConfigStillRequiresASetting(t *testing.T) {
 	}
 }
 
+func TestBindMutationRequest_AcceptsOnlyCompleteReceiptTrustConfig(t *testing.T) {
+	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	req, err := bindConfigBody(t, fleet.OperationKindRestart, `{"master_plan_receipt_public_key":"`+key+`","master_plan_receipt_key_id":"master-video-2026-12"}`)
+	if err != nil {
+		t.Fatalf("bind receipt trust config: %v", err)
+	}
+	if req.MasterPlanReceiptPublicKey != key || req.MasterPlanReceiptKeyID != "master-video-2026-12" {
+		t.Fatalf("receipt config = %q/%q", req.MasterPlanReceiptPublicKey, req.MasterPlanReceiptKeyID)
+	}
+	for _, body := range []string{
+		`{"master_plan_receipt_public_key":"` + key + `"}`,
+		`{"master_plan_receipt_public_key":"bad","master_plan_receipt_key_id":"key"}`,
+		`{"master_plan_receipt_public_key":"` + key + `","master_plan_receipt_key_id":"$(id)"}`,
+	} {
+		if _, err := bindConfigBody(t, fleet.OperationKindRestart, body); err == nil {
+			t.Fatalf("invalid receipt config accepted: %s", body)
+		}
+	}
+}
+
 // TestBindMutationRequest_FMP4KnobDoesNotLeakIntoOtherKinds documents that the
 // toggle is validated only for the config kind; drain/resume/quarantine bodies
 // are untouched and cannot smuggle worker.env mutation.
@@ -110,5 +130,18 @@ func TestNewMutationOperation_CarriesCacheIdleTTLInAuditPayload(t *testing.T) {
 	}
 	if got, ok := payload["cache_idle_ttl_seconds"].(float64); !ok || got != 86400 {
 		t.Fatalf("audit payload cache_idle_ttl_seconds = %v (%s), want 86400", payload["cache_idle_ttl_seconds"], op.Payload)
+	}
+}
+
+func TestNewMutationOperation_CarriesReceiptTrustConfigInAuditPayload(t *testing.T) {
+	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	req := MutationRequest{Reason: "configure signed video plan verification", MasterPlanReceiptPublicKey: key, MasterPlanReceiptKeyID: "master-video-v1"}
+	op := newMutationOperation("worker-57", fleet.OperationKindRestart, req, time.Now(), "op-config-receipt")
+	var payload map[string]any
+	if err := json.Unmarshal(op.Payload, &payload); err != nil {
+		t.Fatalf("decode config payload: %v", err)
+	}
+	if payload["master_plan_receipt_public_key"] != key || payload["master_plan_receipt_key_id"] != "master-video-v1" {
+		t.Fatalf("audit payload omitted receipt trust config: %s", op.Payload)
 	}
 }

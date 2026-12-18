@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,13 +33,28 @@ type WorkerConfigPayload struct {
 	// docs/operations/worker-rollout-paths.md §5. It is an admission gate,
 	// never a job selector: jobs must still arrive with
 	// output.profile_id=velox-h264-fmp4-stream-v1.
-	FMP4StreamProfile *int `json:"fmp4_stream_profile,omitempty"`
+	FMP4StreamProfile          *int   `json:"fmp4_stream_profile,omitempty"`
+	MasterPlanReceiptPublicKey string `json:"master_plan_receipt_public_key,omitempty"`
+	MasterPlanReceiptKeyID     string `json:"master_plan_receipt_key_id,omitempty"`
 }
 
 // WorkerConfigExecutor updates the worker through the root-owned helper
 // installed by prepare-host.sh. The SSH client never receives an arbitrary
 // shell script or an operator-supplied path.
 type WorkerConfigExecutor struct{ SSH BackendSSHClient }
+
+func ValidReceiptKeyID(value string) bool {
+	if len(value) == 0 || len(value) > 64 {
+		return false
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}
 
 func NewWorkerConfigExecutor(ssh BackendSSHClient) *WorkerConfigExecutor {
 	return &WorkerConfigExecutor{SSH: ssh}
@@ -62,7 +78,7 @@ func (e *WorkerConfigExecutor) Execute(ctx context.Context, op *store.Operation)
 	if err := json.Unmarshal(op.Payload, &payload); err != nil {
 		return fmt.Errorf("worker config: invalid payload: %w", err)
 	}
-	if payload.AudioMixStrategy == "" && payload.AudioMixProfile == nil && payload.AssetDownloadConcurrency == nil && payload.PrefetchMaxConcurrent == nil && payload.CacheIdleTTLSeconds == nil && payload.FMP4StreamProfile == nil {
+	if payload.AudioMixStrategy == "" && payload.AudioMixProfile == nil && payload.AssetDownloadConcurrency == nil && payload.PrefetchMaxConcurrent == nil && payload.CacheIdleTTLSeconds == nil && payload.FMP4StreamProfile == nil && payload.MasterPlanReceiptPublicKey == "" && payload.MasterPlanReceiptKeyID == "" {
 		return errors.New("worker config: no supported settings requested")
 	}
 	command := "sudo -n /usr/local/sbin/velox-worker-set-config"
@@ -101,6 +117,14 @@ func (e *WorkerConfigExecutor) Execute(ctx context.Context, op *store.Operation)
 			return fmt.Errorf("worker config: invalid fmp4_stream_profile %d", *payload.FMP4StreamProfile)
 		}
 		command += fmt.Sprintf(" --fmp4-stream-profile %d", *payload.FMP4StreamProfile)
+	}
+	if payload.MasterPlanReceiptPublicKey != "" || payload.MasterPlanReceiptKeyID != "" {
+		publicKey, err := base64.StdEncoding.DecodeString(payload.MasterPlanReceiptPublicKey)
+		if err != nil || len(publicKey) != 32 || !ValidReceiptKeyID(payload.MasterPlanReceiptKeyID) {
+			return errors.New("worker config: valid Ed25519 receipt public key and key id are required together")
+		}
+		command += " --master-plan-receipt-public-key " + payload.MasterPlanReceiptPublicKey
+		command += " --master-plan-receipt-key-id " + payload.MasterPlanReceiptKeyID
 	}
 	if _, err := e.SSH.Run(ctx, op.WorkerID, command); err != nil {
 		return fmt.Errorf("worker config: apply helper: %w", err)

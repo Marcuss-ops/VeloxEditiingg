@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"errors"
 	"io"
 	"strings"
@@ -33,9 +34,11 @@ type MutationRequest struct {
 	// AssetDownloadConcurrency and PrefetchMaxConcurrent are bounded worker
 	// runtime knobs. They share the audited worker-config operation so an
 	// operator cannot bypass the root-owned helper over HTTP.
-	AssetDownloadConcurrency *int `json:"asset_download_concurrency"`
-	PrefetchMaxConcurrent    *int `json:"prefetch_max_concurrent"`
-	CacheIdleTTLSeconds      *int `json:"cache_idle_ttl_seconds"`
+	AssetDownloadConcurrency   *int   `json:"asset_download_concurrency"`
+	PrefetchMaxConcurrent      *int   `json:"prefetch_max_concurrent"`
+	CacheIdleTTLSeconds        *int   `json:"cache_idle_ttl_seconds"`
+	MasterPlanReceiptPublicKey string `json:"master_plan_receipt_public_key"`
+	MasterPlanReceiptKeyID     string `json:"master_plan_receipt_key_id"`
 }
 
 // validateAdminTargetDigest is the API boundary for worker updates. Reuse
@@ -69,6 +72,8 @@ func bindMutationRequest(c *gin.Context, kind string) (MutationRequest, error) {
 	req.Reason = strings.TrimSpace(req.Reason)
 	req.TargetDigest = strings.TrimSpace(req.TargetDigest)
 	req.AudioMixStrategy = strings.TrimSpace(req.AudioMixStrategy)
+	req.MasterPlanReceiptPublicKey = strings.TrimSpace(req.MasterPlanReceiptPublicKey)
+	req.MasterPlanReceiptKeyID = strings.TrimSpace(req.MasterPlanReceiptKeyID)
 	if req.Reason == "" {
 		req.Reason = "triggered via admin API"
 	}
@@ -78,6 +83,15 @@ func bindMutationRequest(c *gin.Context, kind string) (MutationRequest, error) {
 		}
 	}
 	if kind == fleet.OperationKindRestart {
+		if (req.MasterPlanReceiptPublicKey == "") != (req.MasterPlanReceiptKeyID == "") {
+			return MutationRequest{}, errors.New("master plan receipt public key and key id must be set together")
+		}
+		if req.MasterPlanReceiptPublicKey != "" {
+			key, err := base64.StdEncoding.DecodeString(req.MasterPlanReceiptPublicKey)
+			if err != nil || len(key) != 32 || !fleet.ValidReceiptKeyID(req.MasterPlanReceiptKeyID) {
+				return MutationRequest{}, errors.New("master plan receipt config requires a base64 Ed25519 public key and a safe key id")
+			}
+		}
 		if req.AudioMixStrategy != "" && req.AudioMixStrategy != "legacy" && req.AudioMixStrategy != "optimized" && req.AudioMixStrategy != "auto" {
 			return MutationRequest{}, errors.New("audio_mix_strategy must be legacy, optimized, or auto")
 		}
@@ -99,8 +113,8 @@ func bindMutationRequest(c *gin.Context, kind string) (MutationRequest, error) {
 		if req.AssetDownloadConcurrency != nil && req.PrefetchMaxConcurrent != nil && *req.PrefetchMaxConcurrent >= *req.AssetDownloadConcurrency {
 			return MutationRequest{}, errors.New("prefetch_max_concurrent must be less than asset_download_concurrency")
 		}
-		if req.AudioMixStrategy == "" && req.AudioMixProfile == nil && req.FMP4StreamProfile == nil && req.AssetDownloadConcurrency == nil && req.PrefetchMaxConcurrent == nil && req.CacheIdleTTLSeconds == nil {
-			return MutationRequest{}, errors.New("worker config requires audio_mix_strategy, audio_mix_profile, fmp4_stream_profile, asset_download_concurrency, prefetch_max_concurrent, or cache_idle_ttl_seconds")
+		if req.AudioMixStrategy == "" && req.AudioMixProfile == nil && req.FMP4StreamProfile == nil && req.AssetDownloadConcurrency == nil && req.PrefetchMaxConcurrent == nil && req.CacheIdleTTLSeconds == nil && req.MasterPlanReceiptPublicKey == "" {
+			return MutationRequest{}, errors.New("worker config requires an allowlisted setting")
 		}
 	}
 	return req, nil
