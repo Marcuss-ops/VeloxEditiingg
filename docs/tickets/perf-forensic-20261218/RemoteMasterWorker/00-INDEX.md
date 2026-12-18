@@ -1,7 +1,18 @@
 # Performance forensic — Master 51 / Worker 57
 
 Data: 2026-12-18  
-Stato: le immagini firmate v1.4.66 sono disponibili; il Worker 57 ha quel digest ma resta in `DRAINING` perché l'asset smoke configurato è `QUARANTINED` e il blob manca. Il Master 51 non è stato ancora aggiornato. CAS e ripristino fail-closed dei blob `READY` mancanti sono in v1.4.67; adozione Producer e asset quarantinati restano aperti.
+Stato aggiornato 2026-12-18: Master 51 e Worker 57 eseguono la release firmata
+v1.4.74 (`0abf8826`). Digest Master:
+`sha256:afba96e5ad75fbd0429a5964d63c7cb864ede4596a3adf50d368cce40805fc72`;
+digest Worker:
+`sha256:c1809bb2ae44e45f9352f2f9aaeaebdb89a946db84de9ec47835526548689158`.
+Il Master risponde `/health=200` e `/ready=200`. Il container Worker è healthy
+e il digest desired/running coincide, ma il worker resta `DRAINING` e non viene
+riattivato: la readiness Fleet è ancora `not_ready` e l'asset smoke
+`d40894f34839…` resta `QUARANTINED` senza blob. Il trust key dei receipt è
+stato configurato tramite FleetController dopo aver riallineato l'helper
+host-side supportato. Adozione Producer, ripristino dell'asset quarantinato,
+canary e cleanup degli asset cache ancora nella grace period restano aperti.
 
 ## Obiettivo
 
@@ -54,13 +65,16 @@ una lacuna misurabile.
 - Ogni cambiamento di schema è forward-only e deve avere migration test.
 - I test devono simulare timeout, riavvio e concorrenza; non basta aumentare TTL
   o aggiungere retry.
-- È stata eseguita una lettura SQLite in modalità read-only sul Master 51:
-  l'asset smoke `d40894f34839…` è `QUARANTINED`, il suo storage key non esiste
-  né sull'host né nel container, e la sorgente Drive conserva un file ID ma non
-  una riparazione automatica già disponibile. Il Worker 57 è stato aggiornato
-  alla release firmata v1.4.66 via FleetController; digest combacia, zero job,
-  stato ancora `DRAINING`. L'immagine Master v1.4.66 è firmata ma non installata.
-  Il deploy finale resta dopo la chiusura dei fix e la nuova certificazione.
+- La verifica read-only precedente sul Master 51 ha trovato lo storage key
+  mancante per l'asset smoke `d40894f34839…`; non è ancora stata verificata una
+  riparazione automatica dalla sorgente Drive. Il 2026-12-18 la v1.4.74 è stata
+  installata localmente sul Master e distribuita via FleetController al Worker.
+  Nessun job era attivo durante l'aggiornamento. Il Worker è healthy a livello
+  container, ma rimane escluso dal dispatch finché smoke/readiness non passano.
+- La cache Worker ha 1.348 entry esaminate, tutte con `last_used_at` entro la
+  grace period configurata di 24 ore; il cleaner ne ha rimosse zero e non ha
+  trovato lease o riferimenti futuri per quelle entry. Non sono state forzate
+  cancellazioni; la prossima eviction resta affidata alla policy automatica.
 - Producer 77 resta fuori da questo repository: il codice Master/Worker deve
   rimanere compatibile e il lavoro Producer è registrato come dipendenza esterna.
 - Prima di dichiarare il target 50 secondi serve benchmark end-to-end con tempi
