@@ -19,10 +19,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -398,6 +400,130 @@ func TestSubmitJobE2E_SuccessAndReplay(t *testing.T) {
 	}
 	if got := countRowsByJobID(t, db, "jobs", "job_id", wantJobID); got != 1 {
 		t.Fatalf("after 409 jobs = %d, want 1", got)
+	}
+}
+
+type discardedHTTPResponseWriter struct {
+	http.ResponseWriter
+	header http.Header
+}
+
+func (w discardedHTTPResponseWriter) Header() http.Header { return w.header }
+
+func (discardedHTTPResponseWriter) WriteHeader(int) {}
+
+func (discardedHTTPResponseWriter) Write(body []byte) (int, error) { return len(body), nil }
+
+// TestSubmitJobE2E_LostResponseAfterCommitRetriesSameJob models a producer
+// connection that receives no usable response after the Master has committed
+// the submission. The retry must resolve the existing forwarding and return
+// the same job ID without creating a second job, task, or delivery plan.
+func TestSubmitJobE2E_LostResponseAfterCommitRetriesSameJob(t *testing.T) {
+	h, db := newSubmitJobE2EStack(t)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	h.RegisterRoutes(router, adminAuthFake, m2mJobsAuthFake)
+
+	var discardFirstResponse atomic.Bool
+	var hijackFailed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/jobs" && discardFirstResponse.CompareAndSwap(false, true) {
+			router.ServeHTTP(discardedHTTPResponseWriter{ResponseWriter: w, header: make(http.Header)}, r)
+			// The handler has returned only after submitJobCore commits. Hijack
+			// and close without sending the buffered HTTP response to model the
+			// producer losing the connection at the commit/ack boundary.
+			hijacker, ok := w.(http.Hijacker)
+			if !ok {
+				hijackFailed.Store(true)
+				return
+			}
+			conn, _, hijackErr := hijacker.Hijack()
+			if hijackErr != nil {
+				hijackFailed.Store(true)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		router.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+
+	const idem = "e2e-lost-response-001"
+	body, err := json.Marshal(validSubmitJobBody(t, idem))
+	if err != nil {
+		t.Fatalf("marshal submit body: %v", err)
+	}
+	client := server.Client()
+	post := func() (*http.Response, []byte, error) {
+		t.Helper()
+		request, requestErr := http.NewRequest(http.MethodPost, server.URL+"/api/v1/jobs", bytes.NewReader(body))
+		if requestErr != nil {
+			t.Fatalf("create submit request: %v", requestErr)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer m2mJobsAuthFake-token")
+		response, requestErr := client.Do(request)
+		if requestErr != nil {
+			return nil, nil, requestErr
+		}
+		responseBody, readErr := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if readErr != nil {
+			t.Fatalf("read submit response: %v", readErr)
+		}
+		return response, responseBody, nil
+	}
+
+	// The first HTTP exchange is reset after the handler has committed, so the
+	// client cannot learn the remote job ID from the acknowledgement.
+	_, _, firstErr := post()
+	if firstErr == nil {
+		t.Fatal("first submit unexpectedly received an HTTP response after the connection reset")
+	}
+	if hijackFailed.Load() {
+		t.Fatalf("fault injection could not reset the first response connection: %v", firstErr)
+	}
+	wantJobID := expectedSubmitJobID(idem)
+	if got := countRowsByJobID(t, db, "jobs", "job_id", wantJobID); got != 1 {
+		t.Fatalf("after response loss jobs = %d, want committed job count 1 (client error=%v)", got, firstErr)
+	}
+
+	// Producer retry after the decode/connection failure converges on the
+	// durable identity and receives the original remote job.
+	retry, retryBody, retryErr := post()
+	if retryErr != nil {
+		t.Fatalf("retry after lost response failed: %v", retryErr)
+	}
+	defer retry.Body.Close()
+	if retry.StatusCode != http.StatusAccepted {
+		t.Fatalf("retry status = %d, want 202 body=%s", retry.StatusCode, retryBody)
+	}
+	var response map[string]interface{}
+	if err := json.Unmarshal(retryBody, &response); err != nil {
+		t.Fatalf("decode retry response: %v body=%s", err, retryBody)
+	}
+	if response["job_id"] != wantJobID || response["created"] != false {
+		t.Fatalf("retry response = %v, want existing job %q with created=false", response, wantJobID)
+	}
+	for _, table := range []struct{ name, column string }{
+		{name: "jobs", column: "job_id"},
+		{name: "tasks", column: "job_id"},
+		{name: "job_delivery_plans", column: "job_id"},
+	} {
+		if got := countRowsByJobID(t, db, table.name, table.column, wantJobID); got != 1 {
+			t.Errorf("after retry %s rows = %d, want exactly 1", table.name, got)
+		}
+	}
+	var forwardingCount int
+	if err := db.DB().QueryRow(
+		`SELECT COUNT(*) FROM creator_forwardings WHERE source_provider = ? AND source_job_id = ? AND target_executor_id = ?`,
+		ExternalAPISourceProvider, idem, JobSubmitTargetExecutorID,
+	).Scan(&forwardingCount); err != nil {
+		t.Fatalf("count forwardings after retry: %v", err)
+	}
+	if forwardingCount != 1 {
+		t.Fatalf("after retry forwardings = %d, want exactly 1", forwardingCount)
 	}
 }
 

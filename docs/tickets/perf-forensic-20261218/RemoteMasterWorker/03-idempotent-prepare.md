@@ -1,7 +1,7 @@
 # M51-03 — Idempotenza transazionale dei job remoti
 
 Priorità: P0 · Master 51  
-Stato: già implementato nel percorso Master locale; ticket chiuso dopo verifica dei vincoli e test. Producer 77 deve mantenere la stessa chiave stabile attraverso i retry.
+Stato: idempotenza transazionale e test del reset HTTP dopo commit verificati su Master locale. Producer 77 deve mantenere la stessa chiave stabile attraverso i retry.
 
 ## Problema da chiudere
 
@@ -33,9 +33,11 @@ payload hash è il vincolo di coerenza.
 
 - `go test ./internal/store -run 'TestInsertCreatorForwarding_ConcurrentRetriesConverge|TestAtomicForwardAndEnqueue' -count=1`
 - `go test ./internal/creatorflow -run TestPayloadHashIdempotency -count=1`
-- Transazione atomica e risposta idempotente coprono il retry post-commit; il
-  fault-injection HTTP che tronca la risposta di rete rimane da aggiungere se
-  l'adapter Producer richiede quel test a livello transport.
+- `go test ./internal/handlers/server/pipeline -run '^TestSubmitJobE2E_LostResponseAfterCommitRetriesSameJob$' -count=1`
+- Il test HTTP chiude la connessione dopo il commit ma prima della risposta;
+  il retry riceve il job originale e lascia una sola riga per forwarding, job,
+  task e delivery plan. `go test -count=1
+  ./internal/handlers/server/pipeline` passa.
 
 ## Rollout
 
