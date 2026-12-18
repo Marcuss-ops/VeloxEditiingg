@@ -32,10 +32,39 @@ func useSuccessfulFinalMediaProbe(t *testing.T) {
 	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
 		return publisher.MediaProbe{
 			HasVideo: true, HasAudio: true, VideoDurationSec: 1, AudioDurationSec: 1,
-			VideoFrameCount: 24, Width: 1920, Height: 1080, VideoFPSNum: 24, VideoFPSDen: 1,
+			VideoFrameCountExact: true, VideoTrackCount: 1, AudioTrackCount: 1,
+			VideoCodec: "h264", VideoProfile: "High", VideoLevel: 40, VideoPixelFormat: "yuv420p",
+			VideoTimeBaseNum: 1, VideoTimeBaseDen: 90000, VideoBFrames: 0,
+			VideoExtradataHash: contract.CanonicalVideoExtradataSHA256,
+			VideoFrameCount:    24, Width: 1920, Height: 1080, VideoFPSNum: 24, VideoFPSDen: 1,
+			AudioCodec: "aac",
 		}, nil
 	}
 	t.Cleanup(func() { probeMediaDetails = previousProbe })
+}
+
+func TestVerifyFinalVideoOutputRejectsWrongDecodedFrameCount(t *testing.T) {
+	previousProbe := probeMediaDetails
+	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
+		return publisher.MediaProbe{
+			HasVideo: true, HasAudio: true, VideoTrackCount: 1, AudioTrackCount: 1,
+			VideoFrameCount: 23, VideoFrameCountExact: true,
+			VideoDurationSec: 1, AudioDurationSec: 1, VideoCodec: "h264", VideoProfile: "High", VideoLevel: 40,
+			VideoPixelFormat: "yuv420p", VideoFPSNum: 24, VideoFPSDen: 1,
+			VideoTimeBaseNum: 1, VideoTimeBaseDen: 90000, Width: 1920, Height: 1080, AudioCodec: "aac",
+		}, nil
+	}
+	t.Cleanup(func() { probeMediaDetails = previousProbe })
+
+	plan := copyOnlyPlan(strings.Repeat("a", 64), strings.Repeat("b", 64), 100, 100)
+	profile, err := validateCopyOnlyProfile(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = verifyFinalVideoOutput(context.Background(), "unused-by-probe-stub", plan, profile, pipeline.RenderMetrics{Frames: 24})
+	if err == nil || !strings.Contains(err.Error(), "exact frame count mismatch") {
+		t.Fatalf("output verification error = %v, want exact decoded frame count rejection", err)
+	}
 }
 
 func TestDecodeCompiledPlanV2_RejectsLegacyNonV2Envelope(t *testing.T) {

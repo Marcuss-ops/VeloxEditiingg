@@ -31,30 +31,31 @@ const mediaProbeTimeout = 30 * time.Second
 // Unlike the old video-only probe, it inspects every stream so the report can
 // prove that the delivered artifact really contains audio as well as video.
 type MediaProbe struct {
-	VideoCodec         string
-	VideoCodecTag      string
-	VideoProfile       string
-	VideoLevel         int
-	VideoPixelFormat   string
-	VideoFPSNum        int
-	VideoFPSDen        int
-	VideoTimeBaseNum   int
-	VideoTimeBaseDen   int
-	VideoBFrames       int
-	VideoExtradataHash string
-	VideoFrameCount    int64
-	VideoDurationSec   float64
-	AudioCodec         string
-	AudioDurationSec   float64
-	DurationSec        float64
-	Width              int
-	Height             int
-	HasVideo           bool
-	HasAudio           bool
-	VideoTrackCount    int
-	AudioTrackCount    int
-	AudioSampleRateHz  int
-	AudioChannels      int
+	VideoCodec           string
+	VideoCodecTag        string
+	VideoProfile         string
+	VideoLevel           int
+	VideoPixelFormat     string
+	VideoFPSNum          int
+	VideoFPSDen          int
+	VideoTimeBaseNum     int
+	VideoTimeBaseDen     int
+	VideoBFrames         int
+	VideoExtradataHash   string
+	VideoFrameCount      int64
+	VideoFrameCountExact bool
+	VideoDurationSec     float64
+	AudioCodec           string
+	AudioDurationSec     float64
+	DurationSec          float64
+	Width                int
+	Height               int
+	HasVideo             bool
+	HasAudio             bool
+	VideoTrackCount      int
+	AudioTrackCount      int
+	AudioSampleRateHz    int
+	AudioChannels        int
 }
 
 type ffprobeDocument struct {
@@ -170,6 +171,7 @@ func parseFfprobeDetails(b []byte) (MediaProbe, error) {
 				probe.VideoBFrames = stream.HasBFrames
 				probe.VideoExtradataHash = stream.ExtradataHash
 				probe.VideoFrameCount, _ = strconv.ParseInt(stream.NBReadFrames, 10, 64)
+				probe.VideoFrameCountExact = probe.VideoFrameCount > 0
 				if probe.VideoFrameCount <= 0 {
 					probe.VideoFrameCount, _ = strconv.ParseInt(stream.NBFrames, 10, 64)
 				}

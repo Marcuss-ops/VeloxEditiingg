@@ -300,8 +300,18 @@ func TestProbeMediaDetails_ParsesVideoAndAudio(t *testing.T) {
 	if probe.VideoCodec != "h264" || probe.AudioCodec != "aac" || probe.AudioSampleRateHz != 48000 || probe.AudioChannels != 2 || probe.Width != 1920 || probe.Height != 1080 || probe.DurationSec != 5 {
 		t.Fatalf("probe = %+v", probe)
 	}
-	if probe.VideoFrameCount != 120 || probe.VideoDurationSec != 5 || probe.AudioDurationSec != 5.02 || probe.VideoFPSNum != 24 || probe.VideoFPSDen != 1 {
+	if probe.VideoFrameCount != 120 || !probe.VideoFrameCountExact || probe.VideoDurationSec != 5 || probe.AudioDurationSec != 5.02 || probe.VideoFPSNum != 24 || probe.VideoFPSDen != 1 {
 		t.Fatalf("media facts = %+v", probe)
+	}
+}
+
+func TestParseFfprobeDetails_DoesNotTreatEstimatedFrameCountAsExact(t *testing.T) {
+	probe, err := parseFfprobeDetails([]byte(`{"streams":[{"codec_type":"video","codec_name":"h264","nb_frames":"120"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probe.VideoFrameCount != 120 || probe.VideoFrameCountExact {
+		t.Fatalf("estimated frame count was marked exact: %+v", probe)
 	}
 }
 

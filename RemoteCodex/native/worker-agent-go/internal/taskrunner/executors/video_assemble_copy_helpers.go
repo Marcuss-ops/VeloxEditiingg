@@ -8,18 +8,82 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"velox-shared/contract"
 	"velox-shared/iopool"
 	"velox-worker-agent/internal/executor"
 	"velox-worker-agent/internal/publisher"
 	"velox-worker-agent/pkg/storage"
+	"velox-worker-agent/pkg/video/pipeline"
 )
 
 var probeMediaDetails = publisher.ProbeMediaDetails
+
+func verifyFinalVideoOutput(ctx context.Context, path string, plan *contract.CompiledRenderPlanV2, profile contract.CanonicalVideoProfileV1, metrics pipeline.RenderMetrics) (*executor.ArtifactMediaMetadata, error) {
+	started := time.Now()
+	probe, err := probeMediaDetails(ctx, path)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("independent output ffprobe failed: %w", err)
+	}
+	frameCount, ok := expectedOutputFrameCount(plan.DurationUS, plan.Output.FPSNum, plan.Output.FPSDen)
+	if !ok {
+		return nil, errors.New("output validation cannot determine expected frame count")
+	}
+	if !probe.HasVideo || !probe.HasAudio || probe.VideoTrackCount != 1 || probe.AudioTrackCount != 1 {
+		return nil, fmt.Errorf("output validation expected one video and one audio stream, got video=%t/%d audio=%t/%d", probe.HasVideo, probe.VideoTrackCount, probe.HasAudio, probe.AudioTrackCount)
+	}
+	if !probe.VideoFrameCountExact || probe.VideoFrameCount != frameCount {
+		return nil, fmt.Errorf("output validation exact frame count mismatch: expected=%d observed=%d exact=%t", frameCount, probe.VideoFrameCount, probe.VideoFrameCountExact)
+	}
+	if metrics.Frames > 0 && metrics.Frames != frameCount {
+		return nil, fmt.Errorf("output validation native frame count mismatch: expected=%d observed=%d", frameCount, metrics.Frames)
+	}
+	level, levelErr := strconv.Atoi(strings.ReplaceAll(profile.CodecLevel, ".", ""))
+	if levelErr != nil || !strings.EqualFold(probe.VideoCodec, profile.Codec) || !strings.EqualFold(probe.VideoProfile, profile.CodecProfile) || probe.VideoLevel != level ||
+		probe.Width != profile.Width || probe.Height != profile.Height || probe.VideoPixelFormat != profile.PixelFormat ||
+		probe.VideoFPSNum != profile.FPSNum || probe.VideoFPSDen != profile.FPSDen || probe.VideoTimeBaseNum != profile.TimeBaseNum || probe.VideoTimeBaseDen != profile.TimeBaseDen || probe.VideoBFrames != profile.BFrames {
+		return nil, fmt.Errorf("output validation stream profile mismatch: codec=%s profile=%s level=%d size=%dx%d pix_fmt=%s fps=%d/%d time_base=%d/%d b_frames=%d", probe.VideoCodec, probe.VideoProfile, probe.VideoLevel, probe.Width, probe.Height, probe.VideoPixelFormat, probe.VideoFPSNum, probe.VideoFPSDen, probe.VideoTimeBaseNum, probe.VideoTimeBaseDen, probe.VideoBFrames)
+	}
+	if !strings.EqualFold(probe.AudioCodec, plan.FinalAudio.Codec) {
+		return nil, fmt.Errorf("output validation audio codec mismatch: expected=%s observed=%s", plan.FinalAudio.Codec, probe.AudioCodec)
+	}
+	frameDuration := float64(profile.FPSDen) / float64(profile.FPSNum)
+	if math.Abs(probe.VideoDurationSec-float64(plan.DurationUS)/1_000_000) > frameDuration+0.001 || math.Abs(probe.AudioDurationSec-float64(plan.DurationUS)/1_000_000) > 0.050+frameDuration {
+		return nil, fmt.Errorf("output validation duration mismatch: expected=%.6f video=%.6f audio=%.6f", float64(plan.DurationUS)/1_000_000, probe.VideoDurationSec, probe.AudioDurationSec)
+	}
+	return &executor.ArtifactMediaMetadata{
+		VideoDurationUS: int64(math.Round(probe.VideoDurationSec * 1_000_000)),
+		AudioDurationUS: int64(math.Round(probe.AudioDurationSec * 1_000_000)),
+		FrameCount:      probe.VideoFrameCount, Width: probe.Width, Height: probe.Height,
+		FPS: float64(probe.VideoFPSNum) / float64(probe.VideoFPSDen), FPSNum: probe.VideoFPSNum, FPSDen: probe.VideoFPSDen,
+		Probe: "ffprobe", ProbeStatus: "VERIFIED_OUTPUT", OutputValidationMS: time.Since(started).Milliseconds(),
+	}, nil
+}
+
+func expectedOutputFrameCount(durationUS int64, fpsNum, fpsDen int) (int64, bool) {
+	if durationUS <= 0 || fpsNum <= 0 || fpsDen <= 0 {
+		return 0, false
+	}
+	numerator := new(big.Int).Mul(big.NewInt(durationUS), big.NewInt(int64(fpsNum)))
+	denominator := new(big.Int).Mul(big.NewInt(int64(fpsDen)), big.NewInt(1_000_000))
+	count, remainder := new(big.Int).QuoRem(numerator, denominator, new(big.Int))
+	if remainder.Sign() > 0 {
+		count.Add(count, big.NewInt(1))
+	}
+	if !count.IsInt64() {
+		return 0, false
+	}
+	return count.Int64(), true
+}
 
 func storageResolverFromExecutionContext(execCtx executor.ExecutionContext) *storage.Resolver {
 	if provider, ok := execCtx.(interface{ StorageResolver() *storage.Resolver }); ok && provider != nil {
@@ -102,6 +166,11 @@ func artifactFromFile(ctx context.Context, kind, path string, fallback *executor
 	ref := executor.ArtifactRef{Type: kind, Hash: hex.EncodeToString(hash.Sum(nil)), URI: path, SizeBytes: info.Size()}
 	if kind == "video/mp4" || kind == "final_video" {
 		if fallback != nil {
+			if fallback.ProbeStatus == "VERIFIED_OUTPUT" {
+				metadata := *fallback
+				ref.MediaMetadata = &metadata
+				return ref, nil
+			}
 			// The native muxer and the validated output contract already certify
 			// the facts needed for artifact registration. Do not block declaration
 			// or upload on a second full-file ffprobe pass.

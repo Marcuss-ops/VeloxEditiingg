@@ -328,6 +328,7 @@ type ArtifactMediaMetadata struct {
 	OverlaySegmentsApplied int64   `json:"overlay_segments_applied"`
 	Probe                  string  `json:"probe"`
 	ProbeStatus            string  `json:"probe_status,omitempty"`
+	OutputValidationMS     int64   `json:"output_validation_ms,omitempty"`
 }
 
 // ── Executor ──────────────────────────────────────────────────────────────────

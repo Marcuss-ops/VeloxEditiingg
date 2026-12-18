@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,17 +163,11 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 			return fail("FMP4_OUTPUT_INVALID", err)
 		}
 	}
-	durationUS := plan.DurationUS
-	if metrics.DurationSec > 0 {
-		durationUS = int64(math.Round(metrics.DurationSec * 1_000_000))
+	verifiedMetadata, err := verifyFinalVideoOutput(ctx, outputPath, plan, profile, metrics)
+	if err != nil {
+		return fail("OUTPUT_VALIDATION_FAILED", err)
 	}
-	nativeMetadata := &executor.ArtifactMediaMetadata{
-		VideoDurationUS: durationUS, AudioDurationUS: durationUS,
-		FrameCount: metrics.Frames, Width: profile.Width, Height: profile.Height,
-		FPS:    float64(profile.FPSNum) / float64(profile.FPSDen),
-		FPSNum: profile.FPSNum, FPSDen: profile.FPSDen, Probe: "native_muxer",
-	}
-	artifact, err := artifactFromFile(ctx, "video/mp4", outputPath, nativeMetadata)
+	artifact, err := artifactFromFile(ctx, "video/mp4", outputPath, verifiedMetadata)
 	if err != nil {
 		return fail("FINAL_OUTPUT_INVALID", err)
 	}
