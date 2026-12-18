@@ -166,17 +166,13 @@ func artifactFromFile(ctx context.Context, kind, path string, fallback *executor
 	ref := executor.ArtifactRef{Type: kind, Hash: hex.EncodeToString(hash.Sum(nil)), URI: path, SizeBytes: info.Size()}
 	if kind == "video/mp4" || kind == "final_video" {
 		if fallback != nil {
-			if fallback.ProbeStatus == "VERIFIED_OUTPUT" {
-				metadata := *fallback
-				ref.MediaMetadata = &metadata
-				return ref, nil
+			if fallback.Probe != "ffprobe" || fallback.ProbeStatus != "VERIFIED_OUTPUT" {
+				return executor.ArtifactRef{}, errors.New("final video artifact metadata is not independently verified")
 			}
-			// The native muxer and the validated output contract already certify
-			// the facts needed for artifact registration. Do not block declaration
-			// or upload on a second full-file ffprobe pass.
+			// verifyFinalVideoOutput has already probed this exact file and checked
+			// it against the plan. Reuse that evidence instead of paying for a
+			// second full-file probe during artifact registration.
 			metadata := *fallback
-			metadata.Probe = "native_muxer"
-			metadata.ProbeStatus = "PROBE_SKIPPED_MUXER_CERTIFIED"
 			ref.MediaMetadata = &metadata
 			return ref, nil
 		}

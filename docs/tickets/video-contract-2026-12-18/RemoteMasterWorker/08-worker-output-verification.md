@@ -1,18 +1,20 @@
 # VC-08 — Verificare l'output prima di dichiarare ASSEMBLED
 
 Priorità: P0 · Worker 57 + Master 51  
-Stato: il fast packet-copy path richiede ora un probe indipendente con frame
+Stato: il fast packet-copy path richiede un probe indipendente con frame
 decodificati, confronto al piano, verifica tracce/profilo/durata e registra
-`VERIFIED_OUTPUT` con il tempo di probe. Restano rollout, benchmark e test di
-recovery end-to-end.
+`VERIFIED_OUTPUT` con il tempo di probe. La registrazione dell'artefatto ora
+rifiuta metadata muxer non verificati e riusa soltanto l'evidenza `ffprobe`
+prodotta dal gate. Restano rollout, benchmark e test di recovery end-to-end.
 
 ## Evidenza
 
-`artifactFromFile` calcola SHA-256 e size. Se il caller passa metadata nativi,
-salta il probe indipendente; il fast assembler può quindi consegnare sulla base
-dei contatori del muxer senza contare i frame decodificabili dal file finale.
-Il publisher ha già un probe ffprobe con `-count_frames`; va usato nel gate
-finale, non solo come enrichment opzionale.
+Il fast assembler chiama `verifyFinalVideoOutput` prima di `artifactFromFile`:
+il primo esegue il probe indipendente e confronta i frame decodificati e il
+profilo col piano. Il helper di registrazione riusa questo risultato per non
+eseguire un secondo probe completo. È stato chiuso anche il bypass difensivo:
+metadata del muxer senza `Probe=ffprobe` e `ProbeStatus=VERIFIED_OUTPUT` vengono
+rifiutati, così un nuovo caller non può trasformarli in prova dell'output.
 
 ## Implementazione
 
@@ -32,6 +34,8 @@ finale, non solo come enrichment opzionale.
 ## Verifica e accettazione
 
 - FFmpeg exit 0 con output troncato/corrotto o tracce mancanti non è accettato.
+- Metadata muxer senza esito indipendente non può saltare il probe; metadata
+  verificati possono essere riusati senza un secondo probe.
 - Frame count/durata/codec diversi dal piano rifiutati.
 - Output valido passa a `ASSEMBLED`; Worker libera slot solo dopo output
   persistito e verificato.

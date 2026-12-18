@@ -46,9 +46,10 @@ Il flusso resta Producer 77 → Master 51 → Worker 57 → Google Drive. Il Pro
   segmenti.
 - `POST /api/v1/jobs/validate` non crea job o task, ma il dry run attuale non
   verifica ancora il bundle completo certificati/capability/GOP/receipt.
-- Il fast assembler registra SHA-256 e dimensione dell'output, ma può saltare
-  il probe indipendente quando riceve metadata del muxer nativo. Va chiuso il
-  controllo end-to-end con frame, durata, tracce e stream effettivi.
+- Il fast assembler esegue il probe indipendente e confronta l'output col
+  piano prima della registrazione. Il helper rifiuta metadata muxer non
+  verificati e riusa il risultato `ffprobe` senza ripetere il probe. Restano
+  benchmark e prove di recovery/deploy dal vivo.
 - Il receipt Ed25519 V1 è integrato in Master e Worker. La chiave privata è
   stata provisionata nel volume locale del Master e il relativo digest pubblico
   è stato registrato; la chiave pubblica non è ancora installata sul Worker 57

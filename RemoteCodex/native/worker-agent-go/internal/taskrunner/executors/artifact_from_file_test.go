@@ -103,11 +103,10 @@ func TestArtifactFromFile_MissingFileFails(t *testing.T) {
 	}
 }
 
-func TestArtifactFromFile_NativeMuxerFactsSkipOptionalProbe(t *testing.T) {
+func TestArtifactFromFile_UnverifiedMuxerFactsCannotSkipProbe(t *testing.T) {
 	previousProbe := probeMediaDetails
 	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
-		t.Fatal("native muxer facts should avoid the external ffprobe pass")
-		return publisher.MediaProbe{}, nil
+		return publisher.MediaProbe{}, errors.New("ffprobe unavailable")
 	}
 	t.Cleanup(func() { probeMediaDetails = previousProbe })
 
@@ -120,14 +119,37 @@ func TestArtifactFromFile_NativeMuxerFactsSkipOptionalProbe(t *testing.T) {
 		VideoDurationUS: 5_000_000, AudioDurationUS: 5_000_000,
 		FrameCount: 120, Width: 1920, Height: 1080, FPS: 24, FPSNum: 24, FPSDen: 1,
 	}
-	got, err := artifactFromFile(context.Background(), "video/mp4", path, fallback)
+	if _, err := artifactFromFile(context.Background(), "video/mp4", path, fallback); err == nil {
+		t.Fatal("unverified native muxer metadata bypassed the independent output probe")
+	}
+}
+
+func TestArtifactFromFile_ReusesIndependentlyVerifiedOutput(t *testing.T) {
+	previousProbe := probeMediaDetails
+	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
+		t.Fatal("verified output should not be probed a second time")
+		return publisher.MediaProbe{}, nil
+	}
+	t.Cleanup(func() { probeMediaDetails = previousProbe })
+
+	path := filepath.Join(t.TempDir(), "out.mp4")
+	content := []byte("verified-output")
+	if err := os.WriteFile(path, content, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	verified := &executor.ArtifactMediaMetadata{
+		VideoDurationUS: 5_000_000, AudioDurationUS: 5_000_000,
+		FrameCount: 120, Width: 1920, Height: 1080, FPS: 24, FPSNum: 24, FPSDen: 1,
+		Probe: "ffprobe", ProbeStatus: "VERIFIED_OUTPUT",
+	}
+	got, err := artifactFromFile(context.Background(), "video/mp4", path, verified)
 	if err != nil {
-		t.Fatalf("native muxer metadata failed artifact: %v", err)
+		t.Fatalf("verified output metadata failed artifact: %v", err)
 	}
 	if got.Hash != func() string { sum := sha256.Sum256(content); return hex.EncodeToString(sum[:]) }() {
-		t.Fatalf("artifact hash = %q, want hash of muxer output", got.Hash)
+		t.Fatalf("artifact hash = %q, want hash of verified output", got.Hash)
 	}
-	if got.MediaMetadata == nil || got.MediaMetadata.Probe != "native_muxer" || got.MediaMetadata.ProbeStatus != "PROBE_SKIPPED_MUXER_CERTIFIED" || got.MediaMetadata.FrameCount != 120 {
-		t.Fatalf("metadata = %+v, want native muxer facts with probe skipped", got.MediaMetadata)
+	if got.MediaMetadata == nil || got.MediaMetadata.Probe != "ffprobe" || got.MediaMetadata.ProbeStatus != "VERIFIED_OUTPUT" || got.MediaMetadata.FrameCount != 120 {
+		t.Fatalf("metadata = %+v, want original independent probe facts", got.MediaMetadata)
 	}
 }
