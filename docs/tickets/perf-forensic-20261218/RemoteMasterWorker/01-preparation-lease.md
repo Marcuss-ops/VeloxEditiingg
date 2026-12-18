@@ -22,13 +22,16 @@ Non viene introdotto un secondo lock di job.
 1. Il rinnovo legge il runtime del task per identità completa
    (attempt/lease/worker); per `prefetching`, `waiting_runtime_assets` e
    `verifying_assets` applica 120 s senza progresso e 60 min assoluti.
-2. Alla scadenza, il Master converte atomicamente task e attempt in FAILED con
-   `PREPARATION_NO_PROGRESS` o `PREPARATION_MAX_DURATION`; assembly e publishing
+2. Alla scadenza, il Master rifiuta il rinnovo e accoda `cancel_job` con
+   `PREPARATION_NO_PROGRESS` o `PREPARATION_MAX_DURATION`; il risultato di
+   cancellazione attraversa la normale transazione d'ingestione, così retry e
+   stato del parent Job restano coerenti. Se il worker non risponde, il lease
+   non rinnovato viene gestito dal reconciler esistente. Assembly e publishing
    non sono soggetti a questi limiti.
 3. I checkpoint asset esistenti persistono byte, hash e lease generation; il
    worker aggiorna il timestamp di progresso durante il trasferimento. La
    deadline assoluta non si sposta con il progresso.
-4. Alla scadenza, interrompere/revocare l'esecutore e recuperare solo asset
+4. Alla scadenza, richiedere la cancellazione del job e recuperare solo asset
    mancanti o non verificati, riusando quelli già nel CAS.
 5. Rendere ogni commit finale fenced: un lease vecchio non può aggiornare job,
    asset o stato runtime.

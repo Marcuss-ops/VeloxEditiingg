@@ -24,8 +24,9 @@
   attempt, worker, and lease identity. Asset preparation phases expire after
   120 seconds without progress or 60 minutes absolute; active download
   progress keeps a slow transfer alive. Assembly and publishing are excluded.
-- Expiry atomically closes the task and attempt with a specific failure code.
-  This initial enforcement has focused unit coverage; the deliberately slowed
+- Expiry refuses renewal and queues `cancel_job`; normal result ingestion owns
+  Task/Attempt/parent state convergence, and the existing reconciler handles a
+  worker that cannot acknowledge cancellation. This initial enforcement has focused unit coverage; the deliberately slowed
   2 GB transfer and resume-from-checkpoint integration scenarios remain rollout
   requirements.
 

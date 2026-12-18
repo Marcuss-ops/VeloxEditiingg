@@ -146,11 +146,17 @@ func (h *Handler) handleTaskRenewal(workerID string, tr *pb.TaskLeaseRenewal, se
 			}
 			lastProgressAt, _ := time.Parse(time.RFC3339Nano, runtime.LastProgressAt)
 			if code, expired := preparationLeaseFailure(time.Now().UTC(), startedAt, lastProgressAt, runtime.ProgressPhase); expired {
-				if err := h.taskRepo.TransitionTaskToTerminalAtomic(ctx, taskID, workerID, leaseID, taskgraph.StatusFailed, taskattempts.AttemptStatusFailed, code, "preparation lease exceeded its progress or absolute-duration limit"); err != nil {
-					logGRPCf(ctx, logging.LevelError, logging.CodeGRPCLeaseRenewalFailed, "[GRPC] TaskLeaseRenewal expiry transition failed for task %s: %v", taskID, err)
-				} else {
-					logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCLeaseRenewalRefused, "[GRPC] TaskLeaseRenewal expired task %s: %s", taskID, code)
+				logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCLeaseRenewalRefused, "[GRPC] TaskLeaseRenewal expired task %s: %s", taskID, code)
+				if h.cmdMgr == nil {
+					logGRPCf(ctx, logging.LevelError, logging.CodeGRPCLeaseRenewalFailed, "[GRPC] cannot cancel expired preparation job %s: command manager is not configured", t.JobID)
+				} else if _, cancelErr := h.cmdMgr.PushCommandWithError(workerID, "cancel_job", map[string]interface{}{"job_id": t.JobID, "reason": code}); cancelErr != nil {
+					logGRPCf(ctx, logging.LevelError, logging.CodeGRPCLeaseRenewalFailed, "[GRPC] failed to cancel expired preparation job %s on worker %s: %v", t.JobID, workerID, cancelErr)
 				}
+				// Do not close the Task/Attempt here. The worker's cancellation
+				// result must pass through the normal ingestion transaction so
+				// retry policy and parent Job state converge together. If the
+				// Worker is unreachable, the unrenewed lease is handled by the
+				// existing stale-attempt reconciler.
 				return
 			}
 		}
