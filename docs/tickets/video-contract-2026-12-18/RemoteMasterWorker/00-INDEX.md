@@ -38,6 +38,9 @@ Il flusso resta Producer 77 → Master 51 → Worker 57 → Google Drive. Il Pro
 - `GET /api/v1/jobs/capabilities` espone protocollo v2 e un inventario
   strutturato dallo snapshot vivo; il certifier è incluso soltanto quando il
   worker, la sessione e l'executor sono effettivamente pronti.
+- Nei handler Master configurati, un registry Worker mancante ora rifiuta i
+  piani video con `VIDEO_SOURCE_CERTIFICATION_UNAVAILABLE`; l'assenza di una
+  dipendenza di bootstrap non salta più il controllo della certificazione.
 - Il piano V2 è canonicalizzato, hashato e validato. Mantiene i campi temporali
   legacy e accetta in aggiunta `source_start_frame` + `source_frame_count`,
   vincolati al certificato CFR e ai microsecondi corrispondenti. L'adozione del

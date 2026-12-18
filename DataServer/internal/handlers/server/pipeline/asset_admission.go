@@ -100,6 +100,12 @@ func (h *Handlers) assetAdmissionEnvelope(ctx context.Context, req SubmitJobRequ
 		// handler fixtures usable, while a configured service fails closed when
 		// either the certifier capability or the persistent registry is absent.
 		if h == nil || h.workerRegistry == nil {
+			if h != nil && h.cfg != nil {
+				return http.StatusServiceUnavailable, gin.H{
+					"ok": false, "error_code": "VIDEO_SOURCE_CERTIFICATION_UNAVAILABLE",
+					"asset_id": asset.AssetID, "retryable": true,
+				}, true
+			}
 			continue
 		}
 		certifierAvailable := false

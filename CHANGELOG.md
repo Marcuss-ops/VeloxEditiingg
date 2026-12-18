@@ -1,5 +1,13 @@
 ## [Unreleased] - 2026-12-18
 
+### Fixed — fail closed when video certification registry is not wired
+
+- Configured Master handlers now reject video plans with a retryable
+  `VIDEO_SOURCE_CERTIFICATION_UNAVAILABLE` response when the live Worker
+  registry is missing. Test-only handlers without production configuration
+  retain their isolated fixture behavior. A missing bootstrap dependency can
+  no longer bypass certificate and capability admission.
+
 ### Changed — make preparation lease limits configurable
 
 - Master preparation now reads `VELOX_PREPARATION_NO_PROGRESS_TIMEOUT`
