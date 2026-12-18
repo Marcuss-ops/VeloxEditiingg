@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	voiceoverassets "velox-server/internal/assets"
+	"velox-server/internal/config"
 	"velox-shared/contract"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +24,22 @@ func (readyAssetAdmission) AdmissionPreflight(_ context.Context, requirements []
 		items = append(items, voiceoverassets.AssetAdmissionItem{AssetID: req.AssetID, State: "READY_LOCAL"})
 	}
 	return &voiceoverassets.AssetAdmissionReport{Items: items}, nil
+}
+
+func TestConfiguredVideoPreflightRequiresWorkerRegistry(t *testing.T) {
+	planJSON, planSHA := validProducerOwnedFMP4Plan(t)
+	plan, err := contract.DecodeCompiledRenderPlanV2Payload(map[string]interface{}{
+		contract.PayloadKeyCompiledRenderPlanJSON: planJSON,
+		contract.PayloadKeyCompiledRenderPlanSHA:  planSHA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Handlers{cfg: &config.Config{}}).WithAssetAdmissionChecker(readyAssetAdmission{})
+	status, body, stop := h.assetAdmissionEnvelope(context.Background(), SubmitJobRequest{}, plan, intakeIdentity{DryRun: true})
+	if !stop || status != http.StatusServiceUnavailable || body["error_code"] != "VIDEO_SOURCE_CERTIFICATION_UNAVAILABLE" {
+		t.Fatalf("assetAdmissionEnvelope = (%d, %v, %v), want 503 VIDEO_SOURCE_CERTIFICATION_UNAVAILABLE", status, body, stop)
+	}
 }
 
 type durationAssetAdmission struct{ durationUS map[string]int64 }
