@@ -12,6 +12,25 @@ import (
 	"velox-shared/controltransport"
 )
 
+const capabilityDiscoverySchemaVersion = 2
+
+type capabilityWorkerInfo struct {
+	WorkerID                 string    `json:"worker_id"`
+	WorkerName               string    `json:"worker_name,omitempty"`
+	SoftwareVersion          string    `json:"software_version,omitempty"`
+	ProtocolVersion          string    `json:"protocol_version,omitempty"`
+	LastHeartbeat            time.Time `json:"last_heartbeat"`
+	HeartbeatExpiry          time.Time `json:"heartbeat_expires_at"`
+	CertificateSchemaVersion int       `json:"certificate_schema_version,omitempty"`
+	Formats                  []string  `json:"formats,omitempty"`
+}
+
+type capabilityStatus struct {
+	Name    string                 `json:"name"`
+	Status  string                 `json:"status"`
+	Workers []capabilityWorkerInfo `json:"workers"`
+}
+
 // FinalJobOverlayProjectionCapability is the M2M contract consumed by the
 // Producer before it sends a base-only PREPARE and appends overlays at FINALIZE.
 const FinalJobOverlayProjectionCapability = "overlay_projection_finalize"
@@ -28,12 +47,18 @@ func (h *Handlers) Capabilities() gin.HandlerFunc {
 		certificationAvailable := false
 		overlayProjectionAvailable := false
 		overlayProjectionWired := h.finalJobOverlayProjectionWired()
+		certificationWorkers := make([]capabilityWorkerInfo, 0)
+		assemblyWorkers := make([]capabilityWorkerInfo, 0)
 		for _, worker := range h.workerRegistry.ListLiveCapabilitySnapshot(time.Now().UTC()) {
 			if hasVideoSourceCertification(worker) {
 				certificationAvailable = true
+				certificationWorkers = append(certificationWorkers, capabilityWorker(worker, true))
 			}
 			if overlayProjectionWired && hasFinalJobOverlayProjectionWorker(worker) {
 				overlayProjectionAvailable = true
+			}
+			if hasFinalJobOverlayProjectionWorker(worker) {
+				assemblyWorkers = append(assemblyWorkers, capabilityWorker(worker, false))
 			}
 		}
 		capabilities := []string{}
@@ -43,8 +68,36 @@ func (h *Handlers) Capabilities() gin.HandlerFunc {
 		if overlayProjectionAvailable {
 			capabilities = append(capabilities, FinalJobOverlayProjectionCapability)
 		}
-		c.JSON(http.StatusOK, gin.H{"capabilities": capabilities})
+		c.JSON(http.StatusOK, gin.H{
+			"protocol_version": capabilityDiscoverySchemaVersion,
+			"capabilities":     capabilities,
+			"capability_inventory": []capabilityStatus{
+				{Name: controltransport.CapabilityVideoSourceCertificationV1, Status: readyOrUnavailable(len(certificationWorkers)), Workers: certificationWorkers},
+				{Name: contract.VideoAssemblyCopyExecutorID, Status: readyOrUnavailable(len(assemblyWorkers)), Workers: assemblyWorkers},
+			},
+		})
 	}
+}
+
+func readyOrUnavailable(count int) string {
+	if count > 0 {
+		return "ready"
+	}
+	return "unavailable"
+}
+
+func capabilityWorker(worker workers.Worker, certification bool) capabilityWorkerInfo {
+	lastHeartbeat, _ := time.Parse(time.RFC3339Nano, strings.TrimSpace(worker.LastHB))
+	info := capabilityWorkerInfo{
+		WorkerID: string(worker.WorkerID), WorkerName: worker.WorkerName,
+		SoftwareVersion: worker.CodeVersion, ProtocolVersion: worker.ProtocolVersion,
+		LastHeartbeat: lastHeartbeat.UTC(), HeartbeatExpiry: lastHeartbeat.Add(workers.ConnectionStaleThreshold).UTC(),
+		Formats: []string{"mp4", "h264"},
+	}
+	if certification {
+		info.CertificateSchemaVersion = 1
+	}
+	return info
 }
 
 func (h *Handlers) finalJobOverlayProjectionWired() bool {

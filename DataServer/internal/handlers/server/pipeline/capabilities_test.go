@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"testing"
+	"time"
 
 	"velox-server/internal/workers"
 	"velox-shared/controltransport"
@@ -24,6 +25,27 @@ func TestHasVideoSourceCertificationRequiresConnectedWorkerAndExecutor(t *testin
 	worker.ExecutorCapabilities = controltransport.EmptyExecutorRegistry()
 	if hasVideoSourceCertification(worker) {
 		t.Fatal("worker without source certification executor advertised source certification")
+	}
+}
+
+func TestCapabilityWorkerPublishesHeartbeatExpiryAndCertificationSchema(t *testing.T) {
+	lastHB := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	worker := workers.Worker{
+		WorkerID: "host_57_129_132_133", WorkerName: "velox-worker-01", CodeVersion: "1.4.70",
+		ProtocolVersion: "v3", LastHB: lastHB.Format(time.RFC3339Nano),
+	}
+	got := capabilityWorker(worker, true)
+	if got.WorkerID != string(worker.WorkerID) || got.WorkerName != worker.WorkerName || got.SoftwareVersion != worker.CodeVersion || got.ProtocolVersion != "v3" {
+		t.Fatalf("worker identity/version projection = %+v", got)
+	}
+	if !got.LastHeartbeat.Equal(lastHB) || !got.HeartbeatExpiry.Equal(lastHB.Add(workers.ConnectionStaleThreshold)) {
+		t.Fatalf("heartbeat projection = last:%s expiry:%s", got.LastHeartbeat, got.HeartbeatExpiry)
+	}
+	if got.CertificateSchemaVersion != 1 {
+		t.Fatalf("certificate schema version = %d, want 1", got.CertificateSchemaVersion)
+	}
+	if readyOrUnavailable(0) != "unavailable" || readyOrUnavailable(1) != "ready" {
+		t.Fatal("capability readiness projection must fail closed when no live worker is present")
 	}
 }
 
