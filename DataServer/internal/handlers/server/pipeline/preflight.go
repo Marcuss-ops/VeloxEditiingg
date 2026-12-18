@@ -23,41 +23,28 @@ func (h *Handlers) ValidateJob() gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error_code": "INVALID_JSON", "error": err.Error()})
 			return
 		}
-		if vErr, bad := ValidateIdempotencyKey(req.IdempotencyKey); bad {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": vErr.Code, "details": gin.H{"path": "idempotency_key", "reason": vErr.Reason}})
-			return
+		out := h.submitJobCore(c.Request.Context(), req, intakeIdentity{
+			ClientID:     ClientIDFromContext(c),
+			IntakeSource: intakeSurfaceAPIv1Jobs,
+			Quota:        KeyFromContext(c),
+			DryRun:       true,
+		})
+		if out.Status != http.StatusOK && out.Body != nil && out.Body["error"] == "invalid_v2_plan" {
+			// Preserve the established validate endpoint code while sourcing its
+			// decision from the same compiled-plan validator as submit.
+			out.Body["error_code"] = "INVALID_COMPILED_PLAN"
 		}
-		if err := NormalizeCanonicalRecipe(&req); err != nil {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "UNSUPPORTED_RECIPE", "error": err.Error()})
-			return
+		if out.Status == http.StatusOK && out.Body != nil {
+			// Preserve the established validate flags while returning the
+			// canonical intake summary and any signed plan receipt.
+			out.Body["valid"] = true
+			out.Body["payload_valid"] = true
+			out.Body["destination_compatible"] = true
+			out.Body["credential_valid"] = true
+			out.Body["artifact_identifiable"] = len(req.Publications) == 0 || publicationsHaveOutputRefs(req.Publications)
+			out.Body["publication_realizable"] = true
 		}
-		if vErr, bad := ValidateSubmitJobRequest(req); bad {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": vErr.Code, "message": vErr.Message, "details": vErr.Details})
-			return
-		}
-		plan, err := preflightCompiledPlan(req)
-		if err != nil {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "INVALID_COMPILED_PLAN", "error": err.Error()})
-			return
-		}
-		if status, body, stop := h.assetAdmissionEnvelope(c.Request.Context(), req, plan, intakeIdentity{DryRun: true}); stop {
-			c.JSON(status, body)
-			return
-		}
-		if err := h.validatePreflightPublication(c.Request.Context(), req); err != nil {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error_code": "PUBLICATION_NOT_REALIZABLE", "error": err.Error()})
-			return
-		}
-		response := gin.H{"ok": true, "valid": true, "payload_valid": true, "destination_compatible": true, "credential_valid": true, "artifact_identifiable": len(req.Publications) == 0 || publicationsHaveOutputRefs(req.Publications), "publication_realizable": true}
-		if planContainsVideoSource(plan) && h != nil && h.workerRegistry != nil {
-			receipt, receiptErr := h.issuePlanReceipt(plan, time.Now().UTC().Add(5*time.Minute))
-			if receiptErr != nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error_code": "PLAN_RECEIPT_SIGNING_UNAVAILABLE", "retryable": true})
-				return
-			}
-			response[contract.PayloadKeyCertifiedPlanReceipt] = receipt
-		}
-		c.JSON(http.StatusOK, response)
+		c.JSON(out.Status, out.Body)
 	}
 }
 

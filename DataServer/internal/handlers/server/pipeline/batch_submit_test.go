@@ -18,12 +18,6 @@ func validBatchItem(t *testing.T, key string) SubmitJobRequest {
 		IdempotencyKey: key,
 		JobType:        "video.render.v2", VideoName: "Batch producer plan", ScriptText: "Batch plan",
 		CompiledRenderPlanJSON: planJSON, CompiledRenderPlanSHA256: planSHA,
-		Publications: []SubmitPublication{{
-			PublicationID: "publication-" + key,
-			OutputRef:     SubmitPublicationOutputRef{ArtifactRole: "final_video"},
-			Metadata:      SubmitPublicationMetadata{Title: "Title " + key},
-			Destinations:  []SubmitPublicationDestination{{DestinationID: "youtube-main"}},
-		}},
 	}
 }
 

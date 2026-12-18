@@ -192,6 +192,12 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	if status, body, bad := deliveryPlanDestinationEnvelope(ctx, h, &req); bad {
 		return intakeResponse{Status: status, Body: body}
 	}
+	runtimeBindings := append([]map[string]interface{}(nil), req.RuntimeAssets...)
+	var bindingErr error
+	runtimeBindings, bindingErr = appendRuntimeAssetBindings(runtimeBindings, req.RuntimePayload["runtime_assets"])
+	if bindingErr != nil {
+		return reject(http.StatusUnprocessableEntity, "invalid_runtime_assets", bindingErr.Error())
+	}
 
 	// SSRF URL validator (P1 admin-audit trail step #2): every nested scene
 	// asset URL MUST satisfy the hybrid blocklist+allowlist policy. Runs AFTER
@@ -199,6 +205,10 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	// classification on bodies that fail earlier checks (which would leak
 	// validation gaps).
 	if ssrfErrs := ValidateAllExternalURLs(req, h.cfg); len(ssrfErrs) > 0 {
+		status, body := ssrfValidationErrorEnvelope(ssrfErrs)
+		return intakeResponse{Status: status, Body: body}
+	}
+	if ssrfErrs := ValidateRuntimeAssetSourceURLs(runtimeBindings, h.cfg); len(ssrfErrs) > 0 {
 		status, body := ssrfValidationErrorEnvelope(ssrfErrs)
 		return intakeResponse{Status: status, Body: body}
 	}
@@ -212,13 +222,8 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 		return intakeResponse{Status: status, Body: body}
 	}
 	if !identity.DryRun && !req.RuntimeAssetsPending {
-		bindings := append([]map[string]interface{}(nil), req.RuntimeAssets...)
-		var bindingErr error
-		bindings, bindingErr = appendRuntimeAssetBindings(bindings, req.RuntimePayload["runtime_assets"])
-		if bindingErr != nil {
-			return reject(http.StatusUnprocessableEntity, "invalid_runtime_assets", bindingErr.Error())
-		}
-		if identity.Phase == "" && requiresAsyncStockPreparation(req.CompiledRenderPlanJSON, bindings) {
+		req.RuntimeAssets = runtimeBindings
+		if identity.Phase == "" && requiresAsyncStockPreparation(req.CompiledRenderPlanJSON, runtimeBindings) {
 			req.RuntimeAssetsPending = true
 			req.RuntimeFinalizeRequest = &FinalizeJobRequest{
 				IdempotencyKey: req.IdempotencyKey,
@@ -229,6 +234,9 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	}
 	if status, body, stop := h.assetAdmissionEnvelope(ctx, req, plan, identity); stop {
 		return intakeResponse{Status: status, Body: body}
+	}
+	if err := h.validatePreflightPublication(ctx, req); err != nil {
+		return reject(http.StatusUnprocessableEntity, "PUBLICATION_NOT_REALIZABLE", err.Error())
 	}
 	var issuedReceipt *contract.CertifiedPlanReceiptV1
 	if planContainsVideoSource(plan) && !req.RuntimeAssetsPending && h != nil && h.workerRegistry != nil {

@@ -1,23 +1,28 @@
 # VC-06 — Dry run video completo senza effetti collaterali
 
 Priorità: P0 · Master 51 + Producer 77  
-Stato: `/api/v1/jobs/validate` e dry-run submit esistono; semantica video
-completa non ancora provata.
+Stato: `/api/v1/jobs/validate` ora passa dallo stesso `submitJobCore` del
+submit con `DryRun=true`. Producer 77, snapshot completo dei side effect e
+prova con receipt/certificati live restano aperti.
 
 ## Evidenza
 
-Il Master ha validazione senza job/render/download e il dry run sul submit
-restituisce un riepilogo del payload. Non è ancora dimostrato che entrambi
-eseguano lo stesso validatore certificati + capability + GOP + receipt del
-submit finale; lo schema `dry_run` non simula il piano remoto completo.
+Entrambe le route usano la catena canonica del submit: risoluzione read-only,
+validazione asset e certificati, capability, finestre/GOP, receipt, URL/SSRF,
+quota e preflight di pubblicazione. Gli URL `source_uri`/`url` nelle runtime
+assets vengono validati anche sul submit sincrono e sul dry run. Test mirati
+confermano rifiuto identico di un URL loopback e assenza di righe job/task/
+forwarding sui percorsi di dry run. Manca una prova completa di ogni tabella,
+registry/cache e receipt positivo con snapshot Worker live.
 
 ## Implementazione
 
-1. Estrarre una funzione pura `ValidateRemoteVideoPlan` usata da submit e dry
-   run. Essa valida schema, piano canonicale/hash, identità SHA/size, certificati
-   correnti, finestre, codec/GOP e capability del worker idoneo.
-2. La modalità dry run legge solo registry/snapshot; non crea job, prenotazioni,
+1. Il submit e il dry run usano `submitJobCore` e gli stessi validatori di piano.
+   La modalità dry run legge solo registry/snapshot; non crea job, prenotazioni,
    lease, outbox, download, prewarm, task o processi FFmpeg.
+2. Entrambi i percorsi controllano anche gli URL delle runtime assets con la
+   policy SSRF esistente, prima di ogni scrittura. Il submit normale riutilizza
+   gli stessi binding già validati.
 3. Se manca un certificato, restituire un errore dedicato e istruzioni per la
    richiesta di certificazione separata; niente certificazione implicita.
 4. Restituire tutti gli errori con asset/segment id e campo, in una risposta
