@@ -149,7 +149,7 @@ func (h *Handler) handleTaskRenewal(workerID string, tr *pb.TaskLeaseRenewal, se
 				logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCLeaseRenewalRefused, "[GRPC] TaskLeaseRenewal expired task %s: %s", taskID, code)
 				if h.cmdMgr == nil {
 					logGRPCf(ctx, logging.LevelError, logging.CodeGRPCLeaseRenewalFailed, "[GRPC] cannot cancel expired preparation job %s: command manager is not configured", t.JobID)
-				} else if _, cancelErr := h.cmdMgr.PushCommandWithError(workerID, "cancel_job", map[string]interface{}{"job_id": t.JobID, "reason": code}); cancelErr != nil {
+				} else if _, cancelErr := h.cmdMgr.PushCommandWithIdempotencyKey(workerID, "cancel_job", "preparation-expiry:"+taskID+":"+leaseID, map[string]interface{}{"job_id": t.JobID, "reason": code}); cancelErr != nil {
 					logGRPCf(ctx, logging.LevelError, logging.CodeGRPCLeaseRenewalFailed, "[GRPC] failed to cancel expired preparation job %s on worker %s: %v", t.JobID, workerID, cancelErr)
 				}
 				// Do not close the Task/Attempt here. The worker's cancellation

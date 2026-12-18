@@ -22,8 +22,9 @@ Non viene introdotto un secondo lock di job.
 1. Il rinnovo legge il runtime del task per identità completa
    (attempt/lease/worker); per `prefetching`, `waiting_runtime_assets` e
    `verifying_assets` applica 120 s senza progresso e 60 min assoluti.
-2. Alla scadenza, il Master rifiuta il rinnovo e accoda `cancel_job` con
-   `PREPARATION_NO_PROGRESS` o `PREPARATION_MAX_DURATION`; il risultato di
+2. Alla scadenza, il Master rifiuta il rinnovo e accoda `cancel_job` con chiave
+   idempotente per task/lease, così i rinnovi ripetuti non riempiono l'outbox.
+   Il comando porta `PREPARATION_NO_PROGRESS` o `PREPARATION_MAX_DURATION`; il risultato di
    cancellazione attraversa la normale transazione d'ingestione, così retry e
    stato del parent Job restano coerenti. Se il worker non risponde, il lease
    non rinnovato viene gestito dal reconciler esistente. Assembly e publishing

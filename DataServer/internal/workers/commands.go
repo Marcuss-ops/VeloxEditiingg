@@ -99,9 +99,21 @@ func (cm *CommandManager) PushCommandWithError(workerID string, cmdType string, 
 		return "", fmt.Errorf("worker command store is not configured")
 	}
 	commandID := fmt.Sprintf("cmd-%s-%s-%d", workerID, cmdType, time.Now().UnixNano())
+	return cm.PushCommandWithIdempotencyKey(workerID, cmdType, commandID, params)
+}
 
-	// Idempotent: skip if same type already pending
-	ok, err := cm.store.HasPendingCommand(workerID, cmdType, commandID)
+// PushCommandWithIdempotencyKey persists a durable command once for a stable
+// operation key. Repeated producers return without adding another outbox row.
+func (cm *CommandManager) PushCommandWithIdempotencyKey(workerID, cmdType, idempotencyKey string, params map[string]interface{}) (string, error) {
+	if cm == nil || cm.store == nil {
+		return "", fmt.Errorf("worker command store is not configured")
+	}
+	if strings.TrimSpace(workerID) == "" || strings.TrimSpace(cmdType) == "" || strings.TrimSpace(idempotencyKey) == "" {
+		return "", fmt.Errorf("worker command requires worker, type, and idempotency key")
+	}
+	commandID := fmt.Sprintf("cmd-%s-%s-%d", workerID, cmdType, time.Now().UnixNano())
+
+	ok, err := cm.store.HasPendingCommand(workerID, cmdType, idempotencyKey)
 	if err != nil {
 		return "", fmt.Errorf("check pending command: %w", err)
 	}
@@ -117,7 +129,7 @@ func (cm *CommandManager) PushCommandWithError(workerID string, cmdType string, 
 		Status:         "pending",
 		CreatedAt:      time.Now().UTC(),
 		ExpiresAt:      timePtr(time.Now().UTC().Add(24 * time.Hour)),
-		IdempotencyKey: commandID,
+		IdempotencyKey: idempotencyKey,
 	}
 
 	if _, err := cm.store.InsertCommand(cmd); err != nil {

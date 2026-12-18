@@ -26,7 +26,9 @@
   progress keeps a slow transfer alive. Assembly and publishing are excluded.
 - Expiry refuses renewal and queues `cancel_job`; normal result ingestion owns
   Task/Attempt/parent state convergence, and the existing reconciler handles a
-  worker that cannot acknowledge cancellation. This initial enforcement has focused unit coverage; the deliberately slowed
+  worker that cannot acknowledge cancellation. Cancellation commands use a
+  stable task/lease key, so repeated renewal messages do not grow the outbox.
+  This initial enforcement has focused unit coverage; the deliberately slowed
   2 GB transfer and resume-from-checkpoint integration scenarios remain rollout
   requirements.
 
