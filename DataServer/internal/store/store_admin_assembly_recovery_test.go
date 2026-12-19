@@ -20,7 +20,8 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 	if _, err := db.DB().ExecContext(ctx, `INSERT INTO jobs(job_id,status,revision,max_retries,created_at,updated_at,failed_at,failed_by,migrated_at) VALUES('job-admin-recovery','FAILED',7,3,?,?,?,'worker',?)`, now, now, now, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DB().ExecContext(ctx, `INSERT INTO tasks(task_id,job_id,executor_id,status,revision,attempt_count,worker_id,lease_id,created_at,updated_at,completed_at,depends_on) VALUES('task-admin-recovery','job-admin-recovery',?,'FAILED',4,2,'worker-1','lease-1',?,?,?,'[]')`, contract.VideoAssemblyCopyExecutorID, now, now, now); err != nil {
+	versionedAssemblyExecutorID := contract.VideoAssemblyCopyExecutorID + "@1"
+	if _, err := db.DB().ExecContext(ctx, `INSERT INTO tasks(task_id,job_id,executor_id,status,revision,attempt_count,worker_id,lease_id,created_at,updated_at,completed_at,depends_on) VALUES('task-admin-recovery','job-admin-recovery',?,'FAILED',4,2,'worker-1','lease-1',?,?,?,'[]')`, versionedAssemblyExecutorID, now, now, now); err != nil {
 		t.Fatal(err)
 	}
 	planJSON := retryTestPlan(t)
@@ -36,7 +37,7 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 	if _, err := db.DB().ExecContext(ctx, `UPDATE jobs SET request_json=? WHERE job_id='job-admin-recovery'`, string(payload)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DB().ExecContext(ctx, `INSERT INTO task_specs(task_id,executor_id,payload_json,created_at) VALUES('task-admin-recovery',?,?,?)`, contract.VideoAssemblyCopyExecutorID, string(payload), now); err != nil {
+	if _, err := db.DB().ExecContext(ctx, `INSERT INTO task_specs(task_id,executor_id,payload_json,created_at) VALUES('task-admin-recovery',?,?,?)`, versionedAssemblyExecutorID, string(payload), now); err != nil {
 		t.Fatal(err)
 	}
 	var plan contract.CompiledRenderPlanV2

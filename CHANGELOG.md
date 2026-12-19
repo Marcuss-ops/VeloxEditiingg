@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.82] - 2026-12-19
+
+### Fixed — recognize versioned assembly executor during tracked recovery
+
+- Admin recovery now recognizes both the legacy assembly executor ID and its `@1` versioned form in persisted tasks and specs, allowing eligible failed assemblies to be requeued without weakening manifest or asset validation.
+
 ## [1.4.81] - 2026-12-19
 
 ### Fixed — derive validated video metadata from registered certificates

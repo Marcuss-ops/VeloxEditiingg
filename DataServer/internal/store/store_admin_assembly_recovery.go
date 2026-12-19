@@ -106,7 +106,8 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	}
 
 	var targetCount int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE job_id=? AND executor_id=?`, request.JobID, contract.VideoAssemblyCopyExecutorID).Scan(&targetCount); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE job_id=? AND executor_id IN (?,?)`, request.JobID,
+		contract.VideoAssemblyCopyExecutorID, contract.VideoAssemblyCopyExecutorID+"@1").Scan(&targetCount); err != nil {
 		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery assembly-count check", err)
 	}
 	if targetCount != 1 {
@@ -119,7 +120,8 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 		SELECT t.task_id,t.status,t.revision,t.attempt_count,s.spec_version,s.executor_id,
 		       COALESCE(t.depends_on,'[]'),COALESCE(s.payload_json,'{}')
 		  FROM tasks t JOIN task_specs s ON s.task_id=t.task_id
-		 WHERE t.job_id=? AND t.executor_id=?`, request.JobID, contract.VideoAssemblyCopyExecutorID).
+		 WHERE t.job_id=? AND t.executor_id IN (?,?)`, request.JobID,
+		contract.VideoAssemblyCopyExecutorID, contract.VideoAssemblyCopyExecutorID+"@1").
 		Scan(&taskID, &taskStatus, &taskRevision, &taskAttempts, &specVersion, &specExecutorID, &dependsOnJSON, &payloadJSON)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -140,7 +142,7 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	if taskAttempts >= maxRetries+1 {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
-	if specExecutorID != contract.VideoAssemblyCopyExecutorID {
+	if !isAdminRecoveryAssemblyExecutorID(specExecutorID) {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
 	if err := statemachine.DefaultRegistry().Validate(statemachine.DomainTask, taskStatus, string(taskgraph.StatusReady), statemachine.ActorOperator); err != nil {
@@ -271,6 +273,10 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	}
 	committed = true
 	return result, nil
+}
+
+func isAdminRecoveryAssemblyExecutorID(executorID string) bool {
+	return executorID == contract.VideoAssemblyCopyExecutorID || executorID == contract.VideoAssemblyCopyExecutorID+"@1"
 }
 
 func normalizeAdminAssemblyRecoveryRequest(s *SQLiteStore, request AdminAssemblyRecoveryRequest) (AdminAssemblyRecoveryRequest, error) {
