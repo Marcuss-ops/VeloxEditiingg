@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.84] - 2026-12-19
+
+### Fixed — trim certified packet-copy windows at exact frame boundaries
+
+- Canonical H.264 source windows may now end inside a GOP when their start is a certified keyframe and the CFR frame count and duration match exactly. The native packet mux clamps packet timestamps and durations to that boundary; windows with mismatched frame counts remain rejected.
+
 ## [1.4.83] - 2026-12-19
 
 ### Fixed — recover worker-probed canonical fragments without persisted extradata hash

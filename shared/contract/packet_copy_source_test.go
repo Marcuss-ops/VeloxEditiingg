@@ -72,7 +72,7 @@ func TestPacketCopySourceWindowCertifiedAllowsCertifiedFrameRounding(t *testing.
 	}
 }
 
-func TestPacketCopySourceWindowCertifiedRequiresExactHalfOpenFrameAndGOPEnd(t *testing.T) {
+func TestPacketCopySourceWindowCertifiedRequiresExactHalfOpenFrameButAllowsGOPEndTrim(t *testing.T) {
 	profile := CanonicalVideoProfileV1Default
 	certificate := sourceCertificateFixture(t)
 	asset := AssetRefV2{
@@ -88,12 +88,42 @@ func TestPacketCopySourceWindowCertifiedRequiresExactHalfOpenFrameAndGOPEnd(t *t
 	}
 	segment.SourceDurationUS = 1_250_000
 	segment.FrameCount = 30
-	if PacketCopySourceWindowCertified(plan, segment, asset) {
-		t.Fatal("window ending inside a GOP should not be packet-copy certified")
+	if !PacketCopySourceWindowCertified(plan, segment, asset) {
+		t.Fatal("an exact CFR window may end inside a GOP because packet copy trims at the requested frame boundary")
 	}
 	segment.SourceDurationUS = 1_000_000
 	segment.FrameCount = 23
 	if PacketCopySourceWindowCertified(plan, segment, asset) {
 		t.Fatal("frame count that disagrees with the half-open source window should be rejected")
+	}
+}
+
+func TestPacketCopySourceWindowCertifiedAllowsTrimmedPreparedClipInsideGOP(t *testing.T) {
+	profile := CanonicalVideoProfileV1Default
+	certificate := sourceCertificateFixture(t)
+	certificate.DurationUS = 5_000_000
+	certificate.Evidence.FrameCount = 120
+	certificate.KeyframesUS = []int64{0, 2_000_000, 4_000_000}
+	certificate.Evidence.ExtradataSHA256 = CanonicalVideoExtradataSHA256
+	if err := certificate.Validate(); err != nil {
+		t.Fatalf("test certificate invalid: %v", err)
+	}
+	asset := AssetRefV2{
+		AssetID: "prepared-source", SHA256: certificate.SHA256, SizeBytes: certificate.SizeBytes, Kind: "video",
+		DurationUS: certificate.DurationUS, Width: profile.Width, Height: profile.Height,
+		ProfileID: profile.StreamProfile(), FrameCount: 120, FirstFrameKeyframe: true,
+		ClosedGOP: true, ExtradataSHA256: CanonicalVideoExtradataSHA256, SourceCertificate: &certificate,
+	}
+	plan := &CompiledRenderPlanV2{Output: OutputContractV2{ProfileID: profile.ProfileID}}
+	segment := VideoSegmentV2{
+		AssetID: asset.AssetID, SHA256: asset.SHA256, SourceInUS: 0,
+		SourceDurationUS: 4_791_666, FrameCount: 115,
+	}
+	if !PacketCopySourceWindowCertified(plan, segment, asset) {
+		t.Fatal("an exact 115-frame window beginning at the verified keyframe should be packet-copy certified even though it ends inside a GOP")
+	}
+	segment.FrameCount++
+	if PacketCopySourceWindowCertified(plan, segment, asset) {
+		t.Fatal("frame count that disagrees with the exact source duration must remain rejected")
 	}
 }

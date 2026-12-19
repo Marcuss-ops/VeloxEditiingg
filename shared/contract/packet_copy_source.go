@@ -4,8 +4,9 @@ import "math/big"
 
 // PacketCopySourceWindowCertified reports whether a source video asset carries
 // enough immutable evidence for the native packet mux to consume a timeline
-// window directly. The mux still checks that SourceInUS is an exact keyframe;
-// this predicate only avoids materializing a separate MP4 fragment first.
+// window directly. The mux still checks that SourceInUS is an exact keyframe
+// and trims packets at the certified CFR frame boundary. Canonical profiles
+// use no B-frames, so a window may safely end inside a GOP.
 func PacketCopySourceWindowCertified(
 	plan *CompiledRenderPlanV2,
 	segment VideoSegmentV2,
@@ -44,13 +45,6 @@ func PacketCopySourceWindowCertified(
 			if !ok || *segment.SourceStartFrame != startFrame || *segment.SourceFrameCount != endFrame-startFrame || declaredEnd != endFrame {
 				return false
 			}
-		}
-		// Packet copy can only stop exactly at the source's final frame or at
-		// a certified random-access boundary. Otherwise the mux may include
-		// extra packets from the next GOP and silently exceed the requested
-		// half-open source window.
-		if endFrame < source.Evidence.FrameCount && !source.HasKeyframe(endUS) {
-			return false
 		}
 	}
 	sourceDurationBound := assetSourceDurationUpperBoundUS(asset)
