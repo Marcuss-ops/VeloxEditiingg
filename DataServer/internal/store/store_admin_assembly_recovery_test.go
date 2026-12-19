@@ -150,6 +150,21 @@ func TestAdminRecoveryPlanMatchesCertifiedEnrichment(t *testing.T) {
 	}
 }
 
+func TestIsRecoveryPreparedVideoAcceptsWorkerProbedCanonicalFragmentsWithoutExtradataField(t *testing.T) {
+	asset := contract.AssetRefV2{
+		AssetID: "final-fragment-prepared", Kind: "video", ProfileID: contract.CanonicalVideoProfileIDV1,
+		FrameCount: 912, DurationUS: 38_000_000, Width: 1920, Height: 1080,
+		FirstFrameKeyframe: true, ClosedGOP: true,
+	}
+	if !isRecoveryPreparedVideo(asset, contract.CanonicalVideoProfileIDV1) {
+		t.Fatal("a canonical prepared fragment with independently probed media metadata should not require an extradata field in the persisted plan")
+	}
+	asset.ProfileID = "unregistered-profile"
+	if isRecoveryPreparedVideo(asset, contract.CanonicalVideoProfileIDV1) {
+		t.Fatal("prepared fragment must use the exact registered output profile")
+	}
+}
+
 func TestReconcileFailedAssemblyJobRefusesActiveTask(t *testing.T) {
 	ctx := context.Background()
 	db := newTestPipelineRunStore(t)

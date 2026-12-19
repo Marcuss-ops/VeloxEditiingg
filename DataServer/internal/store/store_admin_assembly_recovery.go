@@ -469,9 +469,16 @@ func adminRecoveryPlanMatchesAccepted(accepted, finalized *contract.CompiledRend
 }
 
 func isRecoveryPreparedVideo(asset contract.AssetRefV2, outputProfileID string) bool {
-	return strings.HasPrefix(strings.TrimSpace(asset.AssetID), "final-fragment-") && asset.ProfileID != "" &&
-		asset.ProfileID == outputProfileID && asset.FrameCount > 0 && asset.Width > 0 && asset.Height > 0 &&
-		asset.FirstFrameKeyframe && asset.ClosedGOP && strings.TrimSpace(asset.ExtradataSHA256) != ""
+	profile, err := contract.KnownCanonicalVideoProfileV1(outputProfileID)
+	if err != nil {
+		return false
+	}
+	extraMatchesProfile := strings.TrimSpace(asset.ExtradataSHA256) == "" ||
+		strings.EqualFold(asset.ExtradataSHA256, contract.CanonicalVideoExtradataSHA256)
+	return strings.HasPrefix(strings.TrimSpace(asset.AssetID), "final-fragment-") &&
+		asset.ProfileID == outputProfileID && asset.FrameCount > 0 &&
+		asset.Width == profile.Width && asset.Height == profile.Height &&
+		asset.FirstFrameKeyframe && asset.ClosedGOP && extraMatchesProfile
 }
 
 func recoveryPreparedVideoVerified(ctx context.Context, conn *sql.Conn, asset contract.AssetRefV2) bool {
@@ -486,6 +493,7 @@ func recoveryPreparedVideoVerified(ctx context.Context, conn *sql.Conn, asset co
 		return false
 	}
 	var metadata struct {
+		Format   string `json:"format"`
 		Codec    string `json:"codec"`
 		Duration int64  `json:"duration_us"`
 		Width    int    `json:"width"`
@@ -495,8 +503,15 @@ func recoveryPreparedVideoVerified(ctx context.Context, conn *sql.Conn, asset co
 	if json.Unmarshal([]byte(metadataJSON), &metadata) != nil {
 		return false
 	}
-	return strings.EqualFold(metadata.Codec, "h264") && metadata.Duration == asset.DurationUS && metadata.Width == asset.Width &&
-		metadata.Height == asset.Height && metadata.HasVideo
+	profile, err := contract.KnownCanonicalVideoProfileV1(asset.ProfileID)
+	if err != nil || profile.FPSNum <= 0 || profile.FPSDen <= 0 {
+		return false
+	}
+	measuredFrameDurationUS := asset.FrameCount * 1_000_000 * int64(profile.FPSDen) / int64(profile.FPSNum)
+	return strings.EqualFold(metadata.Codec, strings.ToLower(profile.Codec)) && strings.EqualFold(metadata.Format, profile.Container) &&
+		metadata.Duration == asset.DurationUS && metadata.Width == profile.Width && metadata.Width == asset.Width &&
+		metadata.Height == profile.Height && metadata.Height == asset.Height && metadata.HasVideo &&
+		measuredFrameDurationUS == metadata.Duration && (asset.ExtradataSHA256 == "" || strings.EqualFold(asset.ExtradataSHA256, contract.CanonicalVideoExtradataSHA256))
 }
 
 func persistRecoveryManifestIfMissing(ctx context.Context, conn *sql.Conn, jobID string, plan *contract.CompiledRenderPlanV2, now string) error {

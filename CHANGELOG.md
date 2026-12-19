@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.83] - 2026-12-19
+
+### Fixed — recover worker-probed canonical fragments without persisted extradata hash
+
+- Failed assembly recovery now admits prepared `final-fragment-*` videos from fresh worker-probed SHA/size and measured H.264 MP4 metadata when dimensions, canonical profile, keyframe/GOP claims, frame count, and measured duration agree. An omitted plan extradata hash no longer blocks recovery; a supplied hash must match the canonical profile.
+
 ## [1.4.82] - 2026-12-19
 
 ### Fixed — recognize versioned assembly executor during tracked recovery
