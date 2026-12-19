@@ -259,6 +259,9 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 	if err != nil {
 		return fmt.Errorf("finalized compiled plan has conflicting asset identity")
 	}
+	if len(requirements) == 0 {
+		return nil
+	}
 	// Certified video sources are intentionally stored as immutable evidence,
 	// not as Master-owned blobs in `assets` (see PutVideoSourceCertificate).
 	// validatePlanSourceCertificates above binds each plan SHA to the exact
