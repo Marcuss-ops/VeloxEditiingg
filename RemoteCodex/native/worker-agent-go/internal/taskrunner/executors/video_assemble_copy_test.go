@@ -391,6 +391,62 @@ func TestValidateCopyOnlyPlan_AllowsCertifiedSourceWindow(t *testing.T) {
 	}
 }
 
+func TestVideoAssembleCopy_ProbesLegacyFinalFragmentBeforeStrictMuxValidation(t *testing.T) {
+	video := []byte("verified-worker-fragment")
+	audio := []byte("final-audio")
+	videoSHA, audioSHA := copyOnlySHA(video), copyOnlySHA(audio)
+	plan := copyOnlyPlan(videoSHA, audioSHA, int64(len(video)), int64(len(audio)))
+	asset := &plan.Assets[0]
+	asset.AssetID = "final-fragment-verified"
+	asset.AssetKey = asset.AssetID
+	asset.Kind = "video"
+	asset.ExtradataSHA256 = ""
+	plan.VideoTracks[0].Segments[0].AssetID = asset.AssetID
+	plan.VideoTracks[0].Segments[0].SHA256 = videoSHA
+
+	if err := validateCopyOnlyPlanWithUnprobedFragments(plan); err != nil {
+		t.Fatalf("signed fragment metadata was rejected before worker probing: %v", err)
+	}
+	if err := validateCopyOnlyPlan(plan); err == nil {
+		t.Fatal("strict plan validation accepted a missing extradata proof")
+	}
+	videoPath := filepath.Join(t.TempDir(), "fragment.mp4")
+	audioPath := filepath.Join(t.TempDir(), "audio.m4a")
+	if err := os.WriteFile(videoPath, video, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(audioPath, audio, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bindings := runtimeassets.Bindings{
+		asset.AssetID: {AssetID: asset.AssetID, Path: videoPath, SHA256: videoSHA, Size: int64(len(video)), Verified: true},
+		"audio":       {AssetID: "audio", Path: audioPath, SHA256: audioSHA, Size: int64(len(audio)), Verified: true},
+	}
+	profile := contract.CanonicalVideoProfileV1Default
+	assembler := NewVideoAssembleCopy(nil, t.TempDir()).(*videoAssembleCopyExecutor)
+	assembler.sourceInspector.sourceProbeFn = func(context.Context, string) (windowSourceProbe, error) {
+		return windowSourceProbe{
+			FrameCount: 24, ExactFrameCount: 24, CodecName: profile.Codec, Profile: profile.CodecProfile,
+			Level: 40, Width: profile.Width, Height: profile.Height, PixelFormat: profile.PixelFormat,
+			FPSNum: 24, FPSDen: 1, AverageFPSNum: 24, AverageFPSDen: 1,
+			TimeBaseNum: 1, TimeBaseDen: 90000, StartTimeVerified: true,
+			ExtradataSHA: contract.CanonicalVideoExtradataSHA256, KeyframeTimes: []float64{0},
+		}, nil
+	}
+	if err := validateBindings(plan, bindings); err != nil {
+		t.Fatalf("exact worker binding rejected: %v", err)
+	}
+	if err := assembler.certifyWorkerOwnedFragments(context.Background(), plan, bindings); err != nil {
+		t.Fatalf("canonical worker probe rejected: %v", err)
+	}
+	if asset.ExtradataSHA256 != contract.CanonicalVideoExtradataSHA256 {
+		t.Fatalf("probed extradata = %q", asset.ExtradataSHA256)
+	}
+	if err := validateCopyOnlyPlan(plan); err != nil {
+		t.Fatalf("strict plan validation rejected probed fragment: %v", err)
+	}
+}
+
 func TestVideoAssembleCopy_EmitsReusableChunkManifestWhenEnabled(t *testing.T) {
 	useSuccessfulFinalMediaProbe(t)
 	video := []byte("prepared-video")

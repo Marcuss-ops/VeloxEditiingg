@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.85] - 2026-12-19
+
+### Fixed — probe worker-owned final fragments before packet-copy assembly
+
+- When a signed legacy plan omits `extradata_sha256` for a `final-fragment-*` video, Worker 57 now probes the exact SHA/size-verified local bytes with LibAV and checks the canonical stream identity, timestamp origin, frame count, duration and keyframe evidence. Strict plan validation runs again before native muxing; mismatched or unprobeable fragments remain rejected.
+
 ## [1.4.84] - 2026-12-19
 
 ### Fixed — trim certified packet-copy windows at exact frame boundaries

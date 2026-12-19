@@ -35,6 +35,7 @@ type videoAssembleCopyExecutor struct {
 	runner           *pipeline.Runner
 	outputRoot       string
 	chunkStore       *chunkfactory.Store
+	sourceInspector  *videoSourceInspector
 	receiptPublicKey ed25519.PublicKey
 	receiptKeyID     string
 	receiptRequired  bool
@@ -54,7 +55,7 @@ func NewVideoAssembleCopyWithChunkStore(runner *pipeline.Runner, outputRoot stri
 	if strings.TrimSpace(outputRoot) == "" {
 		outputRoot = filepath.Join(os.TempDir(), "velox", "video-assemble-copy")
 	}
-	return &videoAssembleCopyExecutor{runner: runner, outputRoot: outputRoot, chunkStore: store}
+	return &videoAssembleCopyExecutor{runner: runner, outputRoot: outputRoot, chunkStore: store, sourceInspector: newVideoSourceInspector(outputRoot)}
 }
 
 func NewVideoAssembleCopyWithReceiptPublicKey(runner *pipeline.Runner, outputRoot, encodedPublicKey, keyID string) (executor.Executor, error) {
@@ -111,7 +112,10 @@ func (e *videoAssembleCopyExecutor) validatedPlan(spec executor.TaskSpec) (*cont
 	if err != nil {
 		return nil, err
 	}
-	if err := validateCopyOnlyPlan(plan); err != nil {
+	// Legacy prepared fragments may omit stream extradata in the signed plan.
+	// Execute() binds those fragments to their verified local bytes, probes the
+	// canonical stream, and reruns strict validation before native muxing.
+	if err := validateCopyOnlyPlanWithUnprobedFragments(plan); err != nil {
 		return nil, err
 	}
 	if e.receiptRequired {
@@ -158,6 +162,12 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 	}
 	if err := validateBoundAssetPaths(plan, bindings); err != nil {
 		return fail("PREPARED_ASSET_CERTIFICATION_FAILED", err)
+	}
+	if err := e.certifyWorkerOwnedFragments(ctx, plan, bindings); err != nil {
+		return fail("PREPARED_ASSET_CERTIFICATION_FAILED", err)
+	}
+	if err := validateCopyOnlyPlan(plan); err != nil {
+		return fail("COPY_ONLY_PLAN_INVALID", err)
 	}
 
 	jobID, err := safeOutputJobID(spec.JobID)
@@ -429,6 +439,14 @@ func copyOnlyRenderErrorCode(err error) string {
 }
 
 func validateCopyOnlyPlan(plan *contract.CompiledRenderPlanV2) error {
+	return validateCopyOnlyPlanWithMode(plan, false)
+}
+
+func validateCopyOnlyPlanWithUnprobedFragments(plan *contract.CompiledRenderPlanV2) error {
+	return validateCopyOnlyPlanWithMode(plan, true)
+}
+
+func validateCopyOnlyPlanWithMode(plan *contract.CompiledRenderPlanV2, allowUnprobedFragments bool) error {
 	if plan == nil {
 		return errors.New("video.assemble.copy.v1: plan is nil")
 	}
@@ -444,7 +462,7 @@ func validateCopyOnlyPlan(plan *contract.CompiledRenderPlanV2) error {
 		assets[asset.AssetID] = asset
 	}
 	for _, segment := range plan.VideoTracks[0].Segments {
-		if err := validateCopyOnlySegment(plan, profile, assets, segment); err != nil {
+		if err := validateCopyOnlySegmentWithMode(plan, profile, assets, segment, allowUnprobedFragments); err != nil {
 			return err
 		}
 	}
@@ -505,6 +523,10 @@ func validateCopyOnlyProfile(plan *contract.CompiledRenderPlanV2) (contract.Cano
 // canonical source window. The native mux rechecks stream compatibility and
 // the actual keyframe boundary before producing output.
 func validateCopyOnlySegment(plan *contract.CompiledRenderPlanV2, profile contract.CanonicalVideoProfileV1, assets map[string]contract.AssetRefV2, segment contract.VideoSegmentV2) error {
+	return validateCopyOnlySegmentWithMode(plan, profile, assets, segment, false)
+}
+
+func validateCopyOnlySegmentWithMode(plan *contract.CompiledRenderPlanV2, profile contract.CanonicalVideoProfileV1, assets map[string]contract.AssetRefV2, segment contract.VideoSegmentV2, allowUnprobedFragment bool) error {
 	asset, ok := assets[segment.AssetID]
 	if !ok || (asset.Kind != "video" && asset.Kind != "prepared_video_fragment") {
 		return fmt.Errorf("%w: segment %q does not reference a video asset", ErrCopyOnlyCertification, segment.SegmentID)
@@ -513,20 +535,26 @@ func validateCopyOnlySegment(plan *contract.CompiledRenderPlanV2, profile contra
 		return nil
 	}
 	if asset.ExtradataSHA256 != contract.CanonicalVideoExtradataSHA256 {
-		observed := strings.TrimSpace(asset.ExtradataSHA256)
-		if observed == "" {
-			observed = "<missing>"
+		if allowUnprobedFragment && strings.HasPrefix(asset.AssetID, "final-fragment-") && strings.TrimSpace(asset.ExtradataSHA256) == "" {
+			// The signed plan binds the content hash, byte size and placement.
+			// Execute() must probe those exact bytes and fill this one omitted
+			// fact before strict validation or native muxing.
+		} else {
+			observed := strings.TrimSpace(asset.ExtradataSHA256)
+			if observed == "" {
+				observed = "<missing>"
+			}
+			return fmt.Errorf(
+				"%w: COPY_ONLY_MEDIA_NOT_CERTIFIED segment_id=%q timeline_start_frame=%d asset_id=%q sha256=%q field=extradata_sha256 expected=%q observed=%q; rejected before rendering, no encoding or re-encoding attempted",
+				ErrCopyOnlyCertification,
+				segment.SegmentID,
+				segment.TimelineStartFrame,
+				asset.AssetID,
+				asset.SHA256,
+				contract.CanonicalVideoExtradataSHA256,
+				observed,
+			)
 		}
-		return fmt.Errorf(
-			"%w: COPY_ONLY_MEDIA_NOT_CERTIFIED segment_id=%q timeline_start_frame=%d asset_id=%q sha256=%q field=extradata_sha256 expected=%q observed=%q; rejected before rendering, no encoding or re-encoding attempted",
-			ErrCopyOnlyCertification,
-			segment.SegmentID,
-			segment.TimelineStartFrame,
-			asset.AssetID,
-			asset.SHA256,
-			contract.CanonicalVideoExtradataSHA256,
-			observed,
-		)
 	}
 	if asset.SHA256 != segment.SHA256 || asset.ProfileID != profile.StreamProfile() || asset.FrameCount != segment.FrameCount || asset.TimelineRevision != plan.TimelineRevision || asset.TimelineSHA256 != plan.TimelineSHA256 || asset.DurationUS != segment.SourceDurationUS || !asset.FirstFrameKeyframe || !asset.ClosedGOP || segment.SourceInUS != 0 {
 		return fmt.Errorf("%w: copy-only segment manifest binding is not exact segment_id=%q timeline_start_frame=%d asset_id=%q sha256=%q source_in_us=%d source_duration_us=%d frame_count=%d", ErrCopyOnlyCertification, segment.SegmentID, segment.TimelineStartFrame, asset.AssetID, asset.SHA256, segment.SourceInUS, segment.SourceDurationUS, segment.FrameCount)
