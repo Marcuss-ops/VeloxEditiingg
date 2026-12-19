@@ -148,6 +148,19 @@ func (w *Worker) prefetchPreparedHook() func(prefetch.PreparedJob) {
 
 func preparedAssetKind(asset prefetch.PreparedAssetMetadata) string {
 	mime := strings.ToLower(strings.TrimSpace(asset.MIMEType))
+	// Content-based classification wins over MIME when the container has a
+	// generic video extension but the probed input contains audio only. Final
+	// AAC tracks are often stored in .mp4 files and therefore arrive as
+	// video/mp4 even though their verified media kind is audio.
+	if asset.HasAudio && !asset.HasVideo {
+		return "audio"
+	}
+	if asset.HasVideo && strings.HasPrefix(mime, "image/") {
+		return "image"
+	}
+	if asset.HasVideo {
+		return "video"
+	}
 	switch {
 	case strings.HasPrefix(mime, "audio/"):
 		return "audio"

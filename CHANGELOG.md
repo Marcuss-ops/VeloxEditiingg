@@ -1,5 +1,14 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.77] - 2026-12-19
+
+### Fixed — classify audio-only MP4 media from its verified streams
+
+- Worker prefetch evidence now classifies audio-only files by their probed
+  streams even when the `.mp4` container MIME is `video/mp4`. This lets
+  FINALIZE validate AAC `final_audio` against measured duration and audio
+  metadata without accepting files that lack an audio stream.
+
 ## [1.4.76] - 2026-12-19
 
 ### Fixed — keep FINALIZE durable while worker assets are verified
