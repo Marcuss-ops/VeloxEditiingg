@@ -1,5 +1,12 @@
 ## [Unreleased] - 2026-12-18
 
+### Fixed — admit worker-certified video sources during FINALIZE
+
+- Runtime FINALIZE now admits a video source through its persisted worker
+  certificate, which binds the verified SHA-256, byte size, and duration, even
+  when the source has no Master-owned row in `assets`. Audio, images, and other
+  non-video inputs continue to require the normal asset-registry preflight.
+
 ### Changed — keep native golden E2E off automatic self-hosted runs
 
 - The resource-intensive golden E2E now runs only by manual dispatch on its
