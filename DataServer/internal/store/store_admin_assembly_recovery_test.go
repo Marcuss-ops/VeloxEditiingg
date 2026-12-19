@@ -23,7 +23,7 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	versionedAssemblyExecutorID := contract.VideoAssemblyCopyExecutorID + "@1"
-	if _, err := db.DB().ExecContext(ctx, `INSERT INTO tasks(task_id,job_id,executor_id,status,revision,attempt_count,worker_id,lease_id,created_at,updated_at,completed_at,depends_on) VALUES('task-admin-recovery','job-admin-recovery',?,'FAILED',4,2,'worker-1','lease-1',?,?,?,'[]')`, versionedAssemblyExecutorID, now, now, now); err != nil {
+	if _, err := db.DB().ExecContext(ctx, `INSERT INTO tasks(task_id,job_id,executor_id,status,revision,attempt_count,worker_id,lease_id,created_at,updated_at,completed_at,depends_on) VALUES('task-admin-recovery','job-admin-recovery',?,'FAILED',4,4,'worker-1','lease-1',?,?,?,'[]')`, versionedAssemblyExecutorID, now, now, now); err != nil {
 		t.Fatal(err)
 	}
 	planJSON := retryTestPlan(t)

@@ -25,6 +25,8 @@ var (
 	ErrAdminAssemblyRecoveryConflict    = errors.New("admin assembly recovery request conflicts with prior request")
 )
 
+const maxAdminAssemblyRecoveryAttempts = 3
+
 type AdminAssemblyRecoveryRequest struct {
 	JobID            string
 	RequestID        string
@@ -140,7 +142,12 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	if unfinishedSiblings != 0 {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
-	if taskAttempts >= maxRetries+1 {
+	// Regular retries remain bounded by max_retries. A separately audited,
+	// operator-triggered recovery gets a small additional budget so a failed
+	// recovery caused by a fixed runtime defect can be retried after rollout.
+	// The task must still pass every plan, asset, dependency, and artifact guard
+	// below, and each recovery has its own idempotency key and audit row.
+	if taskAttempts >= maxRetries+1+maxAdminAssemblyRecoveryAttempts {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
 	if !isAdminRecoveryAssemblyExecutorID(specExecutorID) {

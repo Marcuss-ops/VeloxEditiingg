@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.88] - 2026-12-19
+
+### Fixed — permit a bounded audited recovery after runtime retries are exhausted
+
+- Tracked assembly recovery now permits up to three additional operator-triggered attempts after the automatic retry budget. Each attempt still requires the exact persisted plan, verified assets, complete dependencies, no existing ready output, and a distinct idempotency key recorded in the audit log.
+
 ## [1.4.87] - 2026-12-19
 
 ### Fixed — allow bounded full-frame validation of long-form assembly output
