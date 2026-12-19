@@ -42,4 +42,13 @@ func TestPreparedAssemblyVideoDoesNotRequireSourceCertificate(t *testing.T) {
 	if err := validatePlanSourceCertificates(context.Background(), nil, plan); err != nil {
 		t.Fatalf("prepared worker video should use media admission instead of source certification: %v", err)
 	}
+	sha := strings.Repeat("b", 64)
+	plan.Assets[0].SHA256, plan.Assets[0].SizeBytes = sha, 456
+	certificate := &contract.VideoSourceCertificateV1{SHA256: sha, SizeBytes: 456}
+	if err := validatePlanSourceCertificates(context.Background(), sourceCertificateReaderStub{certificate: certificate, found: true}, plan); err != nil {
+		t.Fatalf("prepared video with a registered source certificate should use that proof: %v", err)
+	}
+	if plan.Assets[0].SourceCertificate != certificate {
+		t.Fatal("registered source certificate was not attached to the plan copy")
+	}
 }

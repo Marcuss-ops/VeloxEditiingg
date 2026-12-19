@@ -365,14 +365,12 @@ func validatePlanSourceCertificates(ctx context.Context, reader videoSourceCerti
 		if asset.Kind != "video" {
 			continue
 		}
-		// Rendered assembly fragments are worker-owned media, not source
-		// certificates. Their exact hash/size and probed video metadata are
-		// checked by AdmissionPreflight below. Source videos still require the
-		// immutable certificate registered for their SHA.
-		if asset.SourceCertificate == nil && isPreparedAssemblyVideo(*asset, plan.Output.ProfileID) {
-			continue
-		}
 		if reader == nil {
+			// Rendered assembly fragments without a source certificate are
+			// admitted below through their worker-probed media identity.
+			if asset.SourceCertificate == nil && isPreparedAssemblyVideo(*asset, plan.Output.ProfileID) {
+				continue
+			}
 			return fmt.Errorf("VIDEO_CERTIFICATE_REGISTRY_UNAVAILABLE asset_id=%q", asset.AssetID)
 		}
 		stored, found, err := reader.GetVideoSourceCertificate(ctx, asset.SHA256)
@@ -380,6 +378,12 @@ func validatePlanSourceCertificates(ctx context.Context, reader videoSourceCerti
 			return fmt.Errorf("VIDEO_CERTIFICATE_LOOKUP_FAILED asset_id=%q: %w", asset.AssetID, err)
 		}
 		if !found {
+			// Rendered assembly fragments can be worker-owned instead of
+			// source-certified. AdmissionPreflight requires their fresh exact
+			// identity and probed media metadata.
+			if asset.SourceCertificate == nil && isPreparedAssemblyVideo(*asset, plan.Output.ProfileID) {
+				continue
+			}
 			return fmt.Errorf("VIDEO_CERTIFICATE_REQUIRED asset_id=%q sha256=%q", asset.AssetID, asset.SHA256)
 		}
 		if !strings.EqualFold(strings.TrimSpace(asset.SHA256), stored.SHA256) || asset.SizeBytes != stored.SizeBytes {

@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.80] - 2026-12-19
+
+### Fixed — retain source certificates on worker-rendered fragment IDs
+
+- Plans can contain prepared fragments that also have a registered source certificate. Admission now prefers that exact SHA/size-bound certificate and uses worker-probed media identity only when the certificate is absent.
+
 ## [1.4.79] - 2026-12-19
 
 ### Fixed — admit certified sources and worker-rendered fragments during assembly recovery
