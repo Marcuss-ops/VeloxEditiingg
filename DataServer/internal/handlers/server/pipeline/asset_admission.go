@@ -259,42 +259,67 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 	if err != nil {
 		return fmt.Errorf("finalized compiled plan has conflicting asset identity")
 	}
-	if len(requirements) == 0 {
-		return nil
+	// Certified video sources are intentionally stored as immutable evidence,
+	// not as Master-owned blobs in `assets` (see PutVideoSourceCertificate).
+	// validatePlanSourceCertificates above binds each plan SHA to the exact
+	// persisted worker certificate, so requiring an unrelated assets row here
+	// rejects valid Drive sources after FINALIZE. Keep registry admission for
+	// audio, images, and any other non-video inputs.
+	verifiedDurations := make(map[string]int64, len(plan.Assets))
+	certifiedVideos := make(map[string]struct{}, len(plan.Assets))
+	for _, asset := range plan.Assets {
+		if !strings.EqualFold(strings.TrimSpace(asset.Kind), "video") || asset.SourceCertificate == nil {
+			continue
+		}
+		certifiedVideos[asset.AssetID] = struct{}{}
+		if asset.SourceCertificate.DurationUS > 0 {
+			verifiedDurations[asset.AssetID] = asset.SourceCertificate.DurationUS
+		}
 	}
-	if checker == nil {
-		return fmt.Errorf("asset admission checker is not configured")
-	}
-	report, err := checker.AdmissionPreflight(ctx, requirements)
-	if err != nil {
-		return fmt.Errorf("read finalized asset admission metadata: %w", err)
-	}
-	if report == nil {
-		return fmt.Errorf("asset admission returned no report")
-	}
-	expected := make(map[string]struct{}, len(requirements))
+	registryRequirements := requirements[:0]
 	for _, requirement := range requirements {
-		expected[requirement.AssetID] = struct{}{}
+		if _, certified := certifiedVideos[requirement.AssetID]; certified && strings.EqualFold(strings.TrimSpace(requirement.Kind), "video") {
+			continue
+		}
+		registryRequirements = append(registryRequirements, requirement)
 	}
-	seen := make(map[string]struct{}, len(report.Items))
-	verifiedDurations := make(map[string]int64, len(report.Items))
-	for _, item := range report.Items {
-		if _, ok := expected[item.AssetID]; !ok {
-			return fmt.Errorf("asset admission returned an unrelated result")
-		}
-		if _, duplicate := seen[item.AssetID]; duplicate {
-			return fmt.Errorf("asset admission returned duplicate results")
-		}
-		seen[item.AssetID] = struct{}{}
-		if item.State != "READY_LOCAL" && item.State != "READY_EXTERNAL" {
-			return fmt.Errorf("finalized asset %s is not admitted (%s)", item.AssetID, item.Issue)
-		}
-		if item.MediaDurationUS > 0 {
-			verifiedDurations[item.AssetID] = item.MediaDurationUS
+	requirements = registryRequirements
+	if checker == nil {
+		if len(requirements) > 0 {
+			return fmt.Errorf("asset admission checker is not configured")
 		}
 	}
-	if len(seen) != len(expected) {
-		return fmt.Errorf("asset admission returned incomplete results")
+	if len(requirements) > 0 {
+		report, err := checker.AdmissionPreflight(ctx, requirements)
+		if err != nil {
+			return fmt.Errorf("read finalized asset admission metadata: %w", err)
+		}
+		if report == nil {
+			return fmt.Errorf("asset admission returned no report")
+		}
+		expected := make(map[string]struct{}, len(requirements))
+		for _, requirement := range requirements {
+			expected[requirement.AssetID] = struct{}{}
+		}
+		seen := make(map[string]struct{}, len(report.Items))
+		for _, item := range report.Items {
+			if _, ok := expected[item.AssetID]; !ok {
+				return fmt.Errorf("asset admission returned an unrelated result")
+			}
+			if _, duplicate := seen[item.AssetID]; duplicate {
+				return fmt.Errorf("asset admission returned duplicate results")
+			}
+			seen[item.AssetID] = struct{}{}
+			if item.State != "READY_LOCAL" && item.State != "READY_EXTERNAL" {
+				return fmt.Errorf("finalized asset %s is not admitted (%s)", item.AssetID, item.Issue)
+			}
+			if item.MediaDurationUS > 0 {
+				verifiedDurations[item.AssetID] = item.MediaDurationUS
+			}
+		}
+		if len(seen) != len(expected) {
+			return fmt.Errorf("asset admission returned incomplete results")
+		}
 	}
 	verifiedPlan := plan
 	verifiedPlan.Assets = append([]contract.AssetRefV2(nil), plan.Assets...)
@@ -327,7 +352,9 @@ func validatePlanSourceCertificates(ctx context.Context, reader videoSourceCerti
 		if !found || asset.SourceCertificate == nil {
 			return fmt.Errorf("VIDEO_CERTIFICATE_REQUIRED asset_id=%q sha256=%q", asset.AssetID, asset.SHA256)
 		}
-		if !reflect.DeepEqual(stored, asset.SourceCertificate) {
+		if !reflect.DeepEqual(stored, asset.SourceCertificate) ||
+			!strings.EqualFold(strings.TrimSpace(asset.SHA256), stored.SHA256) ||
+			asset.SizeBytes != stored.SizeBytes {
 			return fmt.Errorf("VIDEO_CERTIFICATE_MISMATCH asset_id=%q sha256=%q", asset.AssetID, asset.SHA256)
 		}
 	}
