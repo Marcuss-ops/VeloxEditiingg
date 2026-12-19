@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.87] - 2026-12-19
+
+### Fixed — allow bounded full-frame validation of long-form assembly output
+
+- Worker output validation uses a five-minute bounded ffprobe timeout for its independent `-count_frames` pass. This prevents valid long-form videos from failing after assembly solely because the previous 30-second probe deadline expired; caller cancellation still stops the probe immediately.
+
 ## [1.4.86] - 2026-12-19
 
 ### Fixed — preserve a fresh certified plan receipt during assembly recovery

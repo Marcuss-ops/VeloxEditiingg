@@ -16,7 +16,11 @@ var (
 	ErrProbeKilled  = errors.New("ffprobe killed")
 )
 
-const mediaProbeTimeout = 30 * time.Second
+// Full-duration output validation uses -count_frames. A valid long-form
+// delivery can need substantially more than 30 seconds to walk every frame,
+// especially on the production worker's CPU quota. Keep a generous bounded
+// timeout while still honoring caller cancellation.
+const mediaProbeTimeout = 5 * time.Minute
 
 // manifest_ffprobe.go owns the best-effort ffprobe enrichment of
 // OutputManifest (ProbeMediaDetails + parseFfprobeJSON) and the legacy

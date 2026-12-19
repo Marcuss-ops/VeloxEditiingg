@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func installFakeFFprobe(t *testing.T, script string) {
@@ -31,5 +32,11 @@ func TestProbeMediaDetails_ClassifiesExternalKill(t *testing.T) {
 	_, err := probeMediaDetailsWithTimeout(context.Background(), "fixture.mp4", 2_000_000_000)
 	if !errors.Is(err, ErrProbeKilled) {
 		t.Fatalf("ProbeMediaDetails error = %v, want ErrProbeKilled", err)
+	}
+}
+
+func TestDefaultProbeTimeoutSupportsLongFormOutputValidation(t *testing.T) {
+	if mediaProbeTimeout < 5*time.Minute {
+		t.Fatalf("default ffprobe timeout = %s, want at least 5m for full-duration frame counting", mediaProbeTimeout)
 	}
 }
