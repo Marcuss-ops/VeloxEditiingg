@@ -120,6 +120,35 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestAdminRecoveryPlanMatchesCertifiedEnrichment(t *testing.T) {
+	var accepted contract.CompiledRenderPlanV2
+	if err := json.Unmarshal([]byte(retryTestPlan(t)), &accepted); err != nil {
+		t.Fatal(err)
+	}
+	finalized := accepted
+	finalized.Assets = append([]contract.AssetRefV2(nil), accepted.Assets...)
+	for i := range finalized.Assets {
+		asset := &finalized.Assets[i]
+		if asset.Kind != "video" {
+			continue
+		}
+		asset.SourceCertificate = nil
+		asset.ProfileID, asset.FrameCount, asset.Width, asset.Height = "", 0, 0, 0
+		asset.FirstFrameKeyframe, asset.ClosedGOP, asset.ExtradataSHA256 = false, false, ""
+		asset.DurationUS = 0
+	}
+	if !adminRecoveryPlanMatchesAccepted(&finalized, &accepted) {
+		t.Fatal("an accepted producer plan must match its persisted certified video enrichment")
+	}
+	changedTimeline := accepted
+	changedTimeline.VideoTracks = append([]contract.VideoTrackV2(nil), accepted.VideoTracks...)
+	changedTimeline.VideoTracks[0].Segments = append([]contract.VideoSegmentV2(nil), accepted.VideoTracks[0].Segments...)
+	changedTimeline.VideoTracks[0].Segments[0].TimelineStartFrame++
+	if adminRecoveryPlanMatchesAccepted(&changedTimeline, &accepted) {
+		t.Fatal("recovery must reject changed editorial timeline data")
+	}
+}
+
 func TestReconcileFailedAssemblyJobRefusesActiveTask(t *testing.T) {
 	ctx := context.Background()
 	db := newTestPipelineRunStore(t)

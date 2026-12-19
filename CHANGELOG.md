@@ -1,5 +1,12 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.79] - 2026-12-19
+
+### Fixed — admit certified sources and worker-rendered fragments during assembly recovery
+
+- Recovery now binds an accepted video plan to the exact source certificates in the Master registry, even when the producer plan predates certificate enrichment. Prepared `final-fragment-*` videos are admitted only with fresh worker-probed identity and matching video metadata.
+- Assembly recovery compares the original editorial plan and asset identities while allowing only certificate-derived media enrichment. It verifies source certificates and worker-owned prepared fragments before persisting the required-asset manifest or requeueing assembly.
+
 ## [1.4.78] - 2026-12-19
 
 ### Fixed — persist required runtime assets and recover assembly safely

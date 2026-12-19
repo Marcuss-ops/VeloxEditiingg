@@ -1,0 +1,45 @@
+package pipeline
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"velox-shared/contract"
+)
+
+type sourceCertificateReaderStub struct {
+	certificate *contract.VideoSourceCertificateV1
+	found       bool
+}
+
+func (s sourceCertificateReaderStub) GetVideoSourceCertificate(context.Context, string) (*contract.VideoSourceCertificateV1, bool, error) {
+	return s.certificate, s.found, nil
+}
+
+func TestValidatePlanSourceCertificatesBindsAcceptedPlanToRegistry(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	certificate := &contract.VideoSourceCertificateV1{SHA256: sha, SizeBytes: 123}
+	plan := &contract.CompiledRenderPlanV2{Assets: []contract.AssetRefV2{{AssetID: "source", Kind: "video", SHA256: sha, SizeBytes: 123}}}
+	if err := validatePlanSourceCertificates(context.Background(), sourceCertificateReaderStub{certificate: certificate, found: true}, plan); err != nil {
+		t.Fatalf("bind registry certificate to accepted plan: %v", err)
+	}
+	if plan.Assets[0].SourceCertificate != certificate {
+		t.Fatal("accepted plan copy did not receive the registry certificate")
+	}
+
+	wrongSize := &contract.CompiledRenderPlanV2{Assets: []contract.AssetRefV2{{AssetID: "source", Kind: "video", SHA256: sha, SizeBytes: 124}}}
+	if err := validatePlanSourceCertificates(context.Background(), sourceCertificateReaderStub{certificate: certificate, found: true}, wrongSize); err == nil {
+		t.Fatal("registry certificate with a different size must be rejected")
+	}
+}
+
+func TestPreparedAssemblyVideoDoesNotRequireSourceCertificate(t *testing.T) {
+	plan := &contract.CompiledRenderPlanV2{
+		Output: contract.OutputContractV2{ProfileID: "VELOX_ASSEMBLY_READY_V1"},
+		Assets: []contract.AssetRefV2{{AssetID: "final-fragment-test", Kind: "video", ProfileID: "VELOX_ASSEMBLY_READY_V1", FrameCount: 48, Width: 1920, Height: 1080, FirstFrameKeyframe: true, ClosedGOP: true, ExtradataSHA256: contract.CanonicalVideoExtradataSHA256}},
+	}
+	if err := validatePlanSourceCertificates(context.Background(), nil, plan); err != nil {
+		t.Fatalf("prepared worker video should use media admission instead of source certification: %v", err)
+	}
+}

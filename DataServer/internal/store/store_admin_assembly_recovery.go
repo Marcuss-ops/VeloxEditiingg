@@ -174,12 +174,7 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	if json.Unmarshal([]byte(acceptedPlanJSON), &acceptedPlan) != nil || contract.ValidateCompiledRenderPlanV2(&acceptedPlan) != nil {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
-	acceptedCanonical, err := acceptedPlan.CanonicalJSON()
-	if err != nil {
-		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
-	}
-	acceptedHash := sha256.Sum256(acceptedCanonical)
-	if !strings.EqualFold(hex.EncodeToString(acceptedHash[:]), manifestSHA) {
+	if !adminRecoveryPlanMatchesAccepted(&acceptedPlan, plan) {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
 	requiredAssets, err := verifyRecoveryRequiredAssetManifest(ctx, conn, request.JobID, plan, manifestSHA, time.Now().UTC().Format(time.RFC3339Nano))
@@ -375,6 +370,12 @@ func verifyRecoveryRequiredAssetManifest(ctx context.Context, conn *sql.Conn, jo
 			}
 			continue
 		}
+		if asset.SourceCertificate == nil && isRecoveryPreparedVideo(asset, plan.Output.ProfileID) {
+			if !recoveryPreparedVideoVerified(ctx, conn, asset) {
+				return 0, ErrAdminAssemblyRecoveryNotEligible
+			}
+			continue
+		}
 		if asset.SourceCertificate == nil || asset.SourceCertificate.Validate() != nil ||
 			!strings.EqualFold(asset.SourceCertificate.SHA256, asset.SHA256) || asset.SourceCertificate.SizeBytes != asset.SizeBytes {
 			return 0, ErrAdminAssemblyRecoveryNotEligible
@@ -410,6 +411,86 @@ func verifyRecoveryRequiredAssetManifest(ctx context.Context, conn *sql.Conn, jo
 		return 0, ErrAdminAssemblyRecoveryNotEligible
 	}
 	return len(expected), nil
+}
+
+// Runtime FINALIZE enriches source-video AssetRefs with immutable worker
+// certificates and the corresponding prepared-media fields. Those verified
+// fields may differ from the producer's accepted plan; editorial structure
+// and content identity may not.
+func adminRecoveryPlanMatchesAccepted(accepted, finalized *contract.CompiledRenderPlanV2) bool {
+	if accepted == nil || finalized == nil || len(accepted.Assets) != len(finalized.Assets) {
+		return false
+	}
+	acceptedByID := make(map[string]contract.AssetRefV2, len(accepted.Assets))
+	for _, asset := range accepted.Assets {
+		acceptedByID[asset.AssetID] = asset
+	}
+	normalized := *finalized
+	normalized.Assets = append([]contract.AssetRefV2(nil), finalized.Assets...)
+	for i := range normalized.Assets {
+		asset := &normalized.Assets[i]
+		base, ok := acceptedByID[asset.AssetID]
+		if !ok || base.SHA256 != asset.SHA256 || base.SizeBytes != asset.SizeBytes || base.Kind != asset.Kind ||
+			base.AssetKey != asset.AssetKey || base.SourceKind != asset.SourceKind || base.DriveFileID != asset.DriveFileID || base.MIME != asset.MIME {
+			return false
+		}
+		if asset.Kind != "video" || asset.SourceCertificate == nil {
+			continue
+		}
+		certificate := asset.SourceCertificate
+		if certificate.Validate() != nil || !strings.EqualFold(certificate.SHA256, asset.SHA256) || certificate.SizeBytes != asset.SizeBytes ||
+			asset.DurationUS != certificate.DurationUS || asset.Width != certificate.Evidence.Width || asset.Height != certificate.Evidence.Height ||
+			asset.ProfileID != certificate.ProfileID || asset.FrameCount != certificate.Evidence.FrameCount ||
+			asset.FirstFrameKeyframe != certificate.Evidence.FirstFrameKeyframe || !asset.ClosedGOP ||
+			!strings.EqualFold(asset.ExtradataSHA256, certificate.Evidence.ExtradataSHA256) {
+			return false
+		}
+		// Drop only certificate-derived fields for the comparison. The stored
+		// certificate itself is checked against the Master registry below.
+		asset.DurationUS = base.DurationUS
+		asset.Width, asset.Height = base.Width, base.Height
+		asset.ProfileID, asset.FrameCount = base.ProfileID, base.FrameCount
+		asset.FirstFrameKeyframe, asset.ClosedGOP = base.FirstFrameKeyframe, base.ClosedGOP
+		asset.ExtradataSHA256 = base.ExtradataSHA256
+		asset.SourceCertificate = base.SourceCertificate
+	}
+	acceptedJSON, err := accepted.CanonicalJSON()
+	if err != nil {
+		return false
+	}
+	finalizedJSON, err := normalized.CanonicalJSON()
+	return err == nil && reflect.DeepEqual(acceptedJSON, finalizedJSON)
+}
+
+func isRecoveryPreparedVideo(asset contract.AssetRefV2, outputProfileID string) bool {
+	return strings.HasPrefix(strings.TrimSpace(asset.AssetID), "final-fragment-") && asset.ProfileID != "" &&
+		asset.ProfileID == outputProfileID && asset.FrameCount > 0 && asset.Width > 0 && asset.Height > 0 &&
+		asset.FirstFrameKeyframe && asset.ClosedGOP && strings.TrimSpace(asset.ExtradataSHA256) != ""
+}
+
+func recoveryPreparedVideoVerified(ctx context.Context, conn *sql.Conn, asset contract.AssetRefV2) bool {
+	var storedSHA, storedKind, status, metadataJSON string
+	var storedSize, duration int64
+	var metadataVerified int
+	err := conn.QueryRowContext(ctx, `SELECT sha256,size_bytes,kind,duration_us,media_metadata_json,media_metadata_verified,verification_status
+		FROM asset_identity_catalog WHERE asset_id=? AND julianday(verified_at)>=julianday(?)`, asset.AssetID,
+		time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339Nano)).Scan(&storedSHA, &storedSize, &storedKind, &duration, &metadataJSON, &metadataVerified, &status)
+	if err != nil || !strings.EqualFold(storedSHA, asset.SHA256) || storedSize != asset.SizeBytes || !strings.EqualFold(storedKind, "video") ||
+		duration != asset.DurationUS || metadataVerified != 1 || status != "MEDIA_VERIFIED" {
+		return false
+	}
+	var metadata struct {
+		Codec    string `json:"codec"`
+		Duration int64  `json:"duration_us"`
+		Width    int    `json:"width"`
+		Height   int    `json:"height"`
+		HasVideo bool   `json:"has_video"`
+	}
+	if json.Unmarshal([]byte(metadataJSON), &metadata) != nil {
+		return false
+	}
+	return strings.EqualFold(metadata.Codec, "h264") && metadata.Duration == asset.DurationUS && metadata.Width == asset.Width &&
+		metadata.Height == asset.Height && metadata.HasVideo
 }
 
 func persistRecoveryManifestIfMissing(ctx context.Context, conn *sql.Conn, jobID string, plan *contract.CompiledRenderPlanV2, now string) error {

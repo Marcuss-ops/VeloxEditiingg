@@ -360,8 +360,16 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 }
 
 func validatePlanSourceCertificates(ctx context.Context, reader videoSourceCertificateReader, plan *contract.CompiledRenderPlanV2) error {
-	for _, asset := range plan.Assets {
+	for i := range plan.Assets {
+		asset := &plan.Assets[i]
 		if asset.Kind != "video" {
+			continue
+		}
+		// Rendered assembly fragments are worker-owned media, not source
+		// certificates. Their exact hash/size and probed video metadata are
+		// checked by AdmissionPreflight below. Source videos still require the
+		// immutable certificate registered for their SHA.
+		if asset.SourceCertificate == nil && isPreparedAssemblyVideo(*asset, plan.Output.ProfileID) {
 			continue
 		}
 		if reader == nil {
@@ -371,16 +379,29 @@ func validatePlanSourceCertificates(ctx context.Context, reader videoSourceCerti
 		if err != nil {
 			return fmt.Errorf("VIDEO_CERTIFICATE_LOOKUP_FAILED asset_id=%q: %w", asset.AssetID, err)
 		}
-		if !found || asset.SourceCertificate == nil {
+		if !found {
 			return fmt.Errorf("VIDEO_CERTIFICATE_REQUIRED asset_id=%q sha256=%q", asset.AssetID, asset.SHA256)
 		}
-		if !reflect.DeepEqual(stored, asset.SourceCertificate) ||
-			!strings.EqualFold(strings.TrimSpace(asset.SHA256), stored.SHA256) ||
-			asset.SizeBytes != stored.SizeBytes {
+		if !strings.EqualFold(strings.TrimSpace(asset.SHA256), stored.SHA256) || asset.SizeBytes != stored.SizeBytes {
+			return fmt.Errorf("VIDEO_CERTIFICATE_MISMATCH asset_id=%q sha256=%q", asset.AssetID, asset.SHA256)
+		}
+		if asset.SourceCertificate == nil {
+			// Accepted producer plans can predate worker certification. Bind the
+			// plan copy to the exact current registry proof; never write this
+			// enrichment back into the persisted accepted manifest.
+			asset.SourceCertificate = stored
+		} else if !reflect.DeepEqual(stored, asset.SourceCertificate) {
 			return fmt.Errorf("VIDEO_CERTIFICATE_MISMATCH asset_id=%q sha256=%q", asset.AssetID, asset.SHA256)
 		}
 	}
 	return nil
+}
+
+func isPreparedAssemblyVideo(asset contract.AssetRefV2, outputProfileID string) bool {
+	return strings.HasPrefix(strings.TrimSpace(asset.AssetID), "final-fragment-") &&
+		asset.ProfileID != "" && asset.ProfileID == outputProfileID && asset.FrameCount > 0 &&
+		asset.Width > 0 && asset.Height > 0 && asset.FirstFrameKeyframe && asset.ClosedGOP &&
+		strings.TrimSpace(asset.ExtradataSHA256) != ""
 }
 
 func compiledPlanAssetRequirements(plan *contract.CompiledRenderPlanV2) ([]voiceoverassets.AssetAdmissionRequirement, error) {
