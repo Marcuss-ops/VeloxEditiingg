@@ -28,21 +28,39 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 	payload, err := json.Marshal(map[string]interface{}{
 		contract.PayloadKeyCompiledRenderPlanJSON: planJSON,
 		contract.PayloadKeyCompiledRenderPlanSHA:  hex.EncodeToString(planHash[:]),
-		"runtime_assets_pending":                  false,
+		"runtime_assets_pending":                  true,
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().ExecContext(ctx, `UPDATE jobs SET request_json=? WHERE job_id='job-admin-recovery'`, string(payload)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.DB().ExecContext(ctx, `INSERT INTO task_specs(task_id,executor_id,payload_json,created_at) VALUES('task-admin-recovery',?,?,?)`, contract.VideoAssemblyCopyExecutorID, string(payload), now); err != nil {
 		t.Fatal(err)
 	}
+	var plan contract.CompiledRenderPlanV2
+	if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
+		t.Fatal(err)
+	}
+	certificateJSON, err := json.Marshal(plan.Assets[1].SourceCertificate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().ExecContext(ctx, `INSERT INTO video_source_certificates(source_reference,source_sha256,source_size_bytes,profile_revision,certificate_json,created_at) VALUES('video',?,?, ?,?,?)`, plan.Assets[1].SHA256, plan.Assets[1].SizeBytes, plan.Assets[1].SourceCertificate.PreparationRevision, string(certificateJSON), now); err != nil {
+		t.Fatalf("insert source certificate: %v", err)
+	}
+	if err := db.RecordWorkerAssetMediaEvidence(ctx, WorkerAssetMediaEvidence{
+		AssetID: "audio", WorkerID: "worker-1", SHA256: strings.Repeat("a", 64), SizeBytes: 10,
+		Kind: "audio", DurationUS: 1_000_000, Format: "mov,mp4", AudioCodec: "aac", HasAudio: true,
+		MetadataVerified: true, ProbeStatus: "VERIFIED",
+	}); err != nil {
+		t.Fatalf("insert worker audio evidence: %v", err)
+	}
 	for i, sha := range []string{strings.Repeat("a", 64), strings.Repeat("b", 64)} {
 		assetKey := "sha256:" + sha
 		if _, err := db.DB().ExecContext(ctx, `INSERT INTO worker_asset_downloads(worker_id,asset_key,asset_id,sha256,state,attempt,received_at,hash_verified) VALUES('worker-1',?,?,?,'CACHE_HIT',1,?,1)`, assetKey, sha, sha, now); err != nil {
 			t.Fatalf("insert verified worker cache row %d: %v", i, err)
-		}
-		if _, err := db.DB().ExecContext(ctx, `INSERT INTO job_asset_refs(job_id,worker_id,asset_key,asset_id,created_at) VALUES('job-admin-recovery','worker-1',?,?,?)`, assetKey, sha, now); err != nil {
-			t.Fatalf("insert job asset ref %d: %v", i, err)
 		}
 	}
 
@@ -67,6 +85,22 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 	}
 	if jobStatus != "PENDING" || taskStatus != "READY" || taskRevision != 5 {
 		t.Fatalf("recovery states job=%s task=%s revision=%d", jobStatus, taskStatus, taskRevision)
+	}
+	var recoveredPayload string
+	if err := db.DB().QueryRowContext(ctx, `SELECT payload_json FROM task_specs WHERE task_id=?`, result.TaskID).Scan(&recoveredPayload); err != nil {
+		t.Fatal(err)
+	}
+	var recoveredSpec map[string]any
+	if err := json.Unmarshal([]byte(recoveredPayload), &recoveredSpec); err != nil || recoveredSpec["runtime_assets_pending"] != false {
+		t.Fatalf("runtime asset wait state was not cleared: payload=%s err=%v", recoveredPayload, err)
+	}
+	var requiredCount int
+	if err := db.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM job_required_assets WHERE job_id=?`, request.JobID).Scan(&requiredCount); err != nil || requiredCount != 2 {
+		t.Fatalf("durable required asset manifest count=%d err=%v", requiredCount, err)
+	}
+	var refCount int
+	if err := db.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM job_asset_refs WHERE job_id=?`, request.JobID).Scan(&refCount); err != nil || refCount != 2 {
+		t.Fatalf("reconciled transfer references=%d err=%v", refCount, err)
 	}
 	var auditCount int
 	if err := db.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE request_id=? AND action='admin_job_assembly_reconciled'`, request.RequestID).Scan(&auditCount); err != nil {

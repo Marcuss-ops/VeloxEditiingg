@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +127,28 @@ func TestRetryFailedAssemblyRejectsPendingPreparation(t *testing.T) {
 
 func retryTestPlan(t *testing.T) string {
 	t.Helper()
+	profile := contract.CanonicalVideoProfileV1Default
+	revision, err := contract.VideoWindowPreparationRevision(profile, contract.CanonicalPreparationQualityPolicyDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	level, err := strconv.Atoi(strings.ReplaceAll(profile.CodecLevel, ".", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frameCount := int64(profile.FPSNum / profile.FPSDen)
+	sourceDurationUS := frameCount * int64(profile.FPSDen) * 1_000_000 / int64(profile.FPSNum)
+	certificate := &contract.VideoSourceCertificateV1{
+		Version: 1, SHA256: strings.Repeat("b", 64), SizeBytes: 10,
+		ProfileID: profile.ProfileID, PreparationRevision: revision, DurationUS: sourceDurationUS,
+		KeyframesUS: []int64{0},
+		Evidence: contract.VideoWindowOutputEvidenceV1{
+			Codec: profile.Codec, Profile: strings.ToLower(profile.CodecProfile), Level: level,
+			Width: profile.Width, Height: profile.Height, PixelFormat: profile.PixelFormat,
+			FPSNum: profile.FPSNum, FPSDen: profile.FPSDen, TimeBaseNum: 1, TimeBaseDen: 90000,
+			FrameCount: frameCount, FirstFrameKeyframe: true, ExtradataSHA256: contract.CanonicalVideoExtradataSHA256,
+		},
+	}
 	plan := &contract.CompiledRenderPlanV2{
 		PlanVersion: contract.CompiledPlanVersionV2, TimelineRevision: 1,
 		TimelineSHA256: strings.Repeat("c", 64), DurationUS: 1_000_000,
@@ -134,7 +157,9 @@ func retryTestPlan(t *testing.T) string {
 		VideoTracks: []contract.VideoTrackV2{{TrackID: "main", Segments: []contract.VideoSegmentV2{{SegmentID: "s1", AssetID: "video", SHA256: strings.Repeat("b", 64), FrameCount: 30, SourceDurationUS: 1_000_000}}}},
 		Assets: []contract.AssetRefV2{
 			{AssetID: "audio", SHA256: strings.Repeat("a", 64), SizeBytes: 10, Kind: "final_audio", MIME: "audio/mp4", DurationUS: 1_000_000},
-			{AssetID: "video", SHA256: strings.Repeat("b", 64), SizeBytes: 10, Kind: "video", MIME: "video/mp4", DurationUS: 1_000_000},
+			{AssetID: "video", SHA256: strings.Repeat("b", 64), SizeBytes: 10, Kind: "video", MIME: "video/mp4", DurationUS: sourceDurationUS,
+				ProfileID: profile.StreamProfile(), FrameCount: frameCount, Width: profile.Width, Height: profile.Height,
+				FirstFrameKeyframe: true, ClosedGOP: true, ExtradataSHA256: certificate.Evidence.ExtradataSHA256, SourceCertificate: certificate},
 		},
 	}
 	if err := contract.ValidateCompiledRenderPlanV2(plan); err != nil {

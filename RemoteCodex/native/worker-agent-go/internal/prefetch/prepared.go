@@ -129,6 +129,13 @@ const PreparationStatePrepared = "PREPARED"
 // metadata cache backed by the worker's canonical cache integrity evidence.
 type MetadataResolver func(context.Context, futureasset.AssetManifest, downloader.CacheResolution) (PreparedAssetMetadata, error)
 
+// VerifyPreparedAssetMetadata runs the production integrity and media probe
+// path for a content-addressed cache resolution. It is also used by the
+// explicit asset-prewarm operation when refreshing worker media evidence.
+func VerifyPreparedAssetMetadata(ctx context.Context, asset futureasset.AssetManifest, resolved downloader.CacheResolution) (PreparedAssetMetadata, error) {
+	return defaultMetadataResolver(ctx, asset, resolved)
+}
+
 // defaultMetadataResolver resolves metadata after the canonical cache/download
 // phase. The cache resolver has already verified the content identity, so this
 // path deliberately reuses that SHA and the durable media-metadata sidecar

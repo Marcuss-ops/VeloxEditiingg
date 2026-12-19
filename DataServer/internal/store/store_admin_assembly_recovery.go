@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"velox-server/internal/statemachine"
 	"velox-server/internal/taskgraph"
 	"velox-shared/contract"
+	"velox-shared/taskcontract"
 )
 
 var (
@@ -112,13 +114,13 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	}
 
 	var taskID, taskStatus, specExecutorID, dependsOnJSON, payloadJSON string
-	var taskRevision, taskAttempts int
+	var taskRevision, taskAttempts, specVersion int
 	err = conn.QueryRowContext(ctx, `
-		SELECT t.task_id,t.status,t.revision,t.attempt_count,s.executor_id,
+		SELECT t.task_id,t.status,t.revision,t.attempt_count,s.spec_version,s.executor_id,
 		       COALESCE(t.depends_on,'[]'),COALESCE(s.payload_json,'{}')
 		  FROM tasks t JOIN task_specs s ON s.task_id=t.task_id
 		 WHERE t.job_id=? AND t.executor_id=?`, request.JobID, contract.VideoAssemblyCopyExecutorID).
-		Scan(&taskID, &taskStatus, &taskRevision, &taskAttempts, &specExecutorID, &dependsOnJSON, &payloadJSON)
+		Scan(&taskID, &taskStatus, &taskRevision, &taskAttempts, &specVersion, &specExecutorID, &dependsOnJSON, &payloadJSON)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
@@ -149,9 +151,6 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
 		return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: decode task spec: %w", err)
 	}
-	if pending, ok := payload["runtime_assets_pending"].(bool); ok && pending {
-		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
-	}
 	plan, err := contract.DecodeCompiledRenderPlanV2Payload(payload)
 	if err != nil || plan == nil || contract.ValidateCompiledRenderPlanV2(plan) != nil {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
@@ -161,19 +160,37 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 		return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: encode validated plan: %w", err)
 	}
 	planHash := sha256.Sum256(encodedPlan)
-	assetSHAs := make(map[string]struct{}, len(plan.Assets))
-	for _, asset := range plan.Assets {
-		if asset.SHA256 == "" || asset.SizeBytes <= 0 {
-			return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
-		}
-		assetSHAs[asset.SHA256] = struct{}{}
+	manifestSHA := hex.EncodeToString(planHash[:])
+	var acceptedPayload string
+	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(request_json,'{}') FROM jobs WHERE job_id=?`, request.JobID).Scan(&acceptedPayload); err != nil {
+		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery accepted manifest lookup", err)
 	}
-	verifiedSHAs, err := loadVerifiedAssemblyAssetSHAs(ctx, conn, request.JobID, assetSHAs)
+	var acceptedEnvelope map[string]json.RawMessage
+	var acceptedPlanJSON string
+	if json.Unmarshal([]byte(acceptedPayload), &acceptedEnvelope) != nil || json.Unmarshal(acceptedEnvelope[contract.PayloadKeyCompiledRenderPlanJSON], &acceptedPlanJSON) != nil {
+		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
+	}
+	var acceptedPlan contract.CompiledRenderPlanV2
+	if json.Unmarshal([]byte(acceptedPlanJSON), &acceptedPlan) != nil || contract.ValidateCompiledRenderPlanV2(&acceptedPlan) != nil {
+		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
+	}
+	acceptedCanonical, err := acceptedPlan.CanonicalJSON()
+	if err != nil {
+		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
+	}
+	acceptedHash := sha256.Sum256(acceptedCanonical)
+	if !strings.EqualFold(hex.EncodeToString(acceptedHash[:]), manifestSHA) {
+		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
+	}
+	requiredAssets, err := verifyRecoveryRequiredAssetManifest(ctx, conn, request.JobID, plan, manifestSHA, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return AdminAssemblyRecoveryResult{}, err
 	}
-	if len(verifiedSHAs) != len(assetSHAs) {
+	if requiredAssets == 0 {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
+	}
+	if err := reconcileJobAssetRefsFromManifest(ctx, conn, request.JobID, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return AdminAssemblyRecoveryResult{}, err
 	}
 
 	dependenciesComplete, err := adminAssemblyRecoveryDependenciesComplete(ctx, conn, request.JobID, dependsOnJSON)
@@ -192,6 +209,23 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	payload["runtime_assets_pending"] = false
+	delete(payload, "runtime_finalize_status")
+	delete(payload, "runtime_finalize_error")
+	delete(payload, "runtime_finalize_missing_assets")
+	delete(payload, "runtime_finalize_retry_at")
+	delete(payload, "runtime_finalize_retry_count")
+	encodedPayload, err := json.Marshal(payload)
+	if err != nil {
+		return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: encode task spec: %w", err)
+	}
+	specHash, err := (&taskcontract.TaskSpec{Version: specVersion, JobID: request.JobID, ExecutorID: specExecutorID, Payload: payload}).SpecHash()
+	if err != nil {
+		return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: hash task spec: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE task_specs SET payload_json=?,spec_hash=? WHERE task_id=?`, string(encodedPayload), specHash, taskID); err != nil {
+		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery task spec update", err)
+	}
 	updated, err := conn.ExecContext(ctx, `
 		UPDATE tasks
 		   SET status='READY',worker_id='',lease_id='',lease_expires_at=NULL,attempt_id=NULL,
@@ -223,7 +257,7 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 
 	result := AdminAssemblyRecoveryResult{
 		JobID: request.JobID, TaskID: taskID, Status: string(jobs.StatusPending),
-		PlanSHA256: hex.EncodeToString(planHash[:]), RequiredAssets: len(assetSHAs),
+		PlanSHA256: manifestSHA, RequiredAssets: requiredAssets,
 	}
 	metadata, err := json.Marshal(adminAssemblyRecoveryAudit{AdminAssemblyRecoveryResult: result, Reason: request.Reason})
 	if err != nil {
@@ -278,37 +312,165 @@ func replayAdminAssemblyRecovery(ctx context.Context, conn *sql.Conn, eventID, j
 	return prior.AdminAssemblyRecoveryResult, true, nil
 }
 
-func loadVerifiedAssemblyAssetSHAs(ctx context.Context, conn *sql.Conn, jobID string, required map[string]struct{}) (map[string]struct{}, error) {
-	rows, err := conn.QueryContext(ctx, `
-		SELECT d.asset_id,d.asset_key,d.sha256
-		  FROM job_asset_refs r
-		  JOIN worker_asset_downloads d ON d.worker_id=r.worker_id AND d.asset_key=r.asset_key
-		 WHERE r.job_id=? AND d.hash_verified=1 AND d.state IN ('READY','CACHE_HIT')`, jobID)
-	if err != nil {
-		return nil, wrapDBInfrastructure("admin assembly recovery verified-asset lookup", err)
+func verifyRecoveryRequiredAssetManifest(ctx context.Context, conn *sql.Conn, jobID string, plan *contract.CompiledRenderPlanV2, manifestSHA, now string) (int, error) {
+	if plan == nil || manifestSHA == "" {
+		return 0, ErrAdminAssemblyRecoveryNotEligible
 	}
-	verified := make(map[string]struct{}, len(required))
+	if err := persistRecoveryManifestIfMissing(ctx, conn, jobID, plan, now); err != nil {
+		return 0, err
+	}
+	expected := make(map[string]requiredAssetManifestItem, len(plan.Assets)+1)
+	add := func(assetID, sha string, size int64, kind string) bool {
+		assetID, sha, kind = strings.TrimSpace(assetID), strings.ToLower(strings.TrimSpace(sha)), strings.ToLower(strings.TrimSpace(kind))
+		if assetID == "" || len(sha) != 64 || size <= 0 {
+			return false
+		}
+		if prior, ok := expected[assetID]; ok {
+			return prior.sha256 == sha && prior.size == size && prior.kind == kind
+		}
+		expected[assetID] = requiredAssetManifestItem{assetID: assetID, sha256: sha, size: size, kind: kind}
+		return true
+	}
+	for _, asset := range plan.Assets {
+		if !add(asset.AssetID, asset.SHA256, asset.SizeBytes, asset.Kind) {
+			return 0, ErrAdminAssemblyRecoveryNotEligible
+		}
+	}
+	if !add(plan.FinalAudio.AssetID, plan.FinalAudio.SHA256, plan.FinalAudio.SizeBytes, "final_audio") {
+		return 0, ErrAdminAssemblyRecoveryNotEligible
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT asset_id,sha256,size_bytes,kind,manifest_sha256 FROM job_required_assets WHERE job_id=?`, jobID)
+	if err != nil {
+		return 0, wrapDBInfrastructure("admin assembly recovery manifest lookup", err)
+	}
+	seen := make(map[string]struct{}, len(expected))
 	for rows.Next() {
-		var assetID, assetKey, sha string
-		if err := rows.Scan(&assetID, &assetKey, &sha); err != nil {
+		var id, sha, kind, storedManifest string
+		var size int64
+		if err := rows.Scan(&id, &sha, &size, &kind, &storedManifest); err != nil {
 			_ = rows.Close()
-			return nil, wrapDBInfrastructure("admin assembly recovery verified-asset scan", err)
+			return 0, wrapDBInfrastructure("admin assembly recovery manifest scan", err)
 		}
-		for _, candidate := range []string{assetID, assetKey, sha} {
-			candidate = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(candidate)), "sha256:")
-			if _, ok := required[candidate]; candidate != "" && ok {
-				verified[candidate] = struct{}{}
-			}
+		want, ok := expected[id]
+		if !ok || !strings.EqualFold(sha, want.sha256) || size != want.size || !strings.EqualFold(kind, want.kind) || !strings.EqualFold(storedManifest, manifestSHA) {
+			_ = rows.Close()
+			return 0, ErrAdminAssemblyRecoveryNotEligible
 		}
+		seen[id] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, wrapDBInfrastructure("admin assembly recovery verified-asset rows", err)
+		return 0, wrapDBInfrastructure("admin assembly recovery manifest rows", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, wrapDBInfrastructure("admin assembly recovery verified-asset close", err)
+		return 0, wrapDBInfrastructure("admin assembly recovery manifest close", err)
 	}
-	return verified, nil
+	if len(seen) != len(expected) {
+		return 0, ErrAdminAssemblyRecoveryNotEligible
+	}
+	for _, asset := range plan.Assets {
+		if !strings.EqualFold(strings.TrimSpace(asset.Kind), "video") {
+			if !recoveryNonVideoAssetVerified(ctx, conn, asset.AssetID, asset.SHA256, asset.SizeBytes, asset.Kind) {
+				return 0, ErrAdminAssemblyRecoveryNotEligible
+			}
+			continue
+		}
+		if asset.SourceCertificate == nil || asset.SourceCertificate.Validate() != nil ||
+			!strings.EqualFold(asset.SourceCertificate.SHA256, asset.SHA256) || asset.SourceCertificate.SizeBytes != asset.SizeBytes {
+			return 0, ErrAdminAssemblyRecoveryNotEligible
+		}
+		certRows, certErr := conn.QueryContext(ctx, `SELECT certificate_json FROM video_source_certificates WHERE source_sha256=? AND source_size_bytes=?`, strings.ToLower(asset.SHA256), asset.SizeBytes)
+		if certErr != nil {
+			return 0, wrapDBInfrastructure("admin assembly recovery video certificate lookup", certErr)
+		}
+		matched := false
+		for certRows.Next() {
+			var encoded string
+			if scanErr := certRows.Scan(&encoded); scanErr != nil {
+				_ = certRows.Close()
+				return 0, wrapDBInfrastructure("admin assembly recovery video certificate scan", scanErr)
+			}
+			var stored contract.VideoSourceCertificateV1
+			if json.Unmarshal([]byte(encoded), &stored) == nil && stored.Validate() == nil && reflect.DeepEqual(stored, *asset.SourceCertificate) {
+				matched = true
+			}
+		}
+		if certErr := certRows.Err(); certErr != nil {
+			_ = certRows.Close()
+			return 0, wrapDBInfrastructure("admin assembly recovery video certificate rows", certErr)
+		}
+		if closeErr := certRows.Close(); closeErr != nil {
+			return 0, wrapDBInfrastructure("admin assembly recovery video certificate close", closeErr)
+		}
+		if !matched {
+			return 0, ErrAdminAssemblyRecoveryNotEligible
+		}
+	}
+	if !recoveryNonVideoAssetVerified(ctx, conn, plan.FinalAudio.AssetID, plan.FinalAudio.SHA256, plan.FinalAudio.SizeBytes, "final_audio") {
+		return 0, ErrAdminAssemblyRecoveryNotEligible
+	}
+	return len(expected), nil
+}
+
+func persistRecoveryManifestIfMissing(ctx context.Context, conn *sql.Conn, jobID string, plan *contract.CompiledRenderPlanV2, now string) error {
+	var count int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM job_required_assets WHERE job_id=?`, jobID).Scan(&count); err != nil {
+		return wrapDBInfrastructure("admin assembly recovery manifest count", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	if _, err := persistPlanRequiredAssetsTx(ctx, conn, jobID, plan, now); err != nil {
+		return wrapDBInfrastructure("admin assembly recovery manifest backfill", err)
+	}
+	return nil
+}
+
+func reconcileJobAssetRefsFromManifest(ctx context.Context, conn *sql.Conn, jobID, now string) error {
+	// This backfills transfer relationships only when the worker already
+	// reported a completed, hash-verified transfer for an immutable manifest
+	// identity. The manifest remains authoritative for required assets; missing
+	// transfer telemetry does not block assembly recovery.
+	_, err := conn.ExecContext(ctx, `INSERT INTO job_asset_refs
+		(job_id,worker_id,asset_key,transfer_id,asset_id,role,scene_ids_json,task_id,created_at)
+		SELECT r.job_id,d.worker_id,d.asset_key,d.transfer_id,r.asset_id,r.kind,'[]',d.task_id,?
+		  FROM job_required_assets r
+		  JOIN worker_asset_downloads d ON LOWER(d.sha256)=LOWER(r.sha256)
+		 WHERE r.job_id=? AND d.hash_verified=1 AND d.state IN ('READY','CACHE_HIT')
+		ON CONFLICT(job_id,worker_id,asset_key) DO NOTHING`, now, jobID)
+	if err != nil {
+		return wrapDBInfrastructure("admin assembly recovery transfer reference reconciliation", err)
+	}
+	return nil
+}
+
+func recoveryNonVideoAssetVerified(ctx context.Context, conn *sql.Conn, assetID, sha string, size int64, kind string) bool {
+	var ready int
+	if strings.EqualFold(kind, "final_audio") || strings.EqualFold(kind, "audio") {
+		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM assets a JOIN asset_media_metadata m ON m.asset_id=a.asset_id
+			WHERE a.asset_id=? AND a.sha256=? AND a.size_bytes=? AND a.status='READY' AND COALESCE(a.verified_at,'')<>''
+			AND COALESCE(m.metadata_verified_at,'')<>'' AND m.duration_ms>0 AND m.audio_codec<>'' AND m.audio_sample_rate>0 AND m.audio_channels>0`,
+			assetID, strings.ToLower(sha), size).Scan(&ready); err == nil && ready == 1 {
+			return true
+		}
+		var storedSHA, storedKind, status string
+		var storedSize, duration int64
+		var metadataVerified int
+		err := conn.QueryRowContext(ctx, `SELECT sha256,size_bytes,kind,duration_us,media_metadata_verified,verification_status
+			FROM asset_identity_catalog WHERE asset_id=? AND julianday(verified_at)>=julianday(?)`, assetID,
+			time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339Nano)).Scan(&storedSHA, &storedSize, &storedKind, &duration, &metadataVerified, &status)
+		return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, "audio") && duration > 0 && metadataVerified == 1 && status == "MEDIA_VERIFIED"
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM assets WHERE asset_id=? AND sha256=? AND size_bytes=? AND status='READY' AND COALESCE(verified_at,'')<>''`, assetID, strings.ToLower(sha), size).Scan(&ready); err == nil && ready == 1 {
+		return true
+	}
+	var storedSHA, storedKind, status string
+	var storedSize int64
+	var metadataVerified int
+	err := conn.QueryRowContext(ctx, `SELECT sha256,size_bytes,kind,media_metadata_verified,verification_status
+		FROM asset_identity_catalog WHERE asset_id=? AND julianday(verified_at)>=julianday(?)`, assetID,
+		time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339Nano)).Scan(&storedSHA, &storedSize, &storedKind, &metadataVerified, &status)
+	return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, kind) && metadataVerified == 1 && status == "MEDIA_VERIFIED"
 }
 
 func adminAssemblyRecoveryDependenciesComplete(ctx context.Context, conn *sql.Conn, jobID, dependsOnJSON string) (bool, error) {

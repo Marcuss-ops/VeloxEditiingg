@@ -211,6 +211,9 @@ func (c *AtomicJobTaskCreator) CreateJobWithTaskTx(
 	if err != nil {
 		return wrapDBInfrastructure("atomic creator job insert", err)
 	}
+	if err := persistJobRequiredAssetsTx(ctx, tx, job.ID, jobPayload, now); err != nil {
+		return err
+	}
 
 	// 2. Snapshot and validate the delivery plan while the job insert is still
 	// uncommitted. Any missing/disabled destination rolls the entire enqueue

@@ -30,6 +30,21 @@ func (h *Handlers) AdminJobRecovery() gin.HandlerFunc {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "job_recovery_unavailable"})
 			return
 		}
+		job, readErr := h.store.GetJob(c.Request.Context(), jobID)
+		if readErr != nil || job == nil {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_not_eligible_for_assembly_recovery", "job_id": jobID})
+			return
+		}
+		request, ok := job["request_json"].(map[string]any)
+		planJSON, hasPlan := request["compiled_render_plan_json"].(string)
+		if !ok || !hasPlan || strings.TrimSpace(planJSON) == "" {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_not_eligible_for_assembly_recovery", "job_id": jobID})
+			return
+		}
+		if err := validateFinalizedPlanAdmission(c.Request.Context(), h.assetAdmissionChecker, h.assetService, planJSON); err != nil {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
+			return
+		}
 		var body adminJobRecoveryRequest
 		if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.RequestID) == "" || strings.TrimSpace(body.Reason) == "" || body.ExpectedRevision == nil || *body.ExpectedRevision < 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "request_id_reason_and_expected_revision_required"})

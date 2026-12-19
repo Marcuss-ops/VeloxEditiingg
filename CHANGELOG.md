@@ -1,5 +1,13 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.78] - 2026-12-19
+
+### Fixed — persist required runtime assets and recover assembly safely
+
+- Job acceptance now writes the compiled plan's immutable required-asset manifest in the same transaction as the job and task. Recovery verifies it against the original accepted plan, exact video source certificates, and fresh worker-probed media evidence, then reconciles `job_asset_refs` from completed hash-verified transfers without treating missing telemetry as missing assets.
+- The tracked assembly recovery flow can backfill the manifest for eligible legacy jobs, clear stale `runtime_assets_pending` state, refresh the task spec hash, and requeue only assembly after the handler has revalidated every required asset.
+- Worker asset prewarm now probes cache hits and sends measured media metadata to the Master. The Master stores this evidence before recording the prewarm as ready, allowing a fresh audio-only MP4 proof without downloading or rendering assets again.
+
 ## [1.4.77] - 2026-12-19
 
 ### Fixed — classify audio-only MP4 media from its verified streams

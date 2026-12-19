@@ -15,8 +15,10 @@ import (
 	"velox-shared/contract"
 	"velox-shared/controltransport"
 	pb "velox-shared/controltransport/pb"
+	"velox-shared/futureasset"
 	"velox-worker-agent/internal/downloader"
 	"velox-worker-agent/internal/executor"
+	"velox-worker-agent/internal/prefetch"
 )
 
 const (
@@ -210,7 +212,7 @@ func (w *Worker) processAssetPrewarmItem(ctx context.Context, requestID string, 
 	}
 
 	hash, _ := assetref.ParseContentHash(item.GetSha256())
-	if _, err := w.assetCacheResolver().Resolve(ctx, downloader.DownloadRequest{
+	resolved, err := w.assetCacheResolver().Resolve(ctx, downloader.DownloadRequest{
 		WorkerID:  w.config.WorkerID,
 		AssetKey:  assetref.AssetKey("sha256:" + hash.String()),
 		AssetID:   assetID,
@@ -221,13 +223,24 @@ func (w *Worker) processAssetPrewarmItem(ctx context.Context, requestID string, 
 		Source:    "master_asset_bridge",
 		SourceURI: strings.TrimSpace(item.GetSourceUri()),
 		Priority:  downloader.PrioritySpeculative,
-	}); err != nil {
+	})
+	if err != nil {
 		w.logger.Warn("[PREWARM] request=%s asset=%s failed: %v", requestID, assetID, err)
 		w.sendAssetPrewarmResult(ctx, requestID, item, "asset_prewarm_failed", err.Error(), "")
 		return
 	}
+	manifest := futureasset.AssetManifest{
+		AssetKey: string(assetref.AssetKey("sha256:" + hash.String())), AssetID: assetID,
+		SHA256: hash.String(), SizeBytes: item.GetSizeBytes(), MIMEType: item.GetMimeType(), Role: item.GetKind(),
+	}
+	media, err := prefetch.VerifyPreparedAssetMetadata(ctx, manifest, resolved)
+	if err != nil {
+		w.logger.Warn("[PREWARM] request=%s asset=%s media verification failed: %v", requestID, assetID, err)
+		w.sendAssetPrewarmResult(ctx, requestID, item, "asset_prewarm_failed", err.Error(), "")
+		return
+	}
 	w.logger.Info("[PREWARM] request=%s asset=%s verified and cached", requestID, assetID)
-	w.sendAssetPrewarmResult(ctx, requestID, item, "asset_prewarm_ready", "", "")
+	w.sendAssetPrewarmResult(ctx, requestID, item, "asset_prewarm_ready", "", "", &media)
 }
 
 func (w *Worker) certifyPrewarmedVideo(ctx context.Context, requestID string, item *pb.AssetPrewarmItem, request contract.VideoSourceCertificationV1) (string, error) {
@@ -305,7 +318,7 @@ func (w *Worker) runPrewarmedVideoCertification(ctx context.Context, requestID s
 	return "", errors.New("video.source.certify.v1 returned no certificate evidence")
 }
 
-func (w *Worker) sendAssetPrewarmResult(ctx context.Context, requestID string, item *pb.AssetPrewarmItem, eventType, reason, certificateJSON string) {
+func (w *Worker) sendAssetPrewarmResult(ctx context.Context, requestID string, item *pb.AssetPrewarmItem, eventType, reason, certificateJSON string, prepared ...*prefetch.PreparedAssetMetadata) {
 	w.transportMu.RLock()
 	transport := w.transport
 	w.transportMu.RUnlock()
@@ -322,6 +335,28 @@ func (w *Worker) sendAssetPrewarmResult(ctx context.Context, requestID string, i
 		AssetId: item.GetDriveFileId(), AssetSha256: hash.String(), AssetSizeBytes: item.GetSizeBytes(),
 		OccurredAt: timestamppb.Now(), ErrorReason: reason, CertificateJson: certificateJSON,
 		Origin: "asset_prewarm",
+	}
+	if len(prepared) > 0 && prepared[0] != nil {
+		asset := *prepared[0]
+		event.AssetId = asset.AssetID
+		event.AssetRevision = asset.SHA256
+		event.AssetKind = preparedAssetKind(asset)
+		event.MediaFormat = asset.Format
+		event.MediaCodec = asset.Codec
+		event.MediaAudioCodec = asset.AudioCodec
+		event.MediaDurationUs = int64(asset.DurationSec * 1_000_000)
+		event.MediaWidth = int32(asset.Width)
+		event.MediaHeight = int32(asset.Height)
+		event.MediaHasAudio = asset.HasAudio
+		event.MediaHasVideo = asset.HasVideo
+		event.MediaMetadataVerified = preparedAssetMediaVerified(asset)
+		if event.MediaMetadataVerified {
+			event.MediaVerificationStatus = "VERIFIED"
+		} else if asset.FfprobeOK {
+			event.MediaVerificationStatus = "REJECTED"
+		} else {
+			event.MediaVerificationStatus = "PENDING"
+		}
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), assetPrewarmSendTimeout)
 	defer cancel()

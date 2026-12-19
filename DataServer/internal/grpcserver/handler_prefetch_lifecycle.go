@@ -149,8 +149,28 @@ func (h *Handler) handleAssetPrewarmResult(workerID string, event *pb.PrefetchLi
 	}
 	switch event.GetEventType() {
 	case "asset_prewarm_ready":
+		if h.dbStore != nil && event.GetAssetId() != "" && event.GetAssetRevision() != "" && event.GetAssetKind() != "" {
+			metadata, _ := json.Marshal(map[string]interface{}{
+				"format": event.GetMediaFormat(), "codec": event.GetMediaCodec(), "audio_codec": event.GetMediaAudioCodec(),
+				"duration_us": event.GetMediaDurationUs(), "width": event.GetMediaWidth(), "height": event.GetMediaHeight(),
+				"has_audio": event.GetMediaHasAudio(), "has_video": event.GetMediaHasVideo(),
+			})
+			if err := h.dbStore.RecordWorkerAssetMediaEvidence(context.Background(), store.WorkerAssetMediaEvidence{
+				AssetID: event.GetAssetId(), WorkerID: workerID, SHA256: event.GetAssetSha256(), SizeBytes: event.GetAssetSizeBytes(),
+				AssetRevision: event.GetAssetRevision(), Kind: event.GetAssetKind(), DurationUS: event.GetMediaDurationUs(),
+				MetadataJSON: string(metadata), Format: event.GetMediaFormat(), Codec: event.GetMediaCodec(), AudioCodec: event.GetMediaAudioCodec(),
+				Width: int(event.GetMediaWidth()), Height: int(event.GetMediaHeight()), HasAudio: event.GetMediaHasAudio(),
+				HasVideo: event.GetMediaHasVideo(), MetadataVerified: event.GetMediaMetadataVerified(), ProbeStatus: event.GetMediaVerificationStatus(),
+			}); err != nil {
+				logGRPCf(context.Background(), logging.LevelError, logging.CodeGRPCPrefetchFailed, "[PREWARM] media evidence rejected request=%s worker=%s asset=%s: %v", event.GetRequestId(), workerID, event.GetAssetId(), err)
+				return
+			}
+		} else {
+			logGRPCf(context.Background(), logging.LevelError, logging.CodeGRPCPrefetchFailed, "[PREWARM] media evidence missing request=%s worker=%s sha256=%s", event.GetRequestId(), workerID, event.GetAssetSha256())
+			return
+		}
 		h.persistAssetPrewarmEvent(workerID, event)
-		logGRPCf(context.Background(), logging.LevelInfo, logging.CodeGRPCPrefetchFailed, "[PREWARM] bytes verified and cached request=%s worker=%s sha256=%s size_bytes=%d", event.GetRequestId(), workerID, event.GetAssetSha256(), event.GetAssetSizeBytes())
+		logGRPCf(context.Background(), logging.LevelInfo, logging.CodeGRPCPrefetchFailed, "[PREWARM] bytes and media verified request=%s worker=%s sha256=%s size_bytes=%d", event.GetRequestId(), workerID, event.GetAssetSha256(), event.GetAssetSizeBytes())
 	case "asset_prewarm_failed":
 		h.persistAssetPrewarmEvent(workerID, event)
 		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREWARM] bytes failed request=%s worker=%s sha256=%s reason=%q", event.GetRequestId(), workerID, event.GetAssetSha256(), event.GetErrorReason())
