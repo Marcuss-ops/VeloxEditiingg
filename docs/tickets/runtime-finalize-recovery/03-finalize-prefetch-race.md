@@ -2,6 +2,8 @@
 
 Priority: P0 · Blocking
 
+Status: deployed on Master 51 and exercised successfully by the Garlasco 01 recovery on 2026-12-19.
+
 ## Current defect
 
 The durable FINALIZE queue retries network errors, but asset admission failures are terminal. Prefetch lifecycle evidence may arrive after FINALIZE has already failed.
@@ -18,3 +20,7 @@ Persist the original FINALIZE request and the required-asset manifest before ret
 - Invalid identity/media fails terminally.
 - Master restart resumes waiting; duplicate FINALIZE remains idempotent.
 - Prefetch can start independently of the FINALIZE commit (no dependency cycle).
+
+## Deployment evidence
+
+Recovery attempt v11 remained pending while Worker 57 completed assembly and output validation, then finalized successfully. The job and task are `SUCCEEDED`; no HTTP handler sleep or manual job-state edit was used. See [ticket 06](06-garlasco01-regression-canary.md).
