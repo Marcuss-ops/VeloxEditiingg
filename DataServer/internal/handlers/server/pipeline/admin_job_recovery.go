@@ -4,10 +4,12 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/store"
+	"velox-shared/contract"
 )
 
 type adminJobRecoveryRequest struct {
@@ -53,6 +55,17 @@ func (h *Handlers) AdminJobRecovery() gin.HandlerFunc {
 		result, err := h.store.ReconcileFailedAssemblyJob(c.Request.Context(), store.AdminAssemblyRecoveryRequest{
 			JobID: jobID, RequestID: body.RequestID, ExpectedRevision: *body.ExpectedRevision,
 			ActorID: "admin", Reason: body.Reason,
+			IssuePlanReceipt: func(plan *contract.CompiledRenderPlanV2) (*contract.CertifiedPlanReceiptV1, error) {
+				now := time.Now().UTC()
+				receipt, receiptErr := h.issuePlanReceipt(plan, now.Add(5*time.Minute))
+				if receiptErr != nil {
+					return nil, receiptErr
+				}
+				if receiptErr = h.verifyPlanReceipt(receipt, plan, now); receiptErr != nil {
+					return nil, receiptErr
+				}
+				return receipt, nil
+			},
 		})
 		if err != nil {
 			switch {

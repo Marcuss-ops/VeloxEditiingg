@@ -31,6 +31,7 @@ type AdminAssemblyRecoveryRequest struct {
 	ExpectedRevision int
 	ActorID          string
 	Reason           string
+	IssuePlanReceipt func(*contract.CompiledRenderPlanV2) (*contract.CertifiedPlanReceiptV1, error)
 }
 
 type AdminAssemblyRecoveryResult struct {
@@ -163,6 +164,16 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	}
 	planHash := sha256.Sum256(encodedPlan)
 	manifestSHA := hex.EncodeToString(planHash[:])
+	if request.IssuePlanReceipt == nil {
+		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
+	}
+	receipt, err := request.IssuePlanReceipt(plan)
+	if err != nil {
+		return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: issue certified plan receipt: %w", err)
+	}
+	if receipt == nil || receipt.PlanSHA256 != manifestSHA || receipt.Validation != "PASSED" || receipt.Signature == "" {
+		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
+	}
 	var acceptedPayload string
 	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(request_json,'{}') FROM jobs WHERE job_id=?`, request.JobID).Scan(&acceptedPayload); err != nil {
 		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery accepted manifest lookup", err)
@@ -207,6 +218,7 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	payload["runtime_assets_pending"] = false
+	payload[contract.PayloadKeyCertifiedPlanReceipt] = receipt
 	delete(payload, "runtime_finalize_status")
 	delete(payload, "runtime_finalize_error")
 	delete(payload, "runtime_finalize_missing_assets")

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +71,14 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 		JobID: "job-admin-recovery", RequestID: "request-admin-recovery", ExpectedRevision: 7,
 		ActorID: "admin", Reason: "retry after certified worker contract update",
 	}
+	_, signingKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.IssuePlanReceipt = func(plan *contract.CompiledRenderPlanV2) (*contract.CertifiedPlanReceiptV1, error) {
+		receipt, receiptErr := contract.NewCertifiedPlanReceiptV1(plan, "1.0.0", "test-master-key", time.Now().UTC().Add(5*time.Minute), signingKey)
+		return &receipt, receiptErr
+	}
 	result, err := db.ReconcileFailedAssemblyJob(ctx, request)
 	if err != nil {
 		t.Fatalf("ReconcileFailedAssemblyJob: %v", err)
@@ -92,7 +102,7 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var recoveredSpec map[string]any
-	if err := json.Unmarshal([]byte(recoveredPayload), &recoveredSpec); err != nil || recoveredSpec["runtime_assets_pending"] != false {
+	if err := json.Unmarshal([]byte(recoveredPayload), &recoveredSpec); err != nil || recoveredSpec["runtime_assets_pending"] != false || recoveredSpec[contract.PayloadKeyCertifiedPlanReceipt] == nil {
 		t.Fatalf("runtime asset wait state was not cleared: payload=%s err=%v", recoveredPayload, err)
 	}
 	var requiredCount int

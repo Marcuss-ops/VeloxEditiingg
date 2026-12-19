@@ -78,3 +78,40 @@ func TestCertifiedPlanReceiptV1RequiresEveryVideoCertificate(t *testing.T) {
 		t.Fatal("receipt issued for an uncertified video source")
 	}
 }
+
+func TestCertifiedPlanReceiptV1AllowsWorkerProbedFinalFragment(t *testing.T) {
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := certifiedReceiptPlan(t)
+	plan.Output.ProfileID = CanonicalVideoProfileIDV1
+	asset := &plan.Assets[0]
+	asset.AssetID = "final-fragment-worker-probed"
+	asset.Kind = "video"
+	asset.SourceCertificate = nil
+	asset.ExtradataSHA256 = ""
+	asset.TimelineRevision, asset.TimelineSHA256, asset.TimelineStartFrame = plan.TimelineRevision, plan.TimelineSHA256, 0
+	segment := &plan.VideoTracks[0].Segments[0]
+	segment.AssetID, segment.TimelineStartFrame = asset.AssetID, 0
+	segment.SourceInUS, segment.SourceDurationUS, segment.FrameCount = 0, asset.DurationUS, asset.FrameCount
+	if !workerProbedFinalFragment(plan, *asset) {
+		t.Fatalf("test fixture is not recognized as a worker-probed fragment: %+v", *asset)
+	}
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	receipt, err := NewCertifiedPlanReceiptV1(plan, "1.0.0", "master-key", now.Add(time.Minute), privateKey)
+	if err != nil {
+		t.Fatalf("receipt for worker-probed final fragment: %v", err)
+	}
+	if len(receipt.Assets) != 0 {
+		t.Fatalf("worker-probed final fragment unexpectedly claimed a source certificate: %+v", receipt.Assets)
+	}
+	if err := receipt.Verify(plan, publicKey, now); err != nil {
+		t.Fatalf("receipt for exact worker-probed plan rejected: %v", err)
+	}
+	plan.Assets[0].AssetID = "unverified-video"
+	plan.VideoTracks[0].Segments[0].AssetID = "unverified-video"
+	if _, err := NewCertifiedPlanReceiptV1(plan, "1.0.0", "master-key", now.Add(time.Minute), privateKey); err == nil {
+		t.Fatal("receipt issued for an unclassified video without a source certificate")
+	}
+}

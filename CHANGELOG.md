@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.86] - 2026-12-19
+
+### Fixed — preserve a fresh certified plan receipt during assembly recovery
+
+- Admin recovery now signs and verifies a receipt for the exact persisted assembly plan, then writes it into the task spec in the same transaction that requeues the task. The receipt binds worker-probed `final-fragment-*` identities through the plan hash; the Worker still probes each exact local file before packet-copy assembly. Unclassified videos without a source certificate remain ineligible for a receipt.
+
 ## [1.4.85] - 2026-12-19
 
 ### Fixed — probe worker-owned final fragments before packet-copy assembly

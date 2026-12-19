@@ -142,6 +142,12 @@ func certifiedPlanReceiptAssets(plan *CompiledRenderPlanV2) ([]CertifiedPlanRece
 			continue
 		}
 		if asset.SourceCertificate == nil {
+			if workerProbedFinalFragment(plan, asset) {
+				// The receipt still binds this asset's exact SHA, size and signed
+				// plan metadata through PlanSHA256. Worker 57 independently probes
+				// the exact local bytes before packet-copy assembly.
+				continue
+			}
 			return nil, fmt.Errorf("certified plan receipt: source certificate missing for asset %q", asset.AssetID)
 		}
 		certificateJSON, err := json.Marshal(asset.SourceCertificate)
@@ -153,6 +159,36 @@ func certifiedPlanReceiptAssets(plan *CompiledRenderPlanV2) ([]CertifiedPlanRece
 	}
 	sort.Slice(assets, func(i, j int) bool { return assets[i].AssetID < assets[j].AssetID })
 	return assets, nil
+}
+
+func workerProbedFinalFragment(plan *CompiledRenderPlanV2, asset AssetRefV2) bool {
+	if plan == nil || !strings.HasPrefix(strings.TrimSpace(asset.AssetID), "final-fragment-") ||
+		asset.SourceCertificate != nil || asset.Kind != "video" || asset.SizeBytes <= 0 || asset.FrameCount <= 0 || asset.DurationUS <= 0 ||
+		!asset.FirstFrameKeyframe || !asset.ClosedGOP || asset.TimelineRevision != plan.TimelineRevision || asset.TimelineSHA256 != plan.TimelineSHA256 ||
+		(strings.TrimSpace(asset.ExtradataSHA256) != "" && asset.ExtradataSHA256 != CanonicalVideoExtradataSHA256) {
+		return false
+	}
+	profile, err := KnownCanonicalVideoProfileV1(plan.Output.ProfileID)
+	if err != nil || asset.ProfileID != profile.StreamProfile() || asset.Width != profile.Width || asset.Height != profile.Height {
+		return false
+	}
+	frames, exact := certifiedCFRFrameAtUS(asset.DurationUS, profile.FPSNum, profile.FPSDen)
+	if !exact || frames != asset.FrameCount {
+		return false
+	}
+	used := false
+	for _, track := range plan.VideoTracks {
+		for _, segment := range track.Segments {
+			if segment.AssetID != asset.AssetID {
+				continue
+			}
+			if segment.SHA256 != asset.SHA256 || segment.SourceInUS != 0 || segment.SourceDurationUS != asset.DurationUS || segment.FrameCount != asset.FrameCount {
+				return false
+			}
+			used = true
+		}
+	}
+	return used
 }
 
 func (r CertifiedPlanReceiptV1) signingPayload() ([]byte, error) {
