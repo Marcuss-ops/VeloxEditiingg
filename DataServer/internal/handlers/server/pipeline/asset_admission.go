@@ -346,7 +346,9 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 	verifiedPlan := plan
 	verifiedPlan.Assets = append([]contract.AssetRefV2(nil), plan.Assets...)
 	for i := range verifiedPlan.Assets {
-		if durationUS := verifiedDurations[verifiedPlan.Assets[i].AssetID]; durationUS > 0 {
+		if verifiedPlan.Assets[i].SourceCertificate != nil {
+			applySourceCertificateMediaMetadata(&verifiedPlan.Assets[i])
+		} else if durationUS := verifiedDurations[verifiedPlan.Assets[i].AssetID]; durationUS > 0 {
 			verifiedPlan.Assets[i].DurationUS = durationUS
 		}
 	}
@@ -357,6 +359,26 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 		return fmt.Errorf("finalized plan exceeds verified media bounds: %w", err)
 	}
 	return nil
+}
+
+// applySourceCertificateMediaMetadata fills the media projection required by
+// CompiledRenderPlanV2 validation from the same immutable proof. Accepted
+// producer plans can predate worker certification, so validating the copied
+// plan with an attached certificate but empty media fields would incorrectly
+// report source_evidence_mismatch.
+func applySourceCertificateMediaMetadata(asset *contract.AssetRefV2) {
+	if asset == nil || asset.SourceCertificate == nil {
+		return
+	}
+	certificate := asset.SourceCertificate
+	asset.DurationUS = certificate.DurationUS
+	asset.Width = certificate.Evidence.Width
+	asset.Height = certificate.Evidence.Height
+	asset.ProfileID = certificate.ProfileID
+	asset.FrameCount = certificate.Evidence.FrameCount
+	asset.FirstFrameKeyframe = certificate.Evidence.FirstFrameKeyframe
+	asset.ClosedGOP = true
+	asset.ExtradataSHA256 = certificate.Evidence.ExtradataSHA256
 }
 
 func validatePlanSourceCertificates(ctx context.Context, reader videoSourceCertificateReader, plan *contract.CompiledRenderPlanV2) error {

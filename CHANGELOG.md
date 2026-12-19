@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.81] - 2026-12-19
+
+### Fixed — derive validated video metadata from registered certificates
+
+- When the accepted plan predates worker certification, final admission now fills the private validation copy with width, height, profile, frame count, GOP, extradata, and duration from the exact registered certificate. Persisted plan bytes remain unchanged.
+
 ## [1.4.80] - 2026-12-19
 
 ### Fixed — retain source certificates on worker-rendered fragment IDs
