@@ -2,14 +2,90 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"velox-server/internal/taskgraph"
 	"velox-shared/taskcontract"
 )
+
+// WaitRuntimeFinalizationForAssets persists a durable, pollable wait. A worker
+// may finish verification after FINALIZE; the queue will revalidate the
+// manifest on the next scheduled pass without failing the parent job.
+func (r *SQLiteTaskRepository) WaitRuntimeFinalizationForAssets(ctx context.Context, taskID, message string, missing []taskgraph.RuntimeMissingAsset) (bool, error) {
+	if r == nil || r.store == nil || r.store.db == nil || strings.TrimSpace(taskID) == "" {
+		return false, errors.New("runtime finalization asset wait: initialized store and task ID are required")
+	}
+	tx, err := r.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("runtime finalization asset wait begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var jobID, executor, raw string
+	var version int
+	if err := tx.QueryRowContext(ctx, `SELECT t.job_id,t.executor_id,s.spec_version,s.payload_json FROM tasks t JOIN task_specs s ON s.task_id=t.task_id WHERE t.task_id=? AND t.status IN ('PENDING','READY') AND COALESCE(t.worker_id,'')=''`, taskID).Scan(&jobID, &executor, &version, &raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("runtime finalization asset wait read: %w", err)
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return false, fmt.Errorf("runtime finalization asset wait decode: %w", err)
+	}
+	if payload["runtime_finalize_status"] != "RUNNING" {
+		return false, nil
+	}
+	if len(message) > 2048 {
+		message = message[:2048]
+	}
+	if len(missing) > 128 {
+		missing = missing[:128]
+	}
+	payload["runtime_finalize_status"] = "WAITING_ASSETS"
+	payload["runtime_finalize_error"] = message
+	missingItems := make([]taskgraph.RuntimeMissingAsset, 0, len(missing))
+	seenMissing := make(map[string]struct{}, len(missing))
+	for _, item := range missing {
+		item.AssetID = strings.TrimSpace(item.AssetID)
+		if item.AssetID == "" {
+			continue
+		}
+		if _, seen := seenMissing[item.AssetID]; seen {
+			continue
+		}
+		seenMissing[item.AssetID] = struct{}{}
+		if item.Status == "" {
+			item.Status = "VERIFYING"
+		}
+		missingItems = append(missingItems, item)
+	}
+	payload["runtime_finalize_missing_assets"] = missingItems
+	payload["runtime_finalize_retry_at"] = time.Now().UTC().Add(2 * time.Second).Format(time.RFC3339Nano)
+	payload["runtime_assets_pending"] = true
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return false, fmt.Errorf("runtime finalization asset wait encode: %w", err)
+	}
+	hash, err := (&taskcontract.TaskSpec{Version: version, JobID: jobID, ExecutorID: executor, Payload: payload}).SpecHash()
+	if err != nil {
+		return false, fmt.Errorf("runtime finalization asset wait hash: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE task_specs SET payload_json=?,spec_hash=? WHERE task_id=?`, string(encoded), hash, taskID); err != nil {
+		return false, fmt.Errorf("runtime finalization asset wait update: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET updated_at=? WHERE task_id=?`, time.Now().UTC().Format(time.RFC3339Nano), taskID); err != nil {
+		return false, fmt.Errorf("runtime finalization asset wait touch: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("runtime finalization asset wait commit: %w", err)
+	}
+	return true, nil
+}
 
 // ScheduleRuntimeFinalizationRetry records a bounded exponential delay in the
 // durable task spec. The assembly gate remains closed during RETRY_WAIT.

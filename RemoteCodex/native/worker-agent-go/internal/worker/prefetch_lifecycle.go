@@ -109,6 +109,24 @@ func (w *Worker) prefetchPreparedHook() func(prefetch.PreparedJob) {
 				e.AssetKey = asset.AssetKey
 				e.AssetSha256 = asset.SHA256
 				e.AssetSizeBytes = asset.SizeBytes
+				e.AssetRevision = asset.SHA256
+				e.AssetKind = preparedAssetKind(asset)
+				e.MediaFormat = asset.Format
+				e.MediaCodec = asset.Codec
+				e.MediaAudioCodec = asset.AudioCodec
+				e.MediaDurationUs = int64(asset.DurationSec * 1_000_000)
+				e.MediaWidth = int32(asset.Width)
+				e.MediaHeight = int32(asset.Height)
+				e.MediaHasAudio = asset.HasAudio
+				e.MediaHasVideo = asset.HasVideo
+				e.MediaMetadataVerified = preparedAssetMediaVerified(asset)
+				if e.MediaMetadataVerified {
+					e.MediaVerificationStatus = "VERIFIED"
+				} else if asset.FfprobeOK {
+					e.MediaVerificationStatus = "REJECTED"
+				} else {
+					e.MediaVerificationStatus = "PENDING"
+				}
 				e.LocalPath = asset.LocalPath
 				e.ReservationId = job.ReservationID
 				e.Distance = int32(job.Distance)
@@ -125,6 +143,36 @@ func (w *Worker) prefetchPreparedHook() func(prefetch.PreparedJob) {
 			e.ReservationId = job.ReservationID
 			e.Distance = int32(job.Distance)
 		})
+	}
+}
+
+func preparedAssetKind(asset prefetch.PreparedAssetMetadata) string {
+	mime := strings.ToLower(strings.TrimSpace(asset.MIMEType))
+	switch {
+	case strings.HasPrefix(mime, "audio/"):
+		return "audio"
+	case strings.HasPrefix(mime, "video/"):
+		return "video"
+	case strings.HasPrefix(mime, "image/"):
+		return "image"
+	default:
+		return "runtime"
+	}
+}
+
+func preparedAssetMediaVerified(asset prefetch.PreparedAssetMetadata) bool {
+	if !asset.FfprobeOK || strings.TrimSpace(asset.Format) == "" {
+		return false
+	}
+	switch preparedAssetKind(asset) {
+	case "audio":
+		return asset.HasAudio && strings.TrimSpace(asset.AudioCodec) != "" && asset.DurationSec > 0
+	case "video":
+		return asset.HasVideo && strings.TrimSpace(asset.Codec) != "" && asset.Width > 0 && asset.Height > 0 && asset.DurationSec > 0
+	case "image":
+		return asset.Width > 0 && asset.Height > 0 && asset.HasVideo
+	default:
+		return false
 	}
 }
 

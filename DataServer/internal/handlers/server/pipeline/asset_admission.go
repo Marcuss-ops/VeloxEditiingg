@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	voiceoverassets "velox-server/internal/assets"
+	"velox-server/internal/taskgraph"
 	"velox-shared/contract"
 )
 
@@ -76,7 +77,7 @@ func (h *Handlers) assetAdmissionEnvelope(ctx context.Context, req SubmitJobRequ
 			return http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_preflight_unavailable", "message": "asset admission returned duplicate results"}, true
 		}
 		seen[item.AssetID] = struct{}{}
-		if item.State != "READY_LOCAL" && item.State != "READY_EXTERNAL" {
+		if item.State != "READY_LOCAL" && item.State != "READY_EXTERNAL" && item.State != "READY_WORKER" {
 			path := "compiled_render_plan.assets"
 			if len(item.Paths) > 0 {
 				path = item.Paths[0]
@@ -244,6 +245,15 @@ type videoSourceCertificateReader interface {
 	GetVideoSourceCertificate(context.Context, string) (*contract.VideoSourceCertificateV1, bool, error)
 }
 
+type pendingAssetAdmissionError struct {
+	Missing []taskgraph.RuntimeMissingAsset
+	Reason  string
+}
+
+func (e *pendingAssetAdmissionError) Error() string {
+	return "asset admission pending verification: " + e.Reason
+}
+
 func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets.AssetAdmissionChecker, certReader videoSourceCertificateReader, planJSON string) error {
 	if strings.TrimSpace(planJSON) == "" {
 		return nil
@@ -301,8 +311,10 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 			return fmt.Errorf("asset admission returned no report")
 		}
 		expected := make(map[string]struct{}, len(requirements))
+		kindByID := make(map[string]string, len(requirements))
 		for _, requirement := range requirements {
 			expected[requirement.AssetID] = struct{}{}
+			kindByID[requirement.AssetID] = requirement.Kind
 		}
 		seen := make(map[string]struct{}, len(report.Items))
 		for _, item := range report.Items {
@@ -313,7 +325,14 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 				return fmt.Errorf("asset admission returned duplicate results")
 			}
 			seen[item.AssetID] = struct{}{}
-			if item.State != "READY_LOCAL" && item.State != "READY_EXTERNAL" {
+			if item.State != "READY_LOCAL" && item.State != "READY_EXTERNAL" && item.State != "READY_WORKER" {
+				if item.State == "PENDING_VERIFICATION" {
+					role := kindByID[item.AssetID]
+					if len(item.Paths) > 0 && strings.Contains(item.Paths[0], "final_audio") {
+						role = "final_audio"
+					}
+					return &pendingAssetAdmissionError{Missing: []taskgraph.RuntimeMissingAsset{{AssetID: item.AssetID, Role: role, Status: "VERIFYING"}}, Reason: item.Issue}
+				}
 				return fmt.Errorf("finalized asset %s is not admitted (%s)", item.AssetID, item.Issue)
 			}
 			if item.MediaDurationUS > 0 {

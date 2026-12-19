@@ -598,8 +598,25 @@ type PrefetchLifecycleEvent struct {
 	// Present only for asset_prewarm_certified; the Master validates and
 	// persists this immutable source certificate in its canonical registry.
 	CertificateJson string `protobuf:"bytes,24,opt,name=certificate_json,json=certificateJson,proto3" json:"certificate_json,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Verified local media facts captured after content hash/size validation.
+	// Older workers leave these zero/empty; Master must then treat media
+	// metadata as pending rather than infer it from producer declarations.
+	AssetRevision         string `protobuf:"bytes,25,opt,name=asset_revision,json=assetRevision,proto3" json:"asset_revision,omitempty"`
+	AssetKind             string `protobuf:"bytes,26,opt,name=asset_kind,json=assetKind,proto3" json:"asset_kind,omitempty"`
+	MediaFormat           string `protobuf:"bytes,27,opt,name=media_format,json=mediaFormat,proto3" json:"media_format,omitempty"`
+	MediaCodec            string `protobuf:"bytes,28,opt,name=media_codec,json=mediaCodec,proto3" json:"media_codec,omitempty"`
+	MediaAudioCodec       string `protobuf:"bytes,29,opt,name=media_audio_codec,json=mediaAudioCodec,proto3" json:"media_audio_codec,omitempty"`
+	MediaDurationUs       int64  `protobuf:"varint,30,opt,name=media_duration_us,json=mediaDurationUs,proto3" json:"media_duration_us,omitempty"`
+	MediaWidth            int32  `protobuf:"varint,31,opt,name=media_width,json=mediaWidth,proto3" json:"media_width,omitempty"`
+	MediaHeight           int32  `protobuf:"varint,32,opt,name=media_height,json=mediaHeight,proto3" json:"media_height,omitempty"`
+	MediaHasAudio         bool   `protobuf:"varint,33,opt,name=media_has_audio,json=mediaHasAudio,proto3" json:"media_has_audio,omitempty"`
+	MediaHasVideo         bool   `protobuf:"varint,34,opt,name=media_has_video,json=mediaHasVideo,proto3" json:"media_has_video,omitempty"`
+	MediaMetadataVerified bool   `protobuf:"varint,35,opt,name=media_metadata_verified,json=mediaMetadataVerified,proto3" json:"media_metadata_verified,omitempty"`
+	// VERIFIED | REJECTED | PENDING. Empty is the legacy-worker value and is
+	// never treated as proof of validity.
+	MediaVerificationStatus string `protobuf:"bytes,36,opt,name=media_verification_status,json=mediaVerificationStatus,proto3" json:"media_verification_status,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *PrefetchLifecycleEvent) Reset() {
@@ -800,6 +817,90 @@ func (x *PrefetchLifecycleEvent) GetCertificateJson() string {
 	return ""
 }
 
+func (x *PrefetchLifecycleEvent) GetAssetRevision() string {
+	if x != nil {
+		return x.AssetRevision
+	}
+	return ""
+}
+
+func (x *PrefetchLifecycleEvent) GetAssetKind() string {
+	if x != nil {
+		return x.AssetKind
+	}
+	return ""
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaFormat() string {
+	if x != nil {
+		return x.MediaFormat
+	}
+	return ""
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaCodec() string {
+	if x != nil {
+		return x.MediaCodec
+	}
+	return ""
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaAudioCodec() string {
+	if x != nil {
+		return x.MediaAudioCodec
+	}
+	return ""
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaDurationUs() int64 {
+	if x != nil {
+		return x.MediaDurationUs
+	}
+	return 0
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaWidth() int32 {
+	if x != nil {
+		return x.MediaWidth
+	}
+	return 0
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaHeight() int32 {
+	if x != nil {
+		return x.MediaHeight
+	}
+	return 0
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaHasAudio() bool {
+	if x != nil {
+		return x.MediaHasAudio
+	}
+	return false
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaHasVideo() bool {
+	if x != nil {
+		return x.MediaHasVideo
+	}
+	return false
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaMetadataVerified() bool {
+	if x != nil {
+		return x.MediaMetadataVerified
+	}
+	return false
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaVerificationStatus() string {
+	if x != nil {
+		return x.MediaVerificationStatus
+	}
+	return ""
+}
+
 var File_velox_control_worker_events_proto protoreflect.FileDescriptor
 
 const file_velox_control_worker_events_proto_rawDesc = "" +
@@ -864,7 +965,7 @@ const file_velox_control_worker_events_proto_rawDesc = "" +
 	"\rhash_verified\x18\x1d \x01(\bR\fhashVerified\x12(\n" +
 	"\x10download_work_ms\x18\x1e \x01(\x03R\x0edownloadWorkMs\x12$\n" +
 	"\x0ehash_verify_ms\x18\x1f \x01(\x03R\fhashVerifyMs\x12#\n" +
-	"\rcontent_range\x18  \x01(\tR\fcontentRange\"\xb0\a\n" +
+	"\rcontent_range\x18  \x01(\tR\fcontentRange\"\x9a\v\n" +
 	"\x16PrefetchLifecycleEvent\x12\x1d\n" +
 	"\n" +
 	"event_type\x18\x01 \x01(\tR\teventType\x12\x15\n" +
@@ -894,7 +995,22 @@ const file_velox_control_worker_events_proto_rawDesc = "" +
 	"\tasset_key\x18\x16 \x01(\tR\bassetKey\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x17 \x01(\tR\trequestId\x12)\n" +
-	"\x10certificate_json\x18\x18 \x01(\tR\x0fcertificateJsonB\"Z velox-shared/controltransport/pbb\x06proto3"
+	"\x10certificate_json\x18\x18 \x01(\tR\x0fcertificateJson\x12%\n" +
+	"\x0easset_revision\x18\x19 \x01(\tR\rassetRevision\x12\x1d\n" +
+	"\n" +
+	"asset_kind\x18\x1a \x01(\tR\tassetKind\x12!\n" +
+	"\fmedia_format\x18\x1b \x01(\tR\vmediaFormat\x12\x1f\n" +
+	"\vmedia_codec\x18\x1c \x01(\tR\n" +
+	"mediaCodec\x12*\n" +
+	"\x11media_audio_codec\x18\x1d \x01(\tR\x0fmediaAudioCodec\x12*\n" +
+	"\x11media_duration_us\x18\x1e \x01(\x03R\x0fmediaDurationUs\x12\x1f\n" +
+	"\vmedia_width\x18\x1f \x01(\x05R\n" +
+	"mediaWidth\x12!\n" +
+	"\fmedia_height\x18  \x01(\x05R\vmediaHeight\x12&\n" +
+	"\x0fmedia_has_audio\x18! \x01(\bR\rmediaHasAudio\x12&\n" +
+	"\x0fmedia_has_video\x18\" \x01(\bR\rmediaHasVideo\x126\n" +
+	"\x17media_metadata_verified\x18# \x01(\bR\x15mediaMetadataVerified\x12:\n" +
+	"\x19media_verification_status\x18$ \x01(\tR\x17mediaVerificationStatusB\"Z velox-shared/controltransport/pbb\x06proto3"
 
 var (
 	file_velox_control_worker_events_proto_rawDescOnce sync.Once

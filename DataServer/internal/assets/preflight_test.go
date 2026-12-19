@@ -19,6 +19,59 @@ type externalSourceRepository struct {
 	sources map[string][]AssetSourceRecord
 }
 
+type workerEvidenceAssetRepository struct {
+	*rewriteAssetRepository
+	sha                string
+	size               int64
+	verified           bool
+	inProgress         bool
+	mediaVerified      bool
+	mediaKind          string
+	durationUS         int64
+	verificationStatus string
+}
+
+func (r *workerEvidenceAssetRepository) LookupWorkerAssetAdmissionEvidence(context.Context, string) (string, int64, bool, bool, bool, string, int64, string, error) {
+	return r.sha, r.size, r.verified, r.inProgress, r.mediaVerified, r.mediaKind, r.durationUS, r.verificationStatus, nil
+}
+
+func TestAdmissionPreflightSeparatesWorkerIdentityFromMediaVerification(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	repo := &workerEvidenceAssetRepository{rewriteAssetRepository: &rewriteAssetRepository{}, sha: digest, size: 4096, verified: true}
+	service := NewAssetService(repo, preflightBlobStore{root: t.TempDir()}, nil, nil)
+	report, err := service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "runtime-audio", SHA256: digest, SizeBytes: 4096, Kind: "audio"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Items[0]; got.State != "PENDING_VERIFICATION" || got.Issue != "worker_media_metadata_unverified" {
+		t.Fatalf("worker audio admission = %#v, want pending media verification", got)
+	}
+	repo.mediaVerified, repo.mediaKind, repo.durationUS = true, "audio", 2_500_000
+	report, err = service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "runtime-audio", SHA256: digest, SizeBytes: 4096, Kind: "audio"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Items[0]; got.State != "READY_WORKER" || got.MediaDurationUS != repo.durationUS {
+		t.Fatalf("verified worker audio = %#v, want READY_WORKER with verified duration", got)
+	}
+	repo.verificationStatus = "MEDIA_REJECTED"
+	report, err = service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "runtime-audio", SHA256: digest, SizeBytes: 4096, Kind: "audio"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Items[0]; got.State != "REJECTED" || got.Issue != "worker_media_invalid" {
+		t.Fatalf("invalid worker media = %#v", got)
+	}
+	repo.verified, repo.inProgress = false, true
+	report, err = service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "runtime-generic", Kind: "runtime"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Items[0]; got.State != "PENDING_VERIFICATION" || got.Issue != "worker_asset_transfer_in_progress" {
+		t.Fatalf("active worker transfer = %#v, want pending", got)
+	}
+}
+
 func (r *externalSourceRepository) ListSources(_ context.Context, assetID string) ([]AssetSourceRecord, error) {
 	return append([]AssetSourceRecord(nil), r.sources[assetID]...), nil
 }

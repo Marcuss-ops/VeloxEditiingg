@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -228,8 +229,8 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 		if previous, _ := current["runtime_finalize_idempotency_key"].(string); previous == req.IdempotencyKey {
 			state, _ := current[runtimeFinalizeStatusKey].(string)
 			switch state {
-			case runtimeFinalizeQueued, runtimeFinalizeRunning, runtimeFinalizeWaitingPreparation, runtimeFinalizeRetryWait:
-				c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "stock_preparation_queued", "finalization_status": state, "idempotent": true})
+			case runtimeFinalizeQueued, runtimeFinalizeRunning, runtimeFinalizeWaitingPreparation, runtimeFinalizeWaitingAssets, runtimeFinalizeRetryWait:
+				c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "finalization_queued", "finalization_status": state, "idempotent": true})
 				return
 			case runtimeFinalizeFailed:
 				respondFinalizeFailure(c, jobID, current)
@@ -249,9 +250,21 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "invalid_runtime_assets", "message": bindingErr.Error()})
 			return
 		}
-		if requiresAsyncStockPreparation(planJSON, bindings) {
-			if h.assetService == nil || h.enqueuer == nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "stock_preparation_unavailable", "message": "Master stock window preparation is not configured"})
+		asyncFinalize := requiresAsyncStockPreparation(planJSON, bindings)
+		if !asyncFinalize {
+			if admissionErr := validateFinalizedPlanAdmission(c.Request.Context(), h.assetAdmissionChecker, h.assetService, planJSON); admissionErr != nil {
+				var pending *pendingAssetAdmissionError
+				if errors.As(admissionErr, &pending) {
+					asyncFinalize = true
+				} else {
+					c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "invalid_assets", "message": "finalized assets failed admission or verified range validation"})
+					return
+				}
+			}
+		}
+		if asyncFinalize {
+			if h.enqueuer == nil || requiresAsyncStockPreparation(planJSON, bindings) && h.assetService == nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "finalization_unavailable", "message": "durable runtime finalization is not configured"})
 				return
 			}
 			request := map[string]interface{}{
@@ -271,11 +284,7 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 				return
 			}
 			logFinalizeAccepted(jobID, req, current, false)
-			c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "stock_preparation_queued", "finalization_status": runtimeFinalizeQueued, "idempotency_key": req.IdempotencyKey})
-			return
-		}
-		if err := validateFinalizedPlanAdmission(c.Request.Context(), h.assetAdmissionChecker, h.assetService, planJSON); err != nil {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "invalid_assets", "message": "finalized assets failed admission or verified range validation"})
+			c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "finalization_queued", "finalization_status": runtimeFinalizeQueued, "idempotency_key": req.IdempotencyKey})
 			return
 		}
 		patch, err := buildRuntimeFinalizePatch(c.Request.Context(), jobID, planJSON, req, current, nil)

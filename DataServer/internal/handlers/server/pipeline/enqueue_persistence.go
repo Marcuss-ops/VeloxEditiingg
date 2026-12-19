@@ -374,13 +374,16 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 							resp["future_asset_plan"] = "awaiting_runtime_assets"
 							switch state, _ := payload[runtimeFinalizeStatusKey].(string); state {
 							case runtimeFinalizeQueued:
-								resp["dispatch_status"] = "stock_preparation_queued"
+								resp["dispatch_status"] = "finalization_queued"
 							case runtimeFinalizeRunning:
-								resp["dispatch_status"] = "stock_preparation_running"
+								resp["dispatch_status"] = "finalization_running"
 							case runtimeFinalizeRetryWait:
-								resp["dispatch_status"] = "stock_preparation_retry_wait"
+								resp["dispatch_status"] = "finalization_retry_wait"
+							case runtimeFinalizeWaitingAssets:
+								resp["dispatch_status"] = "waiting_assets"
+								resp["missing_assets"] = payload["runtime_finalize_missing_assets"]
 							case runtimeFinalizeFailed:
-								resp["dispatch_status"] = "stock_preparation_failed"
+								resp["dispatch_status"] = "finalization_failed"
 							default:
 								resp["dispatch_status"] = "waiting_runtime_assets"
 							}

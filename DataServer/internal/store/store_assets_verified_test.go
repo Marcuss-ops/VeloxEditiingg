@@ -69,6 +69,42 @@ END;`); err != nil {
 	}
 }
 
+func TestRecordWorkerAssetMediaEvidenceRequiresKindSpecificFacts(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir() + "/worker-media-evidence.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	evidence := WorkerAssetMediaEvidence{
+		AssetID: "worker-audio", WorkerID: "worker-57", SHA256: strings.Repeat("b", 64), SizeBytes: 4096,
+		Kind: "audio", DurationUS: 3_000_000, Format: "mov,mp4,m4a", AudioCodec: "aac", HasAudio: true,
+		MetadataVerified: true, MetadataJSON: `{"audio_codec":"aac","duration_us":3000000}`,
+	}
+	if err := s.RecordWorkerAssetMediaEvidence(ctx, evidence); err != nil {
+		t.Fatal(err)
+	}
+	identity, found, err := s.LookupAssetIdentity(ctx, evidence.AssetID)
+	if err != nil || !found {
+		t.Fatalf("identity found=%v err=%v", found, err)
+	}
+	if !identity.MediaMetadataVerified || identity.VerificationStatus != "MEDIA_VERIFIED" || identity.DurationUS != evidence.DurationUS || identity.AssetRevision != evidence.SHA256 {
+		t.Fatalf("persisted evidence = %+v", identity)
+	}
+	evidence.HasAudio = false
+	evidence.SHA256 = strings.Repeat("c", 64)
+	if err := s.RecordWorkerAssetMediaEvidence(ctx, evidence); err != nil {
+		t.Fatal(err)
+	}
+	identity, found, err = s.LookupAssetIdentity(ctx, evidence.AssetID)
+	if err != nil || !found {
+		t.Fatalf("identity after replacement found=%v err=%v", found, err)
+	}
+	if identity.MediaMetadataVerified || identity.VerificationStatus != "MEDIA_REJECTED" || identity.SHA256 != evidence.SHA256 {
+		t.Fatalf("replacement retained stale media evidence: %+v", identity)
+	}
+}
+
 func TestAssetSourceLookupUsesWindowSpecificCertificate(t *testing.T) {
 	s, err := NewSQLiteStore(t.TempDir() + "/source-evidence.db")
 	if err != nil {

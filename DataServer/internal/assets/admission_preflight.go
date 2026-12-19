@@ -37,6 +37,13 @@ type AssetAdmissionChecker interface {
 	AdmissionPreflight(context.Context, []AssetAdmissionRequirement) (*AssetAdmissionReport, error)
 }
 
+// WorkerAssetAdmissionEvidence is optional repository evidence for
+// worker-owned assets. Transfer state is availability evidence only; an
+// identity row never substitutes for media metadata verification.
+type WorkerAssetAdmissionEvidence interface {
+	LookupWorkerAssetAdmissionEvidence(context.Context, string) (sha256 string, sizeBytes int64, verified, inProgress, mediaVerified bool, kind string, durationUS int64, verificationStatus string, err error)
+}
+
 // AdmissionPreflight performs bounded registry and filesystem metadata checks.
 // It never hashes or downloads asset bytes. Content identity is established at
 // registration; job admission verifies that the immutable registry identity,
@@ -62,7 +69,34 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 			return nil, fmt.Errorf("read asset registry: %w", err)
 		}
 		if rec == nil {
-			item.State, item.Issue = "REJECTED", "asset_not_registered"
+			if evidence, ok := s.repo.(WorkerAssetAdmissionEvidence); ok {
+				sha, size, verified, inProgress, mediaVerified, mediaKind, durationUS, verificationStatus, evidenceErr := evidence.LookupWorkerAssetAdmissionEvidence(ctx, item.AssetID)
+				if evidenceErr != nil {
+					return nil, fmt.Errorf("read worker asset evidence: %w", evidenceErr)
+				}
+				if verified && (strings.TrimSpace(req.SHA256) == "" || req.SizeBytes <= 0) {
+					item.State, item.Issue = "REJECTED", "asset_identity_required"
+				} else if verified && (!strings.EqualFold(req.SHA256, sha) || req.SizeBytes != size) {
+					item.State, item.Issue = "REJECTED", "asset_identity_stale"
+				} else if verified && verificationStatus == "MEDIA_REJECTED" {
+					item.State, item.Issue = "REJECTED", "worker_media_invalid"
+				} else if verified && (requiresMediaMetadata(req.Kind, "") || strings.EqualFold(strings.TrimSpace(req.Kind), "image")) {
+					if mediaVerified && normalizedAdmissionKind(req.Kind) == normalizedAdmissionKind(mediaKind) &&
+						(!requiresMediaMetadata(req.Kind, "") || durationUS > 0) {
+						item.State, item.MediaDurationUS = "READY_WORKER", durationUS
+					} else {
+						item.State, item.Issue = "PENDING_VERIFICATION", "worker_media_metadata_unverified"
+					}
+				} else if verified {
+					item.State = "READY_WORKER"
+				} else if inProgress {
+					item.State, item.Issue = "PENDING_VERIFICATION", "worker_asset_transfer_in_progress"
+				} else {
+					item.State, item.Issue = "REJECTED", "asset_not_registered"
+				}
+			} else {
+				item.State, item.Issue = "REJECTED", "asset_not_registered"
+			}
 			report.Items = append(report.Items, item)
 			continue
 		}
@@ -171,7 +205,15 @@ func (s *AssetService) admissionExternalSource(ctx context.Context, assetID stri
 func requiresMediaMetadata(kind, mimeType string) bool {
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	mimeType = strings.ToLower(strings.TrimSpace(mimeType))
-	return kind == "video" || kind == "audio" || strings.HasPrefix(mimeType, "video/") || strings.HasPrefix(mimeType, "audio/")
+	return kind == "video" || kind == "audio" || kind == "final_audio" || strings.HasPrefix(mimeType, "video/") || strings.HasPrefix(mimeType, "audio/")
+}
+
+func normalizedAdmissionKind(kind string) string {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if kind == "final_audio" {
+		return "audio"
+	}
+	return kind
 }
 
 func errorsIsNotExist(err error) bool { return err != nil && (os.IsNotExist(err)) }

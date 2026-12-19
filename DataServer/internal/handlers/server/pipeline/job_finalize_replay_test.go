@@ -50,6 +50,7 @@ func TestFinalizeReplayPreservesWaitingAndFailedStates(t *testing.T) {
 		{runtimeFinalizeRunning, http.StatusAccepted, ""},
 		{runtimeFinalizeRetryWait, http.StatusAccepted, ""},
 		{runtimeFinalizeWaitingPreparation, http.StatusAccepted, ""},
+		{runtimeFinalizeWaitingAssets, http.StatusAccepted, ""},
 		{runtimeFinalizeFailed, http.StatusConflict, "runtime_finalize_failed"},
 	} {
 		t.Run(tc.state, func(t *testing.T) {

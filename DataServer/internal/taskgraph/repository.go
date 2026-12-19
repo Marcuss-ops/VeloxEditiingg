@@ -129,6 +129,12 @@ type RuntimeFinalizationCandidate struct {
 	JobID  string
 }
 
+type RuntimeMissingAsset struct {
+	AssetID string `json:"asset_id"`
+	Role    string `json:"role"`
+	Status  string `json:"status"`
+}
+
 // RuntimeFinalizationQueue is the indexed read side used by the Master-owned
 // finalization runner. The task spec remains the source of truth for payload
 // and lifecycle state; this query only finds work that needs processing.
@@ -147,6 +153,7 @@ type RuntimeFinalizationFailures interface {
 	FailRuntimeFinalization(ctx context.Context, taskID, code, message string) error
 	ReconcileFailedRuntimePreparations(ctx context.Context, limit int) (int, error)
 	ScheduleRuntimeFinalizationRetry(ctx context.Context, taskID, message string) (bool, error)
+	WaitRuntimeFinalizationForAssets(ctx context.Context, taskID, message string, missing []RuntimeMissingAsset) (bool, error)
 }
 
 // Writer is the canonical write-only task mutation surface.

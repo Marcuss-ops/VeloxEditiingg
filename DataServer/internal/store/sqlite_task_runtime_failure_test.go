@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"velox-server/internal/outbox"
+	"velox-server/internal/taskgraph"
 	"velox-shared/taskcontract"
 )
 
@@ -46,6 +47,41 @@ func TestRuntimeFinalizationRecoveryRecomputesSpecHash(t *testing.T) {
 				t.Fatalf("state=%v hash=%s want=%s", payload["runtime_finalize_status"], hash, want)
 			}
 		})
+	}
+}
+
+func TestRuntimeFinalizationWaitForAssetsPersistsStateAndManifest(t *testing.T) {
+	repo, db := runtimeFailureFixture(t, "READY", "SUCCEEDED", "RUNNING", false)
+	waiting, err := repo.WaitRuntimeFinalizationForAssets(context.Background(), "assembly", "asset metadata pending", []taskgraph.RuntimeMissingAsset{{AssetID: "audio-1", Role: "final_audio", Status: "VERIFYING"}, {AssetID: "image-2", Role: "image", Status: "VERIFYING"}})
+	if err != nil || !waiting {
+		t.Fatalf("wait scheduled=%v err=%v", waiting, err)
+	}
+	var raw string
+	if err := db.QueryRow(`SELECT payload_json FROM task_specs WHERE task_id='assembly'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["runtime_finalize_status"] != "WAITING_ASSETS" || payload["runtime_assets_pending"] != true {
+		t.Fatalf("payload state=%v pending=%v", payload["runtime_finalize_status"], payload["runtime_assets_pending"])
+	}
+	missing, ok := payload["runtime_finalize_missing_assets"].([]interface{})
+	if !ok || len(missing) != 2 {
+		t.Fatalf("missing assets = %#v", payload["runtime_finalize_missing_assets"])
+	}
+	first, ok := missing[0].(map[string]interface{})
+	if !ok || first["asset_id"] != "audio-1" || first["status"] != "VERIFYING" {
+		t.Fatalf("first missing asset = %#v", missing[0])
+	}
+	var hash string
+	if err := db.QueryRow(`SELECT spec_hash FROM task_specs WHERE task_id='assembly'`).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	want, err := (&taskcontract.TaskSpec{Version: 1, JobID: "job-1", ExecutorID: "video.assemble.copy.v1", Payload: payload}).SpecHash()
+	if err != nil || hash != want {
+		t.Fatalf("spec hash=%s want=%s err=%v", hash, want, err)
 	}
 }
 

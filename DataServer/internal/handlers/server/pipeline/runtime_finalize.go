@@ -34,6 +34,7 @@ const (
 	runtimeFinalizeFailed             = "FAILED"
 	runtimeFinalizeRetryWait          = "RETRY_WAIT"
 	runtimeFinalizeWaitingPreparation = "WAITING_PREPARATION"
+	runtimeFinalizeWaitingAssets      = "WAITING_ASSETS"
 	runtimeFinalizePoll               = 100 * time.Millisecond
 	runtimeFinalizeReconcileInterval  = 15 * time.Second
 	runtimeFinalizeBatch              = 16
@@ -271,6 +272,10 @@ func (p *RuntimeFinalizationProcessor) processOne(ctx context.Context, candidate
 			return p.fail(ctx, candidate, err)
 		}
 		if err := p.validateFinalizedAdmission(ctx, patch, current); err != nil {
+			var pending *pendingAssetAdmissionError
+			if errors.As(err, &pending) {
+				return p.waitForAssets(ctx, candidate, pending)
+			}
 			return p.fail(ctx, candidate, err)
 		}
 		finalPlanJSON, _ := patch[contract.PayloadKeyCompiledRenderPlanJSON].(string)
@@ -353,6 +358,10 @@ func (p *RuntimeFinalizationProcessor) processOne(ctx context.Context, candidate
 		return p.fail(ctx, candidate, err)
 	}
 	if err := p.validateFinalizedAdmission(ctx, patch, current); err != nil {
+		var pending *pendingAssetAdmissionError
+		if errors.As(err, &pending) {
+			return p.waitForAssets(ctx, candidate, pending)
+		}
 		return p.fail(ctx, candidate, err)
 	}
 	finalPlanJSON, _ := patch[contract.PayloadKeyCompiledRenderPlanJSON].(string)
@@ -363,6 +372,23 @@ func (p *RuntimeFinalizationProcessor) processOne(ctx context.Context, candidate
 		return p.fail(ctx, candidate, err)
 	}
 	return p.commitFinalization(ctx, candidate, patch)
+}
+
+func (p *RuntimeFinalizationProcessor) waitForAssets(ctx context.Context, candidate taskgraph.RuntimeFinalizationCandidate, pending *pendingAssetAdmissionError) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if p.failures == nil {
+		return fmt.Errorf("runtime finalizer: asset wait persistence unavailable for task %s", candidate.TaskID)
+	}
+	scheduled, err := p.failures.WaitRuntimeFinalizationForAssets(ctx, candidate.TaskID, pending.Error(), pending.Missing)
+	if err != nil {
+		return fmt.Errorf("runtime finalizer: persist asset wait for task %s: %w", candidate.TaskID, err)
+	}
+	if !scheduled {
+		return p.fail(ctx, candidate, fmt.Errorf("asset evidence remained pending after finalization became ineligible: %s", pending.Error()))
+	}
+	return nil
 }
 
 func (p *RuntimeFinalizationProcessor) WithPlanReceiptSigningKey(path, keyID string) {
@@ -521,5 +547,6 @@ func buildRuntimeFinalizePatch(
 	patch["runtime_finalize_error_code"] = nil
 	patch["runtime_finalize_retry_at"] = nil
 	patch["runtime_finalize_retry_count"] = nil
+	patch["runtime_finalize_missing_assets"] = nil
 	return patch, nil
 }

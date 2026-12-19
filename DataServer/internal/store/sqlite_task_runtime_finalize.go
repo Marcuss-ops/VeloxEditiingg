@@ -144,6 +144,8 @@ func (r *SQLiteTaskRepository) ListRuntimeFinalizationCandidates(
 					JOIN tasks prerequisite ON prerequisite.task_id=dep.value
 					WHERE prerequisite.status <> 'SUCCEEDED'
 				))
+			OR (json_extract(s.payload_json, '$.runtime_finalize_status') = 'WAITING_ASSETS'
+			    AND julianday(json_extract(s.payload_json, '$.runtime_finalize_retry_at')) <= julianday('now'))
 		)
 		  AND t.status IN ('PENDING', 'READY')
 		  AND (t.worker_id = '' OR t.worker_id IS NULL)
@@ -183,6 +185,10 @@ func (r *SQLiteTaskRepository) ClaimRuntimeFinalization(ctx context.Context, tas
 		return claimed, err
 	}
 	claimed, err = r.transitionRuntimeFinalizationStatus(ctx, taskID, "WAITING_PREPARATION", "RUNNING")
+	if err != nil || claimed {
+		return claimed, err
+	}
+	claimed, err = r.transitionRuntimeFinalizationStatus(ctx, taskID, "WAITING_ASSETS", "RUNNING")
 	if err != nil || claimed {
 		return claimed, err
 	}

@@ -119,4 +119,21 @@ message PrefetchLifecycleEvent {
   // Present only for asset_prewarm_certified; the Master validates and
   // persists this immutable source certificate in its canonical registry.
   string certificate_json = 24;
+  // Verified local media facts captured after content hash/size validation.
+  // Older workers leave these zero/empty; Master must then treat media
+  // metadata as pending rather than infer it from producer declarations.
+  string asset_revision = 25;
+  string asset_kind = 26;
+  string media_format = 27;
+  string media_codec = 28;
+  string media_audio_codec = 29;
+  int64 media_duration_us = 30;
+  int32 media_width = 31;
+  int32 media_height = 32;
+  bool media_has_audio = 33;
+  bool media_has_video = 34;
+  bool media_metadata_verified = 35;
+  // VERIFIED | REJECTED | PENDING. Empty is the legacy-worker value and is
+  // never treated as proof of validity.
+  string media_verification_status = 36;
 }

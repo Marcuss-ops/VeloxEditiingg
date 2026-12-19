@@ -31,6 +31,10 @@ func (r *runtimeFailureRecorder) ScheduleRuntimeFinalizationRetry(context.Contex
 	r.scheduleCalls++
 	return r.scheduled, nil
 }
+func (r *runtimeFailureRecorder) WaitRuntimeFinalizationForAssets(context.Context, string, string, []taskgraph.RuntimeMissingAsset) (bool, error) {
+	r.scheduleCalls++
+	return r.scheduled, nil
+}
 func (r *runtimeFailureRecorder) FailRuntimeFinalization(context.Context, string, string, string) error {
 	r.failCalls++
 	return nil
@@ -53,6 +57,18 @@ func TestRuntimeFinalizationRetriesTransientErrorsBeforeFailing(t *testing.T) {
 		if r.scheduleCalls != 1 || r.failCalls != wantFail {
 			t.Fatalf("scheduled=%v schedule calls=%d failure calls=%d", scheduled, r.scheduleCalls, r.failCalls)
 		}
+	}
+}
+
+func TestRuntimeFinalizationWaitsForPendingAssetEvidence(t *testing.T) {
+	r := &runtimeFailureRecorder{scheduled: true}
+	p := &RuntimeFinalizationProcessor{failures: r}
+	err := p.waitForAssets(context.Background(), taskgraph.RuntimeFinalizationCandidate{TaskID: "task-1", JobID: "job-1"}, &pendingAssetAdmissionError{Missing: []taskgraph.RuntimeMissingAsset{{AssetID: "audio-1", Role: "final_audio", Status: "VERIFYING"}}, Reason: "worker_media_metadata_unverified"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.scheduleCalls != 1 || r.failCalls != 0 {
+		t.Fatalf("asset wait calls=%d fail calls=%d", r.scheduleCalls, r.failCalls)
 	}
 }
 

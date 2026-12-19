@@ -1,4 +1,14 @@
-## [Unreleased] - 2026-12-18
+## [Unreleased] - 2026-12-19
+
+## [1.4.76] - 2026-12-19
+
+### Fixed — keep FINALIZE durable while worker assets are verified
+
+- Runtime FINALIZE now persists `WAITING_ASSETS` and a list of missing asset IDs when the worker reports an active transfer or a worker-owned media identity whose metadata is not yet verified. The durable queue retries admission after a short delay, and job status exposes `finalization_status` and `missing_assets`.
+- Worker-owned asset identity and transfer state are distinct from media proof. Audio/video and worker-owned images remain pending until verified media metadata is available; transfer progress alone never admits them.
+- The worker catalog now stores a content revision, kind, measured duration, probe facts, and a master-derived `MEDIA_VERIFIED` status. Worker 57 sends the existing verified prefetch metadata over the backward-compatible lifecycle message; Master admits audio only when SHA/size, duration, format, codec, and an audio stream match, and admits images only with verified format and dimensions.
+
+## [1.4.75] - 2026-12-18
 
 ### Fixed — admit worker-certified video sources during FINALIZE
 

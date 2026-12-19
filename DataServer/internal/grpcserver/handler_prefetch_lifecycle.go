@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"velox-server/internal/logging"
+	"velox-server/internal/store"
 	"velox-shared/contract"
 	pb "velox-shared/controltransport/pb"
 )
@@ -46,7 +47,19 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 		// not mutate the evidence map.
 		if event.GetAssetId() != "" || event.GetAssetSha256() != "" {
 			if event.GetAssetId() != "" && event.GetAssetSha256() != "" && event.GetAssetSizeBytes() > 0 && h.dbStore != nil {
-				if err := h.dbStore.RecordAssetIdentity(context.Background(), event.GetAssetId(), workerID, event.GetAssetSha256(), event.GetAssetSizeBytes()); err != nil {
+				metadata, _ := json.Marshal(map[string]interface{}{
+					"format": event.GetMediaFormat(), "codec": event.GetMediaCodec(), "audio_codec": event.GetMediaAudioCodec(),
+					"duration_us": event.GetMediaDurationUs(), "width": event.GetMediaWidth(), "height": event.GetMediaHeight(),
+					"has_audio": event.GetMediaHasAudio(), "has_video": event.GetMediaHasVideo(),
+				})
+				if err := h.dbStore.RecordWorkerAssetMediaEvidence(context.Background(), store.WorkerAssetMediaEvidence{
+					AssetID: event.GetAssetId(), WorkerID: workerID, SHA256: event.GetAssetSha256(), SizeBytes: event.GetAssetSizeBytes(),
+					AssetRevision: event.GetAssetRevision(), Kind: event.GetAssetKind(), DurationUS: event.GetMediaDurationUs(),
+					MetadataJSON: string(metadata), Format: event.GetMediaFormat(), Codec: event.GetMediaCodec(), AudioCodec: event.GetMediaAudioCodec(),
+					Width: int(event.GetMediaWidth()), Height: int(event.GetMediaHeight()), HasAudio: event.GetMediaHasAudio(),
+					HasVideo: event.GetMediaHasVideo(), MetadataVerified: event.GetMediaMetadataVerified(),
+					ProbeStatus: event.GetMediaVerificationStatus(),
+				}); err != nil {
 					logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] asset identity catalog write asset=%s worker=%s: %v", event.GetAssetId(), workerID, err)
 				}
 			}
