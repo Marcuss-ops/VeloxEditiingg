@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.89] - 2026-12-19
+
+### Fixed — accept finer MP4 output time bases during assembly validation
+
+- Independent output validation accepts an MP4 track time base that is equal to or finer than the canonical profile time base. The packet-copy muxer's 1/1,000,000 time base preserves at least the precision of the requested 1/90,000 profile; coarser or invalid time bases remain rejected.
+
 ## [1.4.88] - 2026-12-19
 
 ### Fixed — permit a bounded audited recovery after runtime retries are exhausted

@@ -50,7 +50,7 @@ func verifyFinalVideoOutput(ctx context.Context, path string, plan *contract.Com
 	level, levelErr := strconv.Atoi(strings.ReplaceAll(profile.CodecLevel, ".", ""))
 	if levelErr != nil || !strings.EqualFold(probe.VideoCodec, profile.Codec) || !strings.EqualFold(probe.VideoProfile, profile.CodecProfile) || probe.VideoLevel != level ||
 		probe.Width != profile.Width || probe.Height != profile.Height || probe.VideoPixelFormat != profile.PixelFormat ||
-		probe.VideoFPSNum != profile.FPSNum || probe.VideoFPSDen != profile.FPSDen || probe.VideoTimeBaseNum != profile.TimeBaseNum || probe.VideoTimeBaseDen != profile.TimeBaseDen || probe.VideoBFrames != profile.BFrames {
+		probe.VideoFPSNum != profile.FPSNum || probe.VideoFPSDen != profile.FPSDen || !timeBaseIsAtLeastAsPrecise(probe.VideoTimeBaseNum, probe.VideoTimeBaseDen, profile.TimeBaseNum, profile.TimeBaseDen) || probe.VideoBFrames != profile.BFrames {
 		return nil, fmt.Errorf("output validation stream profile mismatch: codec=%s profile=%s level=%d size=%dx%d pix_fmt=%s fps=%d/%d time_base=%d/%d b_frames=%d", probe.VideoCodec, probe.VideoProfile, probe.VideoLevel, probe.Width, probe.Height, probe.VideoPixelFormat, probe.VideoFPSNum, probe.VideoFPSDen, probe.VideoTimeBaseNum, probe.VideoTimeBaseDen, probe.VideoBFrames)
 	}
 	if !strings.EqualFold(probe.AudioCodec, plan.FinalAudio.Codec) {
@@ -67,6 +67,19 @@ func verifyFinalVideoOutput(ctx context.Context, path string, plan *contract.Com
 		FPS: float64(probe.VideoFPSNum) / float64(probe.VideoFPSDen), FPSNum: probe.VideoFPSNum, FPSDen: probe.VideoFPSDen,
 		Probe: "ffprobe", ProbeStatus: "VERIFIED_OUTPUT", OutputValidationMS: time.Since(started).Milliseconds(),
 	}, nil
+}
+
+// MP4 muxers may choose a track time base finer than the canonical profile's
+// requested time base (for example 1/1,000,000 instead of 1/90,000). That is
+// safe for packet-copy output: timestamps retain at least the requested
+// precision. A coarser time base remains a profile mismatch.
+func timeBaseIsAtLeastAsPrecise(num, den, profileNum, profileDen int) bool {
+	if num <= 0 || den <= 0 || profileNum <= 0 || profileDen <= 0 {
+		return false
+	}
+	observed := new(big.Int).Mul(big.NewInt(int64(num)), big.NewInt(int64(profileDen)))
+	requested := new(big.Int).Mul(big.NewInt(int64(profileNum)), big.NewInt(int64(den)))
+	return observed.Cmp(requested) <= 0
 }
 
 func expectedOutputFrameCount(durationUS int64, fpsNum, fpsDen int) (int64, bool) {

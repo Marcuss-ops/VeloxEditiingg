@@ -45,6 +45,21 @@ func useSuccessfulFinalMediaProbe(t *testing.T) {
 	t.Cleanup(func() { probeMediaDetails = previousProbe })
 }
 
+func TestTimeBaseIsAtLeastAsPrecise(t *testing.T) {
+	if !timeBaseIsAtLeastAsPrecise(1, 1_000_000, 1, 90_000) {
+		t.Fatal("1/1,000,000 must be accepted as finer than canonical 1/90,000")
+	}
+	if !timeBaseIsAtLeastAsPrecise(1, 90_000, 1, 90_000) {
+		t.Fatal("identical time base must be accepted")
+	}
+	if timeBaseIsAtLeastAsPrecise(1, 45_000, 1, 90_000) {
+		t.Fatal("coarser 1/45,000 time base must be rejected")
+	}
+	if timeBaseIsAtLeastAsPrecise(0, 90_000, 1, 90_000) {
+		t.Fatal("invalid observed time base must be rejected")
+	}
+}
+
 func TestVerifyFinalVideoOutputRejectsWrongDecodedFrameCount(t *testing.T) {
 	previousProbe := probeMediaDetails
 	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
