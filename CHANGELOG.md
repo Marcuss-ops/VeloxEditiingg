@@ -1,3 +1,13 @@
+## [Unreleased] - 2026-12-21
+
+## [1.4.91] - 2026-12-21
+
+### Added — recover M2M job receipts by idempotency key
+
+- Add an ownership-scoped, read-only lookup so producers can recover the canonical job ID after a lost submission or PREPARE response without sending a duplicate request.
+- Document the lookup endpoint and its indistinguishable cross-client 404 behavior in the M2M API contract.
+- Preserve verified worker media identity when stale or incomplete asset events arrive; an explicit rejected probe still blocks reuse.
+
 ## [Unreleased] - 2026-12-19
 
 ## [1.4.90] - 2026-12-21

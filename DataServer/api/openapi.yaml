@@ -16,6 +16,23 @@ components:
                 example: Bearer ${VELOX_ADMIN_TOKEN}
                 pattern: ^Bearer\s+.+
                 type: string
+        CorrelationIDQuery:
+            description: Correlation ID stamped on the original submission.
+            in: query
+            name: correlation_id
+            required: false
+            schema:
+                minLength: 1
+                type: string
+        IdempotencyKeyQuery:
+            description: Stable idempotency key supplied on job submission.
+            in: query
+            name: idempotency_key
+            required: false
+            schema:
+                maxLength: 128
+                minLength: 1
+                type: string
         JobStatusFilter:
             description: Optional comma-separated set of job statuses.
             in: query
@@ -48,6 +65,14 @@ components:
             required: false
             schema:
                 type: string
+        PathCorrelationID:
+            description: Correlation ID stamped on the original job submission.
+            in: path
+            name: correlation_id
+            required: true
+            schema:
+                minLength: 1
+                type: string
         PathDestinationID:
             description: Master destination identifier returned by social channel discovery.
             in: path
@@ -62,6 +87,15 @@ components:
             name: job_id
             required: true
             schema:
+                minLength: 1
+                type: string
+        PathLookupKey:
+            description: Idempotency key supplied on the original job submission.
+            in: path
+            name: key
+            required: true
+            schema:
+                maxLength: 128
                 minLength: 1
                 type: string
         PathPrewarmRequestID:
@@ -2362,6 +2396,37 @@ components:
                     maxLength: 2048
                     type: string
             type: object
+        SubmittedJobLookupResponse:
+            description: |
+                Ownership-scoped lookup for a previously submitted job. When a
+                forwarding exists but its target job is not materialized yet,
+                found is true and dispatch_status is returned with an empty
+                job_id. Once materialized, the response matches the canonical
+                GET /api/v1/jobs/{job_id} receipt.
+            properties:
+                created:
+                    type: boolean
+                dispatch_status:
+                    type: string
+                forwarding_id:
+                    type: string
+                found:
+                    type: boolean
+                idempotency_key:
+                    type: string
+                job_id:
+                    type: string
+                ok:
+                    enum:
+                        - true
+                    type: boolean
+                status:
+                    type: string
+                status_url:
+                    type: string
+            required:
+                - ok
+            type: object
     securitySchemes:
         bearerAdminToken:
             bearerFormat: opaque
@@ -2625,6 +2690,49 @@ paths:
             tags:
                 - creator
     /api/v1/jobs:
+        get:
+            operationId: lookupSubmittedJobByQuery
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+                - $ref: '#/components/parameters/IdempotencyKeyQuery'
+                - $ref: '#/components/parameters/CorrelationIDQuery'
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SubmittedJobLookupResponse'
+                    description: OK.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Bad Request.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "500":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Internal Server Error.
+            security:
+                - bearerM2MToken: []
+            summary: Recover a submitted job by idempotency key or correlation ID.
+            tags:
+                - jobs
         post:
             operationId: submitJob
             parameters:
@@ -2950,6 +3058,92 @@ paths:
             security:
                 - bearerM2MToken: []
             summary: Submit multiple independent video jobs in one request.
+            tags:
+                - jobs
+    /api/v1/jobs/by-correlation/{correlation_id}:
+        get:
+            operationId: lookupSubmittedJobByCorrelationId
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+                - $ref: '#/components/parameters/PathCorrelationID'
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SubmittedJobLookupResponse'
+                    description: OK.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Bad Request.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "500":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Internal Server Error.
+            security:
+                - bearerM2MToken: []
+            summary: Recover a submitted job by its correlation ID.
+            tags:
+                - jobs
+    /api/v1/jobs/by-idempotency-key/{key}:
+        get:
+            operationId: lookupSubmittedJobByIdempotencyKey
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+                - $ref: '#/components/parameters/PathLookupKey'
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SubmittedJobLookupResponse'
+                    description: OK.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Bad Request.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "500":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Internal Server Error.
+            security:
+                - bearerM2MToken: []
+            summary: Recover a submitted job by its idempotency key.
             tags:
                 - jobs
     /api/v1/jobs/pre:

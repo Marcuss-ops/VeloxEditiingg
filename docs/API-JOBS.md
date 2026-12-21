@@ -38,6 +38,25 @@ For each job:
 After production handoff: optionally DELETE the M2M key to revoke
 ```
 
+If the submission response is lost, the producer can recover the same
+ownership-scoped receipt without submitting again, by idempotency key or
+correlation ID:
+
+```http
+GET /api/v1/jobs/by-idempotency-key/<original-key>
+GET /api/v1/jobs/by-correlation/<original-correlation-id>
+GET /api/v1/jobs?idempotency_key=<original-key>
+GET /api/v1/jobs?correlation_id=<original-correlation-id>
+Authorization: Bearer <same-M2M-credential>
+```
+
+Once assigned, the response contains the canonical `job_id` and `status_url`.
+If forwarding is recorded but the job has not materialized, it returns
+`found=true` with `dispatch_status` and an empty `job_id`; the caller should
+poll the lookup again and must not submit another PREPARE. Unknown keys and
+keys owned by another M2M client return the same `404 job_not_found` response.
+These lookups are read-only.
+
 The endpoint maps the external payload through the SAME `remoteengine.ParseRemotePipelineResult` adapter the Creator push uses; the resolver sees one canonical shape regardless of the producer (operator Creator workstation vs. external automation).
 
 ## M2M client provisioning (operator step, once per client)

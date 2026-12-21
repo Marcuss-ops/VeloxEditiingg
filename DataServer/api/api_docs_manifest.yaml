@@ -377,6 +377,76 @@ routes:
       "500":
         $ref: "#/components/schemas/ErrorEnvelope"
 
+  - path: /api/v1/jobs/by-idempotency-key/{key}
+    method: get
+    operationId: lookupSubmittedJobByIdempotencyKey
+    security: bearerM2MToken
+    tag: jobs
+    summary: "Recover a submitted job by its idempotency key."
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+      - PathLookupKey
+    requestBody: null
+    responses:
+      "200":
+        $ref: "#/components/schemas/SubmittedJobLookupResponse"
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "500":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
+  - path: /api/v1/jobs/by-correlation/{correlation_id}
+    method: get
+    operationId: lookupSubmittedJobByCorrelationId
+    security: bearerM2MToken
+    tag: jobs
+    summary: "Recover a submitted job by its correlation ID."
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+      - PathCorrelationID
+    requestBody: null
+    responses:
+      "200":
+        $ref: "#/components/schemas/SubmittedJobLookupResponse"
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "500":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
+  - path: /api/v1/jobs
+    method: get
+    operationId: lookupSubmittedJobByQuery
+    security: bearerM2MToken
+    tag: jobs
+    summary: "Recover a submitted job by idempotency key or correlation ID."
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+      - IdempotencyKeyQuery
+      - CorrelationIDQuery
+    requestBody: null
+    responses:
+      "200":
+        $ref: "#/components/schemas/SubmittedJobLookupResponse"
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "500":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
   - path: /api/v1/jobs/{job_id}/deliveries
     method: get
     operationId: getSubmittedJobDeliveries
