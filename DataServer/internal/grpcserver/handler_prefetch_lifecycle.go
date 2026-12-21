@@ -152,6 +152,7 @@ func (h *Handler) handleAssetPrewarmResult(workerID string, event *pb.PrefetchLi
 		if h.dbStore != nil && event.GetAssetId() != "" && event.GetAssetRevision() != "" && event.GetAssetKind() != "" {
 			metadata, _ := json.Marshal(map[string]interface{}{
 				"format": event.GetMediaFormat(), "codec": event.GetMediaCodec(), "audio_codec": event.GetMediaAudioCodec(),
+				"audio_sample_rate_hz": event.GetMediaAudioSampleRateHz(), "audio_channels": event.GetMediaAudioChannels(),
 				"duration_us": event.GetMediaDurationUs(), "width": event.GetMediaWidth(), "height": event.GetMediaHeight(),
 				"has_audio": event.GetMediaHasAudio(), "has_video": event.GetMediaHasVideo(),
 			})

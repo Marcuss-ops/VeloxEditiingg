@@ -66,17 +66,19 @@ type OutputManifest struct {
 	// video stream and a real audio stream with usable metadata. These
 	// fields are deliberately derived from the final artifact, never from
 	// the render plan.
-	Codec           string
-	AudioCodec      string
-	DurationSec     float64
-	Width           int
-	Height          int
-	HasVideoStream  bool
-	HasAudioStream  bool
-	AudioTrackCount int
-	FfprobeOK       bool
-	FfprobeValid    bool
-	FfprobeErr      string
+	Codec             string
+	AudioCodec        string
+	DurationSec       float64
+	Width             int
+	Height            int
+	AudioSampleRateHz int
+	AudioChannels     int
+	HasVideoStream    bool
+	HasAudioStream    bool
+	AudioTrackCount   int
+	FfprobeOK         bool
+	FfprobeValid      bool
+	FfprobeErr        string
 	// Timings describes the work performed while constructing this
 	// manifest. It is transport-local observability data; callers must not
 	// interpret TotalMS as only SHA time because it also includes metadata
@@ -220,6 +222,8 @@ func computeLocalManifest(ctx context.Context, path string, opts manifestOptions
 	} else {
 		m.Codec = probe.VideoCodec
 		m.AudioCodec = probe.AudioCodec
+		m.AudioSampleRateHz = probe.AudioSampleRateHz
+		m.AudioChannels = probe.AudioChannels
 		m.DurationSec = probe.DurationSec
 		m.Width = probe.Width
 		m.Height = probe.Height

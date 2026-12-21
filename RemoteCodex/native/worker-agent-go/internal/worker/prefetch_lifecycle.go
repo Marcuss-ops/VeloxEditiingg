@@ -114,6 +114,8 @@ func (w *Worker) prefetchPreparedHook() func(prefetch.PreparedJob) {
 				e.MediaFormat = asset.Format
 				e.MediaCodec = asset.Codec
 				e.MediaAudioCodec = asset.AudioCodec
+				e.MediaAudioSampleRateHz = int32(asset.AudioSampleRateHz)
+				e.MediaAudioChannels = int32(asset.AudioChannels)
 				e.MediaDurationUs = int64(asset.DurationSec * 1_000_000)
 				e.MediaWidth = int32(asset.Width)
 				e.MediaHeight = int32(asset.Height)
@@ -179,7 +181,7 @@ func preparedAssetMediaVerified(asset prefetch.PreparedAssetMetadata) bool {
 	}
 	switch preparedAssetKind(asset) {
 	case "audio":
-		return asset.HasAudio && strings.TrimSpace(asset.AudioCodec) != "" && asset.DurationSec > 0
+		return asset.HasAudio && strings.TrimSpace(asset.AudioCodec) != "" && asset.DurationSec > 0 && asset.AudioSampleRateHz > 0 && asset.AudioChannels > 0
 	case "video":
 		return asset.HasVideo && strings.TrimSpace(asset.Codec) != "" && asset.Width > 0 && asset.Height > 0 && asset.DurationSec > 0
 	case "image":

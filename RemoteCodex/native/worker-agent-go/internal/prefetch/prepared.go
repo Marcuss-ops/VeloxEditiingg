@@ -17,24 +17,26 @@ import (
 // physically ready. The path is intentionally excluded from JSON-facing
 // telemetry consumers; it is retained here for the local resolver only.
 type PreparedAssetMetadata struct {
-	AssetKey     string    `json:"asset_key"`
-	AssetID      string    `json:"asset_id"`
-	SHA256       string    `json:"sha256"`
-	SizeBytes    int64     `json:"size_bytes"`
-	MIMEType     string    `json:"mime_type"`
-	Format       string    `json:"format,omitempty"`
-	Codec        string    `json:"codec,omitempty"`
-	AudioCodec   string    `json:"audio_codec,omitempty"`
-	DurationSec  float64   `json:"duration_sec,omitempty"`
-	Width        int       `json:"width,omitempty"`
-	Height       int       `json:"height,omitempty"`
-	HasVideo     bool      `json:"has_video"`
-	HasAudio     bool      `json:"has_audio"`
-	FfprobeOK    bool      `json:"ffprobe_ok"`
-	FfprobeValid bool      `json:"ffprobe_valid"`
-	FfprobeError string    `json:"ffprobe_error,omitempty"`
-	LocalPath    string    `json:"-"`
-	PreparedAt   time.Time `json:"prepared_at"`
+	AssetKey          string    `json:"asset_key"`
+	AssetID           string    `json:"asset_id"`
+	SHA256            string    `json:"sha256"`
+	SizeBytes         int64     `json:"size_bytes"`
+	MIMEType          string    `json:"mime_type"`
+	Format            string    `json:"format,omitempty"`
+	Codec             string    `json:"codec,omitempty"`
+	AudioCodec        string    `json:"audio_codec,omitempty"`
+	DurationSec       float64   `json:"duration_sec,omitempty"`
+	Width             int       `json:"width,omitempty"`
+	Height            int       `json:"height,omitempty"`
+	AudioSampleRateHz int       `json:"audio_sample_rate_hz,omitempty"`
+	AudioChannels     int       `json:"audio_channels,omitempty"`
+	HasVideo          bool      `json:"has_video"`
+	HasAudio          bool      `json:"has_audio"`
+	FfprobeOK         bool      `json:"ffprobe_ok"`
+	FfprobeValid      bool      `json:"ffprobe_valid"`
+	FfprobeError      string    `json:"ffprobe_error,omitempty"`
+	LocalPath         string    `json:"-"`
+	PreparedAt        time.Time `json:"prepared_at"`
 	// Origin is the AssetResolutionOrigin for this prepared asset:
 	// warm_cache, prefetch, or runtime_download. It is set at prefetch-time
 	// when the asset is materialized by a FutureAssetPlan and propagated
@@ -174,7 +176,8 @@ func defaultMetadataResolver(ctx context.Context, asset futureasset.AssetManifes
 		AssetKey: asset.AssetKey, AssetID: asset.AssetID, SHA256: manifest.SHA256Hex,
 		SizeBytes: manifest.SizeBytes, MIMEType: manifest.MIMEType, Format: manifest.Format,
 		Codec: manifest.Codec, AudioCodec: manifest.AudioCodec, DurationSec: manifest.DurationSec,
-		Width: manifest.Width, Height: manifest.Height, HasVideo: manifest.HasVideoStream,
+		Width: manifest.Width, Height: manifest.Height, AudioSampleRateHz: manifest.AudioSampleRateHz,
+		AudioChannels: manifest.AudioChannels, HasVideo: manifest.HasVideoStream,
 		HasAudio: manifest.HasAudioStream, FfprobeOK: manifest.FfprobeOK,
 		FfprobeValid: manifest.FfprobeValid, FfprobeError: manifest.FfprobeErr,
 		LocalPath: resolved.LocalPath, PreparedAt: time.Now().UTC(),

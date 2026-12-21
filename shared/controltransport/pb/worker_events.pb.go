@@ -615,8 +615,12 @@ type PrefetchLifecycleEvent struct {
 	// VERIFIED | REJECTED | PENDING. Empty is the legacy-worker value and is
 	// never treated as proof of validity.
 	MediaVerificationStatus string `protobuf:"bytes,36,opt,name=media_verification_status,json=mediaVerificationStatus,proto3" json:"media_verification_status,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Verified audio stream facts. Zero means unavailable and is never treated
+	// as proof of audio compatibility.
+	MediaAudioSampleRateHz int32 `protobuf:"varint,37,opt,name=media_audio_sample_rate_hz,json=mediaAudioSampleRateHz,proto3" json:"media_audio_sample_rate_hz,omitempty"`
+	MediaAudioChannels     int32 `protobuf:"varint,38,opt,name=media_audio_channels,json=mediaAudioChannels,proto3" json:"media_audio_channels,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *PrefetchLifecycleEvent) Reset() {
@@ -901,6 +905,20 @@ func (x *PrefetchLifecycleEvent) GetMediaVerificationStatus() string {
 	return ""
 }
 
+func (x *PrefetchLifecycleEvent) GetMediaAudioSampleRateHz() int32 {
+	if x != nil {
+		return x.MediaAudioSampleRateHz
+	}
+	return 0
+}
+
+func (x *PrefetchLifecycleEvent) GetMediaAudioChannels() int32 {
+	if x != nil {
+		return x.MediaAudioChannels
+	}
+	return 0
+}
+
 var File_velox_control_worker_events_proto protoreflect.FileDescriptor
 
 const file_velox_control_worker_events_proto_rawDesc = "" +
@@ -965,7 +983,7 @@ const file_velox_control_worker_events_proto_rawDesc = "" +
 	"\rhash_verified\x18\x1d \x01(\bR\fhashVerified\x12(\n" +
 	"\x10download_work_ms\x18\x1e \x01(\x03R\x0edownloadWorkMs\x12$\n" +
 	"\x0ehash_verify_ms\x18\x1f \x01(\x03R\fhashVerifyMs\x12#\n" +
-	"\rcontent_range\x18  \x01(\tR\fcontentRange\"\x9a\v\n" +
+	"\rcontent_range\x18  \x01(\tR\fcontentRange\"\x88\f\n" +
 	"\x16PrefetchLifecycleEvent\x12\x1d\n" +
 	"\n" +
 	"event_type\x18\x01 \x01(\tR\teventType\x12\x15\n" +
@@ -1010,7 +1028,9 @@ const file_velox_control_worker_events_proto_rawDesc = "" +
 	"\x0fmedia_has_audio\x18! \x01(\bR\rmediaHasAudio\x12&\n" +
 	"\x0fmedia_has_video\x18\" \x01(\bR\rmediaHasVideo\x126\n" +
 	"\x17media_metadata_verified\x18# \x01(\bR\x15mediaMetadataVerified\x12:\n" +
-	"\x19media_verification_status\x18$ \x01(\tR\x17mediaVerificationStatusB\"Z velox-shared/controltransport/pbb\x06proto3"
+	"\x19media_verification_status\x18$ \x01(\tR\x17mediaVerificationStatus\x12:\n" +
+	"\x1amedia_audio_sample_rate_hz\x18% \x01(\x05R\x16mediaAudioSampleRateHz\x120\n" +
+	"\x14media_audio_channels\x18& \x01(\x05R\x12mediaAudioChannelsB\"Z velox-shared/controltransport/pbb\x06proto3"
 
 var (
 	file_velox_control_worker_events_proto_rawDescOnce sync.Once

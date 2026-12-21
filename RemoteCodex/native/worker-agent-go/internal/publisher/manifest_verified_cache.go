@@ -20,21 +20,23 @@ type verifiedManifestCacheEntry struct {
 	SizeBytes     int64  `json:"size_bytes"`
 	ModTimeNS     int64  `json:"mod_time_ns"`
 
-	MIMEType        string  `json:"mime_type"`
-	Format          string  `json:"format,omitempty"`
-	Codec           string  `json:"codec,omitempty"`
-	AudioCodec      string  `json:"audio_codec,omitempty"`
-	DurationSec     float64 `json:"duration_sec,omitempty"`
-	Width           int     `json:"width,omitempty"`
-	Height          int     `json:"height,omitempty"`
-	HasVideoStream  bool    `json:"has_video_stream"`
-	HasAudioStream  bool    `json:"has_audio_stream"`
-	AudioTrackCount int     `json:"audio_track_count,omitempty"`
-	FfprobeOK       bool    `json:"ffprobe_ok"`
-	FfprobeValid    bool    `json:"ffprobe_valid"`
+	MIMEType          string  `json:"mime_type"`
+	Format            string  `json:"format,omitempty"`
+	Codec             string  `json:"codec,omitempty"`
+	AudioCodec        string  `json:"audio_codec,omitempty"`
+	DurationSec       float64 `json:"duration_sec,omitempty"`
+	Width             int     `json:"width,omitempty"`
+	Height            int     `json:"height,omitempty"`
+	AudioSampleRateHz int     `json:"audio_sample_rate_hz,omitempty"`
+	AudioChannels     int     `json:"audio_channels,omitempty"`
+	HasVideoStream    bool    `json:"has_video_stream"`
+	HasAudioStream    bool    `json:"has_audio_stream"`
+	AudioTrackCount   int     `json:"audio_track_count,omitempty"`
+	FfprobeOK         bool    `json:"ffprobe_ok"`
+	FfprobeValid      bool    `json:"ffprobe_valid"`
 }
 
-const verifiedManifestCacheSchema = 2
+const verifiedManifestCacheSchema = 3
 const verifiedManifestProbeLevel = "metadata"
 
 // ComputeVerifiedLocalManifest builds media metadata for a file whose content
@@ -118,6 +120,8 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 		m.DurationSec = probe.DurationSec
 		m.Width = probe.Width
 		m.Height = probe.Height
+		m.AudioSampleRateHz = probe.AudioSampleRateHz
+		m.AudioChannels = probe.AudioChannels
 		m.HasVideoStream = probe.HasVideo
 		m.HasAudioStream = probe.HasAudio
 		m.AudioTrackCount = probe.AudioTrackCount
@@ -208,42 +212,46 @@ func persistVerifiedManifestSidecar(path string, entry verifiedManifestCacheEntr
 
 func entryFromOutputManifest(m *OutputManifest, modTimeNS int64) verifiedManifestCacheEntry {
 	return verifiedManifestCacheEntry{
-		SchemaVersion:   verifiedManifestCacheSchema,
-		ProbeLevel:      verifiedManifestProbeLevel,
-		SHA256Hex:       m.SHA256Hex,
-		SizeBytes:       m.SizeBytes,
-		ModTimeNS:       modTimeNS,
-		MIMEType:        m.MIMEType,
-		Format:          m.Format,
-		Codec:           m.Codec,
-		AudioCodec:      m.AudioCodec,
-		DurationSec:     m.DurationSec,
-		Width:           m.Width,
-		Height:          m.Height,
-		HasVideoStream:  m.HasVideoStream,
-		HasAudioStream:  m.HasAudioStream,
-		AudioTrackCount: m.AudioTrackCount,
-		FfprobeOK:       m.FfprobeOK,
-		FfprobeValid:    m.FfprobeValid,
+		SchemaVersion:     verifiedManifestCacheSchema,
+		ProbeLevel:        verifiedManifestProbeLevel,
+		SHA256Hex:         m.SHA256Hex,
+		SizeBytes:         m.SizeBytes,
+		ModTimeNS:         modTimeNS,
+		MIMEType:          m.MIMEType,
+		Format:            m.Format,
+		Codec:             m.Codec,
+		AudioCodec:        m.AudioCodec,
+		DurationSec:       m.DurationSec,
+		Width:             m.Width,
+		Height:            m.Height,
+		AudioSampleRateHz: m.AudioSampleRateHz,
+		AudioChannels:     m.AudioChannels,
+		HasVideoStream:    m.HasVideoStream,
+		HasAudioStream:    m.HasAudioStream,
+		AudioTrackCount:   m.AudioTrackCount,
+		FfprobeOK:         m.FfprobeOK,
+		FfprobeValid:      m.FfprobeValid,
 	}
 }
 
 func (e verifiedManifestCacheEntry) output(path string) *OutputManifest {
 	return &OutputManifest{
-		LocalPath:       path,
-		SizeBytes:       e.SizeBytes,
-		SHA256Hex:       e.SHA256Hex,
-		MIMEType:        e.MIMEType,
-		Format:          e.Format,
-		Codec:           e.Codec,
-		AudioCodec:      e.AudioCodec,
-		DurationSec:     e.DurationSec,
-		Width:           e.Width,
-		Height:          e.Height,
-		HasVideoStream:  e.HasVideoStream,
-		HasAudioStream:  e.HasAudioStream,
-		AudioTrackCount: e.AudioTrackCount,
-		FfprobeOK:       e.FfprobeOK,
-		FfprobeValid:    e.FfprobeValid,
+		LocalPath:         path,
+		SizeBytes:         e.SizeBytes,
+		SHA256Hex:         e.SHA256Hex,
+		MIMEType:          e.MIMEType,
+		Format:            e.Format,
+		Codec:             e.Codec,
+		AudioCodec:        e.AudioCodec,
+		DurationSec:       e.DurationSec,
+		Width:             e.Width,
+		Height:            e.Height,
+		AudioSampleRateHz: e.AudioSampleRateHz,
+		AudioChannels:     e.AudioChannels,
+		HasVideoStream:    e.HasVideoStream,
+		HasAudioStream:    e.HasAudioStream,
+		AudioTrackCount:   e.AudioTrackCount,
+		FfprobeOK:         e.FfprobeOK,
+		FfprobeValid:      e.FfprobeValid,
 	}
 }
