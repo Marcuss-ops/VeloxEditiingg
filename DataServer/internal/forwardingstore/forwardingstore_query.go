@@ -171,6 +171,36 @@ func (s *SQLiteForwardingStore) GetCreatorForwardingByTargetJobID(ctx context.Co
 	return scanCreatorForwardingWithExternalClient(s.db.QueryRowContext(ctx, query, args...))
 }
 
+// GetCreatorForwardingBySourceJobIDForClient resolves a producer-side
+// lookup key to its forwarding row. The M2M intake stamps the caller's
+// idempotency key as source_job_id (NormalizeExternalJobSubmission) and the
+// payload carries the resolver-stamped correlation_id, so a single exact
+// match on either value reconciles a PREPARE whose response was lost
+// (SG-46). The lookup is strictly ownership-scoped: a missing row and a row
+// owned by another client both return ErrCreatorForwardingNoRow.
+func (s *SQLiteForwardingStore) GetCreatorForwardingBySourceJobIDForClient(ctx context.Context, sourceJobID, externalClientID string) (*forwardingcontract.CreatorForwarding, error) {
+	sourceJobID = strings.TrimSpace(sourceJobID)
+	externalClientID = strings.TrimSpace(externalClientID)
+	if sourceJobID == "" || externalClientID == "" {
+		return nil, storecore.ErrCreatorForwardingNoRow
+	}
+	query := `SELECT forwarding_id, COALESCE(external_client_id, ''),
+		        source_provider, source_job_id, source_status,
+		        target_executor_id, COALESCE(target_job_id, ''),
+		        COALESCE(payload_json, ''), COALESCE(payload_sha256, ''),
+		        status, attempt_count, COALESCE(next_attempt_at, ''),
+		        poll_attempts, COALESCE(next_poll_at, ''), COALESCE(last_polled_at, ''),
+		        COALESCE(last_remote_status, ''),
+		        COALESCE(locked_by, ''), COALESCE(lease_id, ''), COALESCE(lease_expires_at, ''),
+		        COALESCE(last_error_code, ''), COALESCE(last_error_message, ''), COALESCE(last_error_class, ''),
+		        created_at, updated_at, COALESCE(forwarded_at, '')
+		 FROM creator_forwardings
+		 WHERE external_client_id = ?
+		   AND (source_job_id = ? OR COALESCE(json_extract(NULLIF(payload_json, ''), '$.correlation_id'), '') = ?)
+		 ORDER BY created_at DESC LIMIT 1`
+	return scanCreatorForwardingWithExternalClient(s.db.QueryRowContext(ctx, query, externalClientID, sourceJobID, sourceJobID))
+}
+
 // ExpiredCreatorForwardingLeases returns forwarding records whose lease has
 // expired (zombie reclaim candidates). SELECT-only — the caller is expected
 // to re-claim via ClaimCreatorForwardings or transition via Mark* methods.

@@ -81,6 +81,12 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	jobs.POST("/batch", h.SubmitJobBatch())
 	jobs.POST("/validate", h.ValidateJob())
 	jobs.POST("/estimate", h.EstimateJob())
+	// SG-46 reconciliation lookup: resolve a stable idempotency key /
+	// correlation id to the existing job before any retry decides to
+	// submit again. Registered before /:id so the static segments win.
+	jobs.GET("", h.LookupSubmittedJob())
+	jobs.GET("/by-idempotency-key/:key", h.LookupSubmittedJob())
+	jobs.GET("/by-correlation/:correlation_id", h.LookupSubmittedJob())
 	jobs.GET("/:id", h.GetSubmittedJob())
 	jobs.GET("/:id/status", h.GetSubmittedJob())
 	jobs.GET("/:id/deliveries", h.GetSubmittedJobDeliveries())
