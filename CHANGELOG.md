@@ -1,5 +1,18 @@
 ## [Unreleased] - 2026-12-21
 
+## [1.4.93] - 2026-12-21
+
+### Added — job-phase metrics, in-flight transfer repair, limiter enforcement tests
+
+- `velox_job_phase_duration_seconds{phase,outcome}` exports the durable `job_phase_timings` rows (master intake phases and worker lifecycle phases) with closed label vocabularies; job/task/plan identifiers never become labels.
+- Migration `203_repair_orphaned_transfer_evidence.sql` re-derives download-evidence transfer rows that migration 199 dropped for legacy downloads without a task binding, using only the job's own `job_asset_refs` bridge (cache hits still require a `MEDIA_VERIFIED` identity).
+- Worker `phaseLimiter` concurrency tests pin peak concurrency equal to the configured slots (1/2/3), cancelled-waiter safety, `SetMax` wake-up and `capacitySnapshot` parity.
+
+### Fixed
+
+- Audio admission treats an unknown track count (`0`, evidence written before the field existed) as unknown rather than ambiguity, so historical rows are not blocked forever, while a measured multi-track container is terminally `REJECTED audio_track_ambiguous` until the plan names its track. Recovery accepts `audio_track_count <= 1` and shares the same profile comparison.
+- Tickets 02/04/07 and the index are updated to the delivered state; the only remaining items are operational (Worker 57 concurrency benchmark, Producer 77 lookup-before-retry).
+
 ## [1.4.92] - 2026-12-21
 
 ### Fixed — media verification, audio admission and asset-evidence parity

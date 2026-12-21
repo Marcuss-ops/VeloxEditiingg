@@ -22,6 +22,24 @@ implementation plan for the residual work after the 2026-12-19 canary
 Ordering constraint (unchanged): read-only inspection first, then Master 51
 compatible-read deploy, then Worker 57, then enable mandatory audio constraints.
 
+## Resolution status (updated 2026-12-21, v1.4.93)
+
+| Item | State | Evidence / commit |
+|---|---|---|
+| R1 BUILD_INFO drift | done | `fcc2ad46`, `7cada756`, `5c7551fa` (regenerated with `./scripts/generate-build-info.sh` only) |
+| R2 probe level + coalescing + kind-aware validity | done | `ae329d5a` (probe level in sidecar schema 4, singleflight on `context.WithoutCancel`), `e4275267` (images no longer require duration), tests `TestVerifiedManifestMetadataHitNeverSatisfiesExactRequest`, `TestVerifiedManifestCoalescesConcurrentProbeRequests`, `TestVerifiedManifestCanceledFollowerDoesNotAbortSharedProbe` |
+| R3 audio facts + plan profile + track rules | done | `58208b19` (proto 37–39, migration 197, atomic persist), `2b152503` (issue precision `worker_media_metadata_unverified` vs `worker_audio_facts_missing`, profile comparison, `REJECTED audio_track_ambiguous` for measured multi-track without selection, `0` = unknown not ambiguity, recovery parity `audio_track_count <= 1`) |
+| R4 durable asset references | done | `ff97a00b` (198/199, no-delete ingest, cache-hit evidence, `/prefetch asset_evidence`), `2b152503` (logical id primary + content alias + refs fallback), `203_repair_orphaned_transfer_evidence.sql` (in-flight repair for legacy downloads without task binding; uses only the job's own refs) |
+| R5 lookup + blocking_reason + admin mirror + indexes | done | `72d0478e`, `f81cadb3` (FINALIZE-key table 201, indexed source/correlation lookups 200, `blocking_reason`/`blocking_assets` on status and lookup, `GET /api/v1/admin/jobs/lookup`) |
+| R6 structured phase timings + metrics | done | `7866bf3c` (table 202, intake + worker lifecycle rows, `/status phase_timings`), `velox_job_phase_duration_seconds{phase,outcome}` (`internal/metrics/collector_job_phases.go`, bounded labels, observed from intake and gRPC lifecycle) |
+| R7 limiter enforcement | code done; benchmark open | `48cf4eed` (per-phase limiter, effective limits in heartbeat), `phase_limiter_test.go` (peak == configured for max 1/2/3, cancelled waiter, `SetMax` wake, snapshot parity). Remaining: the 1→2→3 concurrent-assembly benchmark on Worker 57 (operational, no code). |
+
+Residual items that are explicitly **not** code in this repository: the
+Producer 77 "call the lookup before retrying a lost PREPARE/FINALIZE
+response" client change, and the Worker 57 progressive concurrency benchmark.
+
+
+
 ---
 
 ## R1 — P0 release blocker: `BUILD_INFO.json` is stale against `VERSION.txt`
