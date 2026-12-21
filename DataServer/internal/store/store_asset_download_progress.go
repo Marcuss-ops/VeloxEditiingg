@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -11,6 +12,7 @@ import (
 type AssetDownloadJobRef struct {
 	JobID    string
 	TaskID   string
+	Revision int
 	SceneIDs []string
 }
 
@@ -145,12 +147,6 @@ func (s *SQLiteStore) IngestAssetDownloadProgress(ctx context.Context, p AssetDo
 		return nil
 	}
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM job_asset_refs WHERE worker_id=? AND asset_key=?`, p.WorkerID, p.AssetKey); err != nil {
-		return fmt.Errorf("asset download progress: replace refs: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM job_required_asset_transfers WHERE worker_id=? AND asset_key=?`, p.WorkerID, p.AssetKey); err != nil {
-		return fmt.Errorf("asset download progress: replace logical asset refs: %w", err)
-	}
 	for _, ref := range jobRefs {
 		refScenes, err := json.Marshal(uniqueNonEmptyStrings(ref.SceneIDs))
 		if err != nil {
@@ -159,27 +155,54 @@ func (s *SQLiteStore) IngestAssetDownloadProgress(ctx context.Context, p AssetDo
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO job_asset_refs (
 				job_id, worker_id, asset_key, transfer_id, asset_id, role,
-				scene_ids_json, task_id, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				scene_ids_json, task_id, created_at, transfer_generation
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(job_id, worker_id, asset_key) DO UPDATE SET
 				transfer_id=excluded.transfer_id, asset_id=excluded.asset_id,
 				role=excluded.role, scene_ids_json=excluded.scene_ids_json,
-				task_id=excluded.task_id`,
+				task_id=excluded.task_id, transfer_generation=excluded.transfer_generation
+			WHERE excluded.transfer_generation >= job_asset_refs.transfer_generation`,
 			ref.JobID, p.WorkerID, p.AssetKey, p.TransferID, p.AssetID, p.Role,
-			string(refScenes), ref.TaskID, now,
+			string(refScenes), ref.TaskID, now, p.TransferGeneration,
 		); err != nil {
 			return fmt.Errorf("asset download progress: upsert job ref %s: %w", ref.JobID, err)
 		}
-		if p.SHA256 != "" {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO job_required_asset_transfers
-				(job_id,asset_id,worker_id,asset_key,transfer_id,matched_sha256,created_at)
-				SELECT r.job_id,r.asset_id,?,?,?,LOWER(r.sha256),?
+		if p.SHA256 != "" && p.HashVerified && (strings.EqualFold(p.State, "READY") || strings.EqualFold(p.State, "CACHE_HIT")) {
+			evidenceSource := "download"
+			if p.CacheHit {
+				evidenceSource = "cache_hit"
+			}
+			logicalResult, err := tx.ExecContext(ctx, `INSERT INTO job_required_asset_transfers
+				(job_id,asset_id,worker_id,asset_key,transfer_id,matched_sha256,created_at,evidence_source,verified_at,transfer_generation,job_revision,task_id)
+				SELECT r.job_id,r.asset_id,?,?,?,LOWER(r.sha256),?,?,?,?,?,?
 				  FROM job_required_assets r
+			  JOIN tasks t ON t.job_id=r.job_id AND t.task_id=?
 				 WHERE r.job_id=? AND LOWER(r.sha256)=LOWER(?)
+				   AND (?=0 OR EXISTS (SELECT 1 FROM asset_identity_catalog i
+				     WHERE i.asset_id=r.asset_id AND LOWER(i.sha256)=LOWER(r.sha256) AND i.size_bytes=r.size_bytes
+				       AND i.worker_id=? AND i.verification_status='MEDIA_VERIFIED' AND i.media_metadata_verified=1))
 				ON CONFLICT(job_id,asset_id,worker_id,asset_key) DO UPDATE SET
-					transfer_id=excluded.transfer_id,matched_sha256=excluded.matched_sha256,created_at=excluded.created_at`,
-				p.WorkerID, p.AssetKey, p.TransferID, now, ref.JobID, p.SHA256); err != nil {
+					transfer_id=excluded.transfer_id,created_at=excluded.created_at,evidence_source=excluded.evidence_source,
+					verified_at=excluded.verified_at,transfer_generation=excluded.transfer_generation,job_revision=excluded.job_revision,task_id=excluded.task_id
+				WHERE excluded.matched_sha256=job_required_asset_transfers.matched_sha256
+				  AND excluded.transfer_generation>=job_required_asset_transfers.transfer_generation`,
+				p.WorkerID, p.AssetKey, p.TransferID, now, evidenceSource, now, p.TransferGeneration, ref.Revision, ref.TaskID,
+				ref.TaskID, ref.JobID, p.SHA256, boolToSQLite(!p.CacheHit), p.WorkerID)
+			if err != nil {
 				return fmt.Errorf("asset download progress: upsert logical asset refs for job %s: %w", ref.JobID, err)
+			}
+			changed, err := logicalResult.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("asset download progress: logical asset rows affected: %w", err)
+			}
+			if changed == 0 {
+				var conflicting int
+				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM job_required_assets r JOIN job_required_asset_transfers x ON x.job_id=r.job_id AND x.asset_id=r.asset_id WHERE r.job_id=? AND LOWER(r.sha256)=LOWER(?) AND LOWER(x.matched_sha256)<>LOWER(r.sha256)`, ref.JobID, p.SHA256).Scan(&conflicting); err != nil {
+					return fmt.Errorf("asset download progress: inspect logical identity conflict: %w", err)
+				}
+				if conflicting > 0 {
+					return fmt.Errorf("asset download progress: asset_transfer_identity_conflict job=%s", ref.JobID)
+				}
 			}
 		}
 	}

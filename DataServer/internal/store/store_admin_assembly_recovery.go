@@ -560,20 +560,31 @@ func reconcileJobAssetRefsFromManifest(ctx context.Context, conn *sql.Conn, jobI
 		(job_id,worker_id,asset_key,transfer_id,asset_id,role,scene_ids_json,task_id,created_at)
 		SELECT r.job_id,d.worker_id,d.asset_key,d.transfer_id,r.asset_id,r.kind,'[]',d.task_id,?
 		  FROM job_required_assets r
-		  JOIN worker_asset_downloads d ON LOWER(d.sha256)=LOWER(r.sha256)
+		  JOIN tasks t ON t.job_id=r.job_id
+		  JOIN worker_asset_downloads d ON d.task_id=t.task_id AND LOWER(d.sha256)=LOWER(r.sha256)
 		 WHERE r.job_id=? AND d.hash_verified=1 AND d.state IN ('READY','CACHE_HIT')
+		   AND (d.cache_hit=0 OR EXISTS (SELECT 1 FROM asset_identity_catalog i WHERE i.asset_id=r.asset_id
+		     AND LOWER(i.sha256)=LOWER(r.sha256) AND i.size_bytes=r.size_bytes AND i.worker_id=d.worker_id
+		     AND i.verification_status='MEDIA_VERIFIED' AND i.media_metadata_verified=1))
 		ON CONFLICT(job_id,worker_id,asset_key) DO NOTHING`, now, jobID)
 	if err != nil {
 		return wrapDBInfrastructure("admin assembly recovery transfer reference reconciliation", err)
 	}
 	_, err = conn.ExecContext(ctx, `INSERT INTO job_required_asset_transfers
-		(job_id,asset_id,worker_id,asset_key,transfer_id,matched_sha256,created_at)
-		SELECT r.job_id,r.asset_id,d.worker_id,d.asset_key,d.transfer_id,LOWER(r.sha256),?
+		(job_id,asset_id,worker_id,asset_key,transfer_id,matched_sha256,created_at,evidence_source,verified_at,transfer_generation,task_id)
+		SELECT r.job_id,r.asset_id,d.worker_id,d.asset_key,d.transfer_id,LOWER(r.sha256),?,CASE WHEN d.cache_hit=1 THEN 'cache_hit' ELSE 'download' END,?,d.transfer_generation,d.task_id
 		  FROM job_required_assets r
-		  JOIN worker_asset_downloads d ON LOWER(d.sha256)=LOWER(r.sha256)
+		  JOIN tasks t ON t.job_id=r.job_id
+		  JOIN worker_asset_downloads d ON d.task_id=t.task_id AND LOWER(d.sha256)=LOWER(r.sha256)
 		 WHERE r.job_id=? AND d.hash_verified=1 AND d.state IN ('READY','CACHE_HIT')
+		   AND (d.cache_hit=0 OR EXISTS (SELECT 1 FROM asset_identity_catalog i WHERE i.asset_id=r.asset_id
+		     AND LOWER(i.sha256)=LOWER(r.sha256) AND i.size_bytes=r.size_bytes AND i.worker_id=d.worker_id
+		     AND i.verification_status='MEDIA_VERIFIED' AND i.media_metadata_verified=1))
 		ON CONFLICT(job_id,asset_id,worker_id,asset_key) DO UPDATE SET
-			transfer_id=excluded.transfer_id,matched_sha256=excluded.matched_sha256,created_at=excluded.created_at`, now, jobID)
+		transfer_id=excluded.transfer_id,created_at=excluded.created_at,evidence_source=excluded.evidence_source,
+		verified_at=excluded.verified_at,transfer_generation=excluded.transfer_generation,task_id=excluded.task_id
+		WHERE excluded.matched_sha256=job_required_asset_transfers.matched_sha256
+		  AND excluded.transfer_generation>=job_required_asset_transfers.transfer_generation`, now, now, jobID)
 	if err != nil {
 		return wrapDBInfrastructure("admin assembly recovery logical asset reference reconciliation", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"velox-shared/contract"
@@ -62,6 +63,88 @@ type PrefetchDownloadRecord struct {
 	UpdatedAt       string
 	HTTPStatus      int
 	ContentRange    string
+}
+
+type PrefetchAssetEvidenceSummary struct {
+	RequiredLogical int      `json:"required_logical"`
+	VerifiedLogical int      `json:"verified_logical"`
+	UniqueContent   int      `json:"unique_content"`
+	MissingEvidence int      `json:"missing_evidence"`
+	ActualDownloads int      `json:"actual_downloads"`
+	MissingAssetIDs []string `json:"missing_asset_ids"`
+	Conflicts       []string `json:"conflicts"`
+}
+
+func (s *SQLiteStore) PrefetchAssetEvidence(ctx context.Context, jobID string) (PrefetchAssetEvidenceSummary, error) {
+	if s == nil || s.DB() == nil {
+		return PrefetchAssetEvidenceSummary{}, fmt.Errorf("store: prefetch evidence database is unavailable")
+	}
+	rows, err := s.DB().QueryContext(ctx, `
+		SELECT r.asset_id,r.sha256,logical.matched_sha256,logical.transfer_id,logical.evidence_source,
+		       CASE WHEN logical.asset_id IS NOT NULL AND LOWER(logical.matched_sha256)=LOWER(r.sha256) AND (
+		         (logical.evidence_source='download' AND d.hash_verified=1 AND d.state IN ('READY','CACHE_HIT') AND d.transfer_generation=logical.transfer_generation) OR
+		         (logical.evidence_source='cache_hit' AND logical.verified_at<>'' AND i.verification_status='MEDIA_VERIFIED' AND i.media_metadata_verified=1 AND LOWER(i.sha256)=LOWER(r.sha256) AND i.size_bytes=r.size_bytes AND i.worker_id=logical.worker_id)
+		       ) THEN 1 ELSE 0 END AS evidence_valid
+		  FROM job_required_assets r
+	  LEFT JOIN job_required_asset_transfers logical ON logical.job_id=r.job_id AND logical.asset_id=r.asset_id
+	  LEFT JOIN worker_asset_downloads d ON d.worker_id=logical.worker_id AND d.asset_key=logical.asset_key AND d.task_id=logical.task_id AND d.transfer_generation=logical.transfer_generation
+	  LEFT JOIN asset_identity_catalog i ON i.asset_id=r.asset_id
+	 WHERE r.job_id=? ORDER BY r.asset_id`, jobID)
+	if err != nil {
+		return PrefetchAssetEvidenceSummary{}, fmt.Errorf("store: list logical asset evidence: %w", err)
+	}
+	defer rows.Close()
+	type evidence struct {
+		sha      string
+		valid    bool
+		transfer string
+		source   string
+		conflict bool
+	}
+	byAsset := map[string]evidence{}
+	for rows.Next() {
+		var assetID, requiredSHA string
+		var matchedSHA, transferID, source sql.NullString
+		var valid int
+		if err := rows.Scan(&assetID, &requiredSHA, &matchedSHA, &transferID, &source, &valid); err != nil {
+			return PrefetchAssetEvidenceSummary{}, fmt.Errorf("store: scan logical asset evidence: %w", err)
+		}
+		entry := byAsset[assetID]
+		entry.sha = strings.ToLower(requiredSHA)
+		entry.valid = entry.valid || valid == 1
+		entry.conflict = entry.conflict || matchedSHA.Valid && !strings.EqualFold(matchedSHA.String, requiredSHA)
+		if valid == 1 && entry.transfer == "" {
+			entry.transfer, entry.source = transferID.String, source.String
+		}
+		byAsset[assetID] = entry
+	}
+	if err := rows.Err(); err != nil {
+		return PrefetchAssetEvidenceSummary{}, fmt.Errorf("store: iterate logical asset evidence: %w", err)
+	}
+	summary := PrefetchAssetEvidenceSummary{RequiredLogical: len(byAsset), MissingAssetIDs: []string{}, Conflicts: []string{}}
+	unique, transfers := map[string]struct{}{}, map[string]struct{}{}
+	for assetID, entry := range byAsset {
+		if entry.conflict {
+			summary.Conflicts = append(summary.Conflicts, assetID)
+		}
+		if !entry.valid {
+			if len(summary.MissingAssetIDs) < 50 {
+				summary.MissingAssetIDs = append(summary.MissingAssetIDs, assetID)
+			}
+			continue
+		}
+		summary.VerifiedLogical++
+		unique[entry.sha] = struct{}{}
+		if entry.source == "download" && entry.transfer != "" {
+			transfers[entry.transfer] = struct{}{}
+		}
+	}
+	sort.Strings(summary.MissingAssetIDs)
+	sort.Strings(summary.Conflicts)
+	summary.UniqueContent = len(unique)
+	summary.MissingEvidence = summary.RequiredLogical - summary.VerifiedLogical
+	summary.ActualDownloads = len(transfers)
+	return summary, nil
 }
 
 func (s *SQLiteStore) GetPrefetchDiagnosticJob(ctx context.Context, jobID string) (*PrefetchDiagnosticJob, error) {
@@ -163,19 +246,23 @@ func (s *SQLiteStore) ListPrefetchDownloadRecords(ctx context.Context, jobID str
 		return nil, fmt.Errorf("store: prefetch diagnostic database is unavailable")
 	}
 	rows, err := s.DB().QueryContext(ctx, `
-		SELECT COALESCE(logical.asset_id, d.asset_id), c.asset_id AS source_asset_id,
-		       d.state, d.attempt, d.bytes_downloaded, d.bytes_total,
-		       d.error_code, d.error_detail, d.worker_id, d.updated_at,
-		       d.http_status, d.content_range
-		  FROM job_asset_refs refs
-		  JOIN worker_asset_downloads d
-		    ON d.worker_id = refs.worker_id AND d.asset_key = refs.asset_key
+		SELECT r.asset_id, c.asset_id,
+		       COALESCE(d.state, CASE WHEN logical.evidence_source='cache_hit' THEN 'CACHE_HIT' ELSE '' END),
+		       COALESCE(d.attempt,0), COALESCE(d.bytes_downloaded,0), COALESCE(d.bytes_total,0),
+		       COALESCE(d.error_code,''), COALESCE(d.error_detail,''), COALESCE(d.worker_id,logical.worker_id,''),
+		       COALESCE(d.updated_at,logical.verified_at,logical.created_at,''),
+		       COALESCE(d.http_status,0), COALESCE(d.content_range,'')
+		  FROM job_required_assets r
 		  LEFT JOIN job_required_asset_transfers logical
-		    ON logical.job_id = refs.job_id AND logical.worker_id = refs.worker_id AND logical.asset_key = refs.asset_key
-		  LEFT JOIN asset_identity_catalog c
-		    ON c.sha256 = d.asset_id
-		 WHERE refs.job_id = ?
-		 ORDER BY d.updated_at DESC`, jobID)
+		    ON logical.job_id=r.job_id AND logical.asset_id=r.asset_id
+		   AND LOWER(logical.matched_sha256)=LOWER(r.sha256)
+		  LEFT JOIN worker_asset_downloads d
+		    ON d.worker_id=logical.worker_id AND d.asset_key=logical.asset_key
+		   AND (logical.task_id='' OR d.task_id=logical.task_id)
+		   AND d.transfer_generation=logical.transfer_generation
+		  LEFT JOIN asset_identity_catalog c ON c.asset_id=r.asset_id
+		 WHERE r.job_id = ?
+	 ORDER BY COALESCE(d.updated_at,logical.verified_at,logical.created_at,'') DESC`, jobID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list prefetch download records: %w", err)
 	}

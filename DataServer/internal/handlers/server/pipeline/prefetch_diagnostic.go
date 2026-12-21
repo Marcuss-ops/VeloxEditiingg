@@ -82,6 +82,11 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 				progressHashVerified++
 			}
 		}
+		assetEvidence, err := h.store.PrefetchAssetEvidence(c.Request.Context(), jobID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "prefetch_diagnostic_store_failure"})
+			return
+		}
 
 		planAssets, planFailed, planFailures := buildPrefetchPlanFailures(job.assets, downloads, eventFailures)
 		blocking := buildPrefetchBlocking(items)
@@ -109,9 +114,10 @@ func (h *Handlers) PrefetchDiagnostic() gin.HandlerFunc {
 				"failed":        failed,
 				"not_scheduled": notScheduled,
 			},
-			"plan_assets":   planAssets,
-			"plan_failed":   planFailed,
-			"plan_failures": planFailures,
+			"plan_assets":    planAssets,
+			"plan_failed":    planFailed,
+			"plan_failures":  planFailures,
+			"asset_evidence": assetEvidence,
 			"manifests": gin.H{
 				"job_input": gin.H{
 					"source":      "jobs.request_json.runtime_assets",
