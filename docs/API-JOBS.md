@@ -70,6 +70,9 @@ Job status receipts include `blocking_reason`. During two-stage intake this
 distinguishes `awaiting_producer_finalize` from worker-side prefetch and
 `finalize_waiting_assets`; when available, `blocking_assets` lists the
 bounded asset IDs with missing evidence.
+The receipt also includes a bounded, newest-first `phase_timings` list for
+the measured Master intake and Worker pre-job stages, correlated to the
+remote job and task.
 
 The endpoint maps the external payload through the SAME `remoteengine.ParseRemotePipelineResult` adapter the Creator push uses; the resolver sees one canonical shape regardless of the producer (operator Creator workstation vs. external automation).
 

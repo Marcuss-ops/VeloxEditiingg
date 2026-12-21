@@ -146,6 +146,12 @@ func (w *Worker) prefetchPreparedHook() func(prefetch.PreparedJob) {
 			e.TaskRevision = int32(job.TaskRevision)
 			e.ReservationId = job.ReservationID
 			e.Distance = int32(job.Distance)
+			e.PhaseTimings = []*pb.PhaseTiming{
+				{Phase: "prejob_finalize", DurationMs: prejob.FinalizeMS, Outcome: "ok"},
+				{Phase: "output_ready", DurationMs: prejob.OutputReadyMS, Outcome: "ok"},
+				{Phase: "cache_warm", DurationMs: prejob.WarmMS, Outcome: "ok"},
+				{Phase: "evidence_persist", DurationMs: prejob.EvidenceMS, Outcome: "ok"},
+			}
 		})
 	}
 }

@@ -1848,6 +1848,35 @@ components:
                         - succeeded
                         - failed
                     type: string
+                phase_timings:
+                    description: Recent measured phase durations associated with this job.
+                    items:
+                        properties:
+                            attempt_id:
+                                type: string
+                            duration_ms:
+                                minimum: 0
+                                type: integer
+                            outcome:
+                                type: string
+                            phase:
+                                type: string
+                            plan_sha256:
+                                type: string
+                            recorded_at:
+                                format: date-time
+                                type: string
+                            task_id:
+                                type: string
+                            worker_id:
+                                type: string
+                        required:
+                            - phase
+                            - duration_ms
+                            - outcome
+                            - recorded_at
+                        type: object
+                    type: array
                 cancel_reason:
                     description: Operator or caller reason recorded when the job was cancelled.
                     type: string

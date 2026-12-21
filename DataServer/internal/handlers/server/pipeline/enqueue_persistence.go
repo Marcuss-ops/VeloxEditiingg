@@ -422,6 +422,11 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		}
 		blockingReason := submittedJobBlockingReason(status, runtimeAssetsPending, runtimeTaskPayload, prefetchDispatchStatus)
 		resp["blocking_reason"] = blockingReason
+		if h.store != nil {
+			if timings, timingErr := h.store.ListJobPhaseTimings(ctx, jobID, 100); timingErr == nil {
+				resp["phase_timings"] = timings
+			}
+		}
 		if blockingReason == "finalize_waiting_assets" {
 			blockingAssets := make([]gin.H, 0, 10)
 			if runtimeTaskPayload != nil {

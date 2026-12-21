@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -30,29 +31,40 @@ func (h *Handlers) PrepareJob() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		handlerStarted := time.Now()
 		decodeStarted := time.Now()
+		collector := &intakePhaseCollector{}
+		ctx := context.WithValue(c.Request.Context(), intakePhaseCollectorKey{}, collector)
 		var req SubmitJobRequest
 		if err := decodeStrictJSON(c.Request.Body, &req); err != nil {
 			pipelineLog("API_V1_JOBS_PREPARE_STAGE stage=decode duration_ms=%d error=invalid_json", time.Since(decodeStarted).Milliseconds())
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "invalid_json", "message": "request body must be valid JSON without unknown fields: " + err.Error()})
 			return
 		}
-		pipelineLog("API_V1_JOBS_PREPARE_STAGE stage=decode duration_ms=%d idem_hash=%s", time.Since(decodeStarted).Milliseconds(), logHashShort(req.IdempotencyKey))
+		decodeMS := time.Since(decodeStarted).Milliseconds()
+		pipelineLog("API_V1_JOBS_PREPARE_STAGE stage=decode duration_ms=%d idem_hash=%s", decodeMS, logHashShort(req.IdempotencyKey))
 		assetsComplete := runtimeAssetsCompleteForPrepare(req)
 		assets, bindingErr := appendRuntimeAssetBindings(append([]map[string]interface{}(nil), req.RuntimeAssets...), req.RuntimePayload["runtime_assets"])
 		needsWorkerPreparation := bindingErr == nil && requiresAsyncStockPreparation(req.CompiledRenderPlanJSON, assets)
 		req.RuntimeAssetsPending = !assetsComplete || needsWorkerPreparation
 		submitStarted := time.Now()
-		out := h.submitJobCore(c.Request.Context(), req, intakeIdentity{
+		out := h.submitJobCore(ctx, req, intakeIdentity{
 			ClientID:     ClientIDFromContext(c),
 			IntakeSource: creatorflow.IntakeSourceCanonical,
 			Phase:        "PREPARE",
 			Quota:        KeyFromContext(c),
 		})
 		jobID, _ := out.Body["job_id"].(string)
+		taskID, _ := out.Body["task_id"].(string)
 		errorCode, _ := out.Body["error"].(string)
 		pipelineLog("API_V1_JOBS_PREPARE_STAGE stage=submit_core duration_ms=%d total_ms=%d status=%d job_id=%s error=%s idem_hash=%s",
 			time.Since(submitStarted).Milliseconds(), time.Since(handlerStarted).Milliseconds(), out.Status,
 			jobID, errorCode, logHashShort(req.IdempotencyKey))
+		outcome := "ok"
+		if out.Status >= http.StatusMultipleChoices {
+			outcome = "failed"
+		}
+		stages := append([]intakePhaseTiming(nil), collector.stages...)
+		stages = append(stages, intakePhaseTiming{phase: "decode", durationMS: decodeMS, outcome: "ok"}, intakePhaseTiming{phase: "master_intake", durationMS: time.Since(submitStarted).Milliseconds(), outcome: outcome})
+		persistIntakePhaseTimings(ctx, h.store, jobID, taskID, req.CompiledRenderPlanSHA256, stages)
 		if out.Status < http.StatusMultipleChoices {
 			out.Body["phase"] = "PREPARE"
 			if req.RuntimeAssetsPending {

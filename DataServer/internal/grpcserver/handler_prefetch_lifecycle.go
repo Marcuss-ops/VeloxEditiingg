@@ -31,6 +31,19 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 		return
 	}
 	h.recordPrefetchTelemetry(workerID, event)
+	if event.GetJobId() != "" && h.dbStore != nil {
+		for _, timing := range event.GetPhaseTimings() {
+			if timing == nil || strings.TrimSpace(timing.GetPhase()) == "" {
+				continue
+			}
+			if err := h.dbStore.RecordJobPhaseTiming(context.Background(), store.JobPhaseTiming{
+				JobID: event.GetJobId(), TaskID: event.GetTaskId(), WorkerID: workerID, RunID: event.GetJobId(),
+				Phase: timing.GetPhase(), DurationMS: timing.GetDurationMs(), Outcome: timing.GetOutcome(),
+			}); err != nil {
+				logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] phase timing write job=%s task=%s phase=%s: %v", event.GetJobId(), event.GetTaskId(), timing.GetPhase(), err)
+			}
+		}
+	}
 	// Prefetch is a cache warm-up, not the execution path for finalized
 	// assembly tasks. Wake placement as soon as the worker reports progress,
 	// a miss, or completion so the task can be claimed and resolve any cold

@@ -563,6 +563,66 @@ func (x *AssetDownloadProgress) GetContentRange() string {
 // timeline (future_plan_received, future_plan_applied, prefetch_prepared).
 // The Master-side events (reservation_created, future_plan_sent) are
 // logged directly by the Master during refreshFutureAssetPlan.
+type PhaseTiming struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Phase         string                 `protobuf:"bytes,1,opt,name=phase,proto3" json:"phase,omitempty"`
+	DurationMs    int64                  `protobuf:"varint,2,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	Outcome       string                 `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PhaseTiming) Reset() {
+	*x = PhaseTiming{}
+	mi := &file_velox_control_worker_events_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PhaseTiming) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PhaseTiming) ProtoMessage() {}
+
+func (x *PhaseTiming) ProtoReflect() protoreflect.Message {
+	mi := &file_velox_control_worker_events_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PhaseTiming.ProtoReflect.Descriptor instead.
+func (*PhaseTiming) Descriptor() ([]byte, []int) {
+	return file_velox_control_worker_events_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *PhaseTiming) GetPhase() string {
+	if x != nil {
+		return x.Phase
+	}
+	return ""
+}
+
+func (x *PhaseTiming) GetDurationMs() int64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *PhaseTiming) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
 type PrefetchLifecycleEvent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EventType     string                 `protobuf:"bytes,1,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"` // "future_plan_received" | "future_plan_applied" | "prefetch_prepared"
@@ -620,14 +680,15 @@ type PrefetchLifecycleEvent struct {
 	MediaAudioSampleRateHz int32 `protobuf:"varint,37,opt,name=media_audio_sample_rate_hz,json=mediaAudioSampleRateHz,proto3" json:"media_audio_sample_rate_hz,omitempty"`
 	MediaAudioChannels     int32 `protobuf:"varint,38,opt,name=media_audio_channels,json=mediaAudioChannels,proto3" json:"media_audio_channels,omitempty"`
 	// Number of audio streams observed by the probe. Zero means unknown.
-	MediaAudioTrackCount int32 `protobuf:"varint,39,opt,name=media_audio_track_count,json=mediaAudioTrackCount,proto3" json:"media_audio_track_count,omitempty"`
+	MediaAudioTrackCount int32          `protobuf:"varint,39,opt,name=media_audio_track_count,json=mediaAudioTrackCount,proto3" json:"media_audio_track_count,omitempty"`
+	PhaseTimings         []*PhaseTiming `protobuf:"bytes,40,rep,name=phase_timings,json=phaseTimings,proto3" json:"phase_timings,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
 
 func (x *PrefetchLifecycleEvent) Reset() {
 	*x = PrefetchLifecycleEvent{}
-	mi := &file_velox_control_worker_events_proto_msgTypes[4]
+	mi := &file_velox_control_worker_events_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -639,7 +700,7 @@ func (x *PrefetchLifecycleEvent) String() string {
 func (*PrefetchLifecycleEvent) ProtoMessage() {}
 
 func (x *PrefetchLifecycleEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_velox_control_worker_events_proto_msgTypes[4]
+	mi := &file_velox_control_worker_events_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -652,7 +713,7 @@ func (x *PrefetchLifecycleEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrefetchLifecycleEvent.ProtoReflect.Descriptor instead.
 func (*PrefetchLifecycleEvent) Descriptor() ([]byte, []int) {
-	return file_velox_control_worker_events_proto_rawDescGZIP(), []int{4}
+	return file_velox_control_worker_events_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *PrefetchLifecycleEvent) GetEventType() string {
@@ -928,6 +989,13 @@ func (x *PrefetchLifecycleEvent) GetMediaAudioTrackCount() int32 {
 	return 0
 }
 
+func (x *PrefetchLifecycleEvent) GetPhaseTimings() []*PhaseTiming {
+	if x != nil {
+		return x.PhaseTimings
+	}
+	return nil
+}
+
 var File_velox_control_worker_events_proto protoreflect.FileDescriptor
 
 const file_velox_control_worker_events_proto_rawDesc = "" +
@@ -992,7 +1060,12 @@ const file_velox_control_worker_events_proto_rawDesc = "" +
 	"\rhash_verified\x18\x1d \x01(\bR\fhashVerified\x12(\n" +
 	"\x10download_work_ms\x18\x1e \x01(\x03R\x0edownloadWorkMs\x12$\n" +
 	"\x0ehash_verify_ms\x18\x1f \x01(\x03R\fhashVerifyMs\x12#\n" +
-	"\rcontent_range\x18  \x01(\tR\fcontentRange\"\xbf\f\n" +
+	"\rcontent_range\x18  \x01(\tR\fcontentRange\"^\n" +
+	"\vPhaseTiming\x12\x14\n" +
+	"\x05phase\x18\x01 \x01(\tR\x05phase\x12\x1f\n" +
+	"\vduration_ms\x18\x02 \x01(\x03R\n" +
+	"durationMs\x12\x18\n" +
+	"\aoutcome\x18\x03 \x01(\tR\aoutcome\"\x80\r\n" +
 	"\x16PrefetchLifecycleEvent\x12\x1d\n" +
 	"\n" +
 	"event_type\x18\x01 \x01(\tR\teventType\x12\x15\n" +
@@ -1040,7 +1113,8 @@ const file_velox_control_worker_events_proto_rawDesc = "" +
 	"\x19media_verification_status\x18$ \x01(\tR\x17mediaVerificationStatus\x12:\n" +
 	"\x1amedia_audio_sample_rate_hz\x18% \x01(\x05R\x16mediaAudioSampleRateHz\x120\n" +
 	"\x14media_audio_channels\x18& \x01(\x05R\x12mediaAudioChannels\x125\n" +
-	"\x17media_audio_track_count\x18' \x01(\x05R\x14mediaAudioTrackCountB\"Z velox-shared/controltransport/pbb\x06proto3"
+	"\x17media_audio_track_count\x18' \x01(\x05R\x14mediaAudioTrackCount\x12?\n" +
+	"\rphase_timings\x18( \x03(\v2\x1a.velox.control.PhaseTimingR\fphaseTimingsB\"Z velox-shared/controltransport/pbb\x06proto3"
 
 var (
 	file_velox_control_worker_events_proto_rawDescOnce sync.Once
@@ -1054,26 +1128,28 @@ func file_velox_control_worker_events_proto_rawDescGZIP() []byte {
 	return file_velox_control_worker_events_proto_rawDescData
 }
 
-var file_velox_control_worker_events_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_velox_control_worker_events_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_velox_control_worker_events_proto_goTypes = []any{
 	(*ArtifactUploaded)(nil),       // 0: velox.control.ArtifactUploaded
 	(*Goodbye)(nil),                // 1: velox.control.Goodbye
 	(*AssetJobReference)(nil),      // 2: velox.control.AssetJobReference
 	(*AssetDownloadProgress)(nil),  // 3: velox.control.AssetDownloadProgress
-	(*PrefetchLifecycleEvent)(nil), // 4: velox.control.PrefetchLifecycleEvent
-	(*timestamppb.Timestamp)(nil),  // 5: google.protobuf.Timestamp
+	(*PhaseTiming)(nil),            // 4: velox.control.PhaseTiming
+	(*PrefetchLifecycleEvent)(nil), // 5: velox.control.PrefetchLifecycleEvent
+	(*timestamppb.Timestamp)(nil),  // 6: google.protobuf.Timestamp
 }
 var file_velox_control_worker_events_proto_depIdxs = []int32{
 	2, // 0: velox.control.AssetDownloadProgress.job_refs:type_name -> velox.control.AssetJobReference
-	5, // 1: velox.control.PrefetchLifecycleEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	5, // 2: velox.control.PrefetchLifecycleEvent.download_started_at:type_name -> google.protobuf.Timestamp
-	5, // 3: velox.control.PrefetchLifecycleEvent.asset_ready_at:type_name -> google.protobuf.Timestamp
-	5, // 4: velox.control.PrefetchLifecycleEvent.job_started_at:type_name -> google.protobuf.Timestamp
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	6, // 1: velox.control.PrefetchLifecycleEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	6, // 2: velox.control.PrefetchLifecycleEvent.download_started_at:type_name -> google.protobuf.Timestamp
+	6, // 3: velox.control.PrefetchLifecycleEvent.asset_ready_at:type_name -> google.protobuf.Timestamp
+	6, // 4: velox.control.PrefetchLifecycleEvent.job_started_at:type_name -> google.protobuf.Timestamp
+	4, // 5: velox.control.PrefetchLifecycleEvent.phase_timings:type_name -> velox.control.PhaseTiming
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_velox_control_worker_events_proto_init() }
@@ -1087,7 +1163,7 @@ func file_velox_control_worker_events_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_velox_control_worker_events_proto_rawDesc), len(file_velox_control_worker_events_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

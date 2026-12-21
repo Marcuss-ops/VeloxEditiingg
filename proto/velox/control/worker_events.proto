@@ -85,6 +85,12 @@ message AssetDownloadProgress {
 // timeline (future_plan_received, future_plan_applied, prefetch_prepared).
 // The Master-side events (reservation_created, future_plan_sent) are
 // logged directly by the Master during refreshFutureAssetPlan.
+message PhaseTiming {
+  string phase = 1;
+  int64 duration_ms = 2;
+  string outcome = 3;
+}
+
 message PrefetchLifecycleEvent {
   string event_type = 1;  // "future_plan_received" | "future_plan_applied" | "prefetch_prepared"
   string job_id = 2;
@@ -142,4 +148,5 @@ message PrefetchLifecycleEvent {
   int32 media_audio_channels = 38;
   // Number of audio streams observed by the probe. Zero means unknown.
   int32 media_audio_track_count = 39;
+  repeated PhaseTiming phase_timings = 40;
 }

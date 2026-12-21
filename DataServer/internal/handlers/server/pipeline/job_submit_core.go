@@ -161,16 +161,16 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	}
 	planStarted := time.Now()
 	plan, err := preflightCompiledPlan(req)
-	logPrepareStage(identity, req.IdempotencyKey, "plan_validation", planStarted, err == nil)
+	logPrepareStage(ctx, identity, req.IdempotencyKey, "plan_validation", planStarted, err == nil)
 	if err != nil {
 		return reject(http.StatusUnprocessableEntity, "invalid_v2_plan", err.Error())
 	}
 	stockPoolStarted := time.Now()
 	if err := h.resolveStockPoolRuntimeAssets(ctx, &req, plan); err != nil {
-		logPrepareStage(identity, req.IdempotencyKey, "stock_pool_resolution", stockPoolStarted, false)
+		logPrepareStage(ctx, identity, req.IdempotencyKey, "stock_pool_resolution", stockPoolStarted, false)
 		return reject(http.StatusUnprocessableEntity, "invalid_stock_pool", err.Error())
 	}
-	logPrepareStage(identity, req.IdempotencyKey, "stock_pool_resolution", stockPoolStarted, true)
+	logPrepareStage(ctx, identity, req.IdempotencyKey, "stock_pool_resolution", stockPoolStarted, true)
 
 	// Resolve the optional channel/group selector before any destination
 	// pre-flight or quota check. Group expansion is server-side and
@@ -181,11 +181,11 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 		targetStarted := time.Now()
 		resolvedReq, targetErr := h.resolvePublishingTarget(ctx, req)
 		if targetErr != nil {
-			logPrepareStage(identity, req.IdempotencyKey, "publishing_target_resolution", targetStarted, false)
+			logPrepareStage(ctx, identity, req.IdempotencyKey, "publishing_target_resolution", targetStarted, false)
 			status, body, header := publishingTargetErrorEnvelope(targetErr)
 			return intakeResponse{Status: status, Body: body, Header: header}
 		}
-		logPrepareStage(identity, req.IdempotencyKey, "publishing_target_resolution", targetStarted, true)
+		logPrepareStage(ctx, identity, req.IdempotencyKey, "publishing_target_resolution", targetStarted, true)
 		req = resolvedReq
 		// Re-run the canonical validator over the concrete plan so any
 		// delivery-plan constraints also apply to expanded group members.
@@ -242,10 +242,10 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	}
 	admissionStarted := time.Now()
 	if status, body, stop := h.assetAdmissionEnvelope(ctx, req, plan, identity); stop {
-		logPrepareStage(identity, req.IdempotencyKey, "asset_admission", admissionStarted, false)
+		logPrepareStage(ctx, identity, req.IdempotencyKey, "asset_admission", admissionStarted, false)
 		return intakeResponse{Status: status, Body: body}
 	}
-	logPrepareStage(identity, req.IdempotencyKey, "asset_admission", admissionStarted, true)
+	logPrepareStage(ctx, identity, req.IdempotencyKey, "asset_admission", admissionStarted, true)
 	if err := h.validatePreflightPublication(ctx, req); err != nil {
 		return reject(http.StatusUnprocessableEntity, "PUBLICATION_NOT_REALIZABLE", err.Error())
 	}
@@ -309,7 +309,7 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 		source,
 	)
 	if err != nil {
-		logPrepareStage(identity, req.IdempotencyKey, "resolver_commit", queueStarted, false)
+		logPrepareStage(ctx, identity, req.IdempotencyKey, "resolver_commit", queueStarted, false)
 		// P0 contract: every resolver-layer error is mapped to the canonical
 		// envelope by the shared mapper in package creatorflow, so a surface
 		// that owns no HTTP response classifies identically to this one.
@@ -317,11 +317,11 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 		return intakeResponse{Status: status, Body: body}
 	}
 	if forwarded == nil {
-		logPrepareStage(identity, req.IdempotencyKey, "resolver_commit", queueStarted, false)
+		logPrepareStage(ctx, identity, req.IdempotencyKey, "resolver_commit", queueStarted, false)
 		return reject(http.StatusInternalServerError, "resolver_failure",
 			"job resolved without an enqueue response")
 	}
-	logPrepareStage(identity, req.IdempotencyKey, "resolver_commit", queueStarted, true)
+	logPrepareStage(ctx, identity, req.IdempotencyKey, "resolver_commit", queueStarted, true)
 
 	response := gin.H{}
 	for key, value := range forwarded {
@@ -379,7 +379,7 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	return out
 }
 
-func logPrepareStage(identity intakeIdentity, idempotencyKey, stage string, started time.Time, ok bool) {
+func logPrepareStage(ctx context.Context, identity intakeIdentity, idempotencyKey, stage string, started time.Time, ok bool) {
 	if !strings.EqualFold(strings.TrimSpace(identity.Phase), "PREPARE") {
 		return
 	}
@@ -387,6 +387,7 @@ func logPrepareStage(identity intakeIdentity, idempotencyKey, stage string, star
 	if !ok {
 		result = "failed"
 	}
+	addIntakePhaseTiming(ctx, stage, started, ok)
 	pipelineLog("API_V1_JOBS_PREPARE_STAGE stage=%s duration_ms=%d result=%s idem_hash=%s",
 		stage, time.Since(started).Milliseconds(), result, logHashShort(idempotencyKey))
 }
