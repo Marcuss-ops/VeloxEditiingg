@@ -1,5 +1,14 @@
 ## [Unreleased] - 2026-12-19
 
+## [1.4.90] - 2026-12-21
+
+### Fixed — reconcile logical assets with verified physical transfers
+
+- Backfill historical verified worker transfers into the logical required-asset relation so repeated asset identities resolve to one physical transfer without losing scene-level usage.
+- Preserve the sparse legacy migration fixture's pre-existing transfer tables so later schema upgrades run against the schema they claim to have applied.
+- Worker audio prefetch evidence now requires and reports sample rate and channel count; metadata-only FFprobe remains separate from exact final-output certification.
+- PREPARE emits phase timings with shared run/job correlation fields for stalled intake diagnosis.
+
 ## [1.4.89] - 2026-12-19
 
 ### Fixed — accept finer MP4 output time bases during assembly validation

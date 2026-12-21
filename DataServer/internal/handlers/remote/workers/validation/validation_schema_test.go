@@ -120,6 +120,54 @@ CREATE TABLE publication_states (
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
 );
+-- The fixture records migration 132 as applied, so keep its transfer tables
+-- present for the later required-asset reconciliation migration.
+CREATE TABLE worker_asset_downloads (
+  worker_id TEXT NOT NULL,
+  asset_key TEXT NOT NULL,
+  transfer_id TEXT NOT NULL DEFAULT '',
+  asset_id TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT '',
+  bytes_downloaded INTEGER NOT NULL DEFAULT 0,
+  bytes_total INTEGER NOT NULL DEFAULT 0,
+  bytes_per_second REAL NOT NULL DEFAULT 0,
+  eta_seconds INTEGER NOT NULL DEFAULT 0,
+  attempt INTEGER NOT NULL DEFAULT 0,
+  shared_waiters INTEGER NOT NULL DEFAULT 0,
+  cache_hit INTEGER NOT NULL DEFAULT 0,
+  queued_at TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT '',
+  completed_at TEXT NOT NULL DEFAULT '',
+  task_id TEXT NOT NULL DEFAULT '',
+  scene_ids_json TEXT NOT NULL DEFAULT '[]',
+  mime_type TEXT NOT NULL DEFAULT '',
+  sha256 TEXT NOT NULL DEFAULT '',
+  error_code TEXT NOT NULL DEFAULT '',
+  error_detail TEXT NOT NULL DEFAULT '',
+  checkpoint_sequence INTEGER NOT NULL DEFAULT 0,
+  transfer_generation INTEGER NOT NULL DEFAULT 0,
+  received_at TEXT NOT NULL,
+  http_status INTEGER NOT NULL DEFAULT 0,
+  hash_verified INTEGER NOT NULL DEFAULT 0,
+  download_work_ms INTEGER NOT NULL DEFAULT 0,
+  hash_verify_ms INTEGER NOT NULL DEFAULT 0,
+  content_range TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (worker_id, asset_key)
+);
+CREATE TABLE job_asset_refs (
+  job_id TEXT NOT NULL,
+  worker_id TEXT NOT NULL,
+  asset_key TEXT NOT NULL,
+  transfer_id TEXT NOT NULL DEFAULT '',
+  asset_id TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT '',
+  scene_ids_json TEXT NOT NULL DEFAULT '[]',
+  task_id TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (job_id, worker_id, asset_key)
+);
 -- This fixture records migrations through 136 as applied below, so it must
 -- also provide the pre-145 task_attempts table that migration 145 extends
 -- (plain ADD COLUMN). The production chain creates this table in 041 and
