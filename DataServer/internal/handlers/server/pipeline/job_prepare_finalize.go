@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -26,21 +27,31 @@ type FinalizeJobRequest struct {
 // job idempotency remain identical to POST /api/v1/jobs.
 func (h *Handlers) PrepareJob() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		handlerStarted := time.Now()
+		decodeStarted := time.Now()
 		var req SubmitJobRequest
 		if err := decodeStrictJSON(c.Request.Body, &req); err != nil {
+			pipelineLog("API_V1_JOBS_PREPARE_STAGE stage=decode duration_ms=%d error=invalid_json", time.Since(decodeStarted).Milliseconds())
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "invalid_json", "message": "request body must be valid JSON without unknown fields: " + err.Error()})
 			return
 		}
+		pipelineLog("API_V1_JOBS_PREPARE_STAGE stage=decode duration_ms=%d idem_hash=%s", time.Since(decodeStarted).Milliseconds(), logHashShort(req.IdempotencyKey))
 		assetsComplete := runtimeAssetsCompleteForPrepare(req)
 		assets, bindingErr := appendRuntimeAssetBindings(append([]map[string]interface{}(nil), req.RuntimeAssets...), req.RuntimePayload["runtime_assets"])
 		needsWorkerPreparation := bindingErr == nil && requiresAsyncStockPreparation(req.CompiledRenderPlanJSON, assets)
 		req.RuntimeAssetsPending = !assetsComplete || needsWorkerPreparation
+		submitStarted := time.Now()
 		out := h.submitJobCore(c.Request.Context(), req, intakeIdentity{
 			ClientID:     ClientIDFromContext(c),
 			IntakeSource: creatorflow.IntakeSourceCanonical,
 			Phase:        "PREPARE",
 			Quota:        KeyFromContext(c),
 		})
+		jobID, _ := out.Body["job_id"].(string)
+		errorCode, _ := out.Body["error"].(string)
+		pipelineLog("API_V1_JOBS_PREPARE_STAGE stage=submit_core duration_ms=%d total_ms=%d status=%d job_id=%s error=%s idem_hash=%s",
+			time.Since(submitStarted).Milliseconds(), time.Since(handlerStarted).Milliseconds(), out.Status,
+			jobID, errorCode, logHashShort(req.IdempotencyKey))
 		if out.Status < http.StatusMultipleChoices {
 			out.Body["phase"] = "PREPARE"
 			if req.RuntimeAssetsPending {
