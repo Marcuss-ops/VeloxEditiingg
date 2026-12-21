@@ -10,6 +10,7 @@ Status: core P0 fix deployed; Garlasco 01 canary passed on 2026-12-19. Tickets 0
 4. [Durable job asset references](04-durable-job-asset-references.md) — manifest is durable; one required asset lacks an explicit job-to-transfer reference.
 5. [Failed job recovery](05-failed-job-recovery.md) — tracked recovery deployed and used for the successful canary attempt.
 6. [Garlasco 01 regression canary](06-garlasco01-regression-canary.md) — output assembled, admitted, and delivered to Drive.
+7. [Residual remediation plan](07-residual-remediation-plan.md) — every problem still present at `234ba0be` (v1.4.90) with the complete file-by-file fix: `BUILD_INFO` drift, probe level/coalescing, audio facts outside the JSON blob, lossy/cross-job asset references, missing idempotency lookup, uncorrelated phase timings, limiter verification.
 
 ## Release invariant
 
