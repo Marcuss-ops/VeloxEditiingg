@@ -608,7 +608,7 @@ func recoveryNonVideoAssetVerified(ctx context.Context, conn *sql.Conn, assetID,
 		err := conn.QueryRowContext(ctx, `SELECT sha256,size_bytes,kind,duration_us,media_metadata_verified,verification_status,audio_sample_rate_hz,audio_channels,audio_track_count
 			FROM asset_identity_catalog WHERE asset_id=? AND julianday(verified_at)>=julianday(?)`, assetID,
 			time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339Nano)).Scan(&storedSHA, &storedSize, &storedKind, &duration, &metadataVerified, &status, &sampleRate, &channels, &audioTracks)
-		return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, "audio") && duration > 0 && metadataVerified == 1 && status == "MEDIA_VERIFIED" && sampleRate > 0 && channels > 0 && (requiredRate <= 0 || sampleRate == requiredRate) && (requiredChannels <= 0 || channels == requiredChannels) && audioTracks == 1
+		return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, "audio") && duration > 0 && metadataVerified == 1 && status == "MEDIA_VERIFIED" && sampleRate > 0 && channels > 0 && (requiredRate <= 0 || sampleRate == requiredRate) && (requiredChannels <= 0 || channels == requiredChannels) && audioTracks <= 1
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM assets WHERE asset_id=? AND sha256=? AND size_bytes=? AND status='READY' AND COALESCE(verified_at,'')<>''`, assetID, strings.ToLower(sha), size).Scan(&ready); err == nil && ready == 1 {
 		return true
@@ -621,7 +621,7 @@ func recoveryNonVideoAssetVerified(ctx context.Context, conn *sql.Conn, assetID,
 		FROM asset_identity_catalog WHERE asset_id=? AND julianday(verified_at)>=julianday(?)`, assetID,
 		time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339Nano)).Scan(&storedSHA, &storedSize, &storedKind, &metadataVerified, &status, &sampleRate, &channels, &audioTracks)
 	if strings.EqualFold(kind, "audio") || strings.EqualFold(kind, "final_audio") {
-		return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, "audio") && metadataVerified == 1 && status == "MEDIA_VERIFIED" && sampleRate > 0 && channels > 0 && (requiredRate <= 0 || sampleRate == requiredRate) && (requiredChannels <= 0 || channels == requiredChannels) && audioTracks == 1
+		return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, "audio") && metadataVerified == 1 && status == "MEDIA_VERIFIED" && sampleRate > 0 && channels > 0 && (requiredRate <= 0 || sampleRate == requiredRate) && (requiredChannels <= 0 || channels == requiredChannels) && audioTracks <= 1
 	}
 	return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, kind) && metadataVerified == 1 && status == "MEDIA_VERIFIED"
 }

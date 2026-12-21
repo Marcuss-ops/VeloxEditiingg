@@ -100,24 +100,27 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 			} else if verified && verificationStatus == "MEDIA_REJECTED" {
 				item.State, item.Issue = "REJECTED", "worker_media_invalid"
 			} else if verified && (requiresMediaMetadata(req.Kind, "") || strings.EqualFold(strings.TrimSpace(req.Kind), "image")) {
-				if mediaVerified && normalizedAdmissionKind(req.Kind) == normalizedAdmissionKind(mediaKind) &&
-					(!requiresMediaMetadata(req.Kind, "") || durationUS > 0) &&
-					(!isAudioAdmissionKind(req.Kind) || audioRate > 0 && audioChannels > 0 && (audioTracks == 1 || req.AudioTrackSelected)) {
-					if isAudioAdmissionKind(req.Kind) && (req.RequiredAudioSampleRateHz > 0 && audioRate != req.RequiredAudioSampleRateHz || req.RequiredAudioChannels > 0 && audioChannels != req.RequiredAudioChannels) {
+				audioKind := isAudioAdmissionKind(req.Kind)
+				measured := mediaVerified && normalizedAdmissionKind(req.Kind) == normalizedAdmissionKind(mediaKind) &&
+					(!requiresMediaMetadata(req.Kind, "") || durationUS > 0)
+				audioFacts := audioRate > 0 && audioChannels > 0
+				switch {
+				case measured && audioKind && audioFacts && audioTracks > 1 && !req.AudioTrackSelected:
+					// A measured multi-track audio asset is terminal: the worker
+					// cannot pick the editorial track, only the plan can name it.
+					item.State, item.Issue = "REJECTED", "audio_track_ambiguous"
+				case measured && (!audioKind || audioFacts && audioTrackAdmissible(audioTracks, req.AudioTrackSelected)):
+					if audioKind && (req.RequiredAudioSampleRateHz > 0 && audioRate != req.RequiredAudioSampleRateHz || req.RequiredAudioChannels > 0 && audioChannels != req.RequiredAudioChannels) {
 						item.State, item.Issue = "REJECTED", "audio_profile_incompatible"
-						report.Items = append(report.Items, item)
-						continue
+						break
 					}
 					item.State, item.MediaDurationUS = "READY_WORKER", durationUS
-				} else {
-					// Report the precise missing evidence: unverified media facts
-					// first, then the audio-specific gaps (sample rate, channels,
-					// ambiguous track count) once the media itself is verified.
-					issue := "worker_media_metadata_unverified"
-					if isAudioAdmissionKind(req.Kind) && mediaVerified && normalizedAdmissionKind(req.Kind) == normalizedAdmissionKind(mediaKind) && durationUS > 0 {
-						issue = "worker_audio_facts_missing"
-					}
-					item.State, item.Issue = "PENDING_VERIFICATION", issue
+				case measured && audioKind:
+					// Media verified, audio facts still unknown: targeted
+					// verification, never an assumed 48 kHz stereo default.
+					item.State, item.Issue = "PENDING_VERIFICATION", "worker_audio_facts_missing"
+				default:
+					item.State, item.Issue = "PENDING_VERIFICATION", "worker_media_metadata_unverified"
 				}
 			} else if verified {
 				item.State = "READY_WORKER"
@@ -191,6 +194,22 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 
 func isAudioAdmissionKind(kind string) bool {
 	return normalizedAdmissionKind(kind) == "audio"
+}
+
+// audioTrackAdmissible decides whether a measured track count may be
+// admitted for an audio asset. Zero means unknown (evidence written before
+// audio_track_count existed) and is not ambiguity: requiring a measured
+// count would block every historical row forever. A measured multi-track
+// container is ambiguous until the plan names the track it wants.
+func audioTrackAdmissible(tracks int, selected bool) bool {
+	switch {
+	case tracks < 0:
+		return false
+	case tracks <= 1:
+		return true
+	default:
+		return selected
+	}
 }
 
 func (s *AssetService) admissionLocalBlob(rec *AssetRecord) (ready, missing bool, err error) {

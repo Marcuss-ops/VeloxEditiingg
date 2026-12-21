@@ -90,14 +90,15 @@ func TestAdmissionPreflightSeparatesWorkerIdentityFromMediaVerification(t *testi
 		t.Fatalf("matching audio profile = %#v, want READY_WORKER", got)
 	}
 
-	// An ambiguous multi-track audio asset needs an explicit plan selection.
+	// An ambiguous multi-track audio asset is terminal until the plan names
+	// the editorial track.
 	repo.audioTracks = 2
 	report, err = service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "runtime-audio", SHA256: digest, SizeBytes: 4096, Kind: "audio"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := report.Items[0]; got.State != "PENDING_VERIFICATION" || got.Issue != "worker_audio_facts_missing" {
-		t.Fatalf("ambiguous audio tracks = %#v, want pending audio facts", got)
+	if got := report.Items[0]; got.State != "REJECTED" || got.Issue != "audio_track_ambiguous" {
+		t.Fatalf("ambiguous audio tracks = %#v, want REJECTED audio_track_ambiguous", got)
 	}
 	report, err = service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "runtime-audio", SHA256: digest, SizeBytes: 4096, Kind: "audio", AudioTrackSelected: true}})
 	if err != nil {
@@ -106,7 +107,27 @@ func TestAdmissionPreflightSeparatesWorkerIdentityFromMediaVerification(t *testi
 	if got := report.Items[0]; got.State != "READY_WORKER" {
 		t.Fatalf("track-selected multi-track audio = %#v, want READY_WORKER", got)
 	}
+
+	// 0 = unknown (evidence written before audio_track_count existed): not
+	// ambiguity, and never an assumption — rate/channels still gate it.
+	repo.audioTracks = 0
+	report, err = service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "runtime-audio", SHA256: digest, SizeBytes: 4096, Kind: "audio"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Items[0]; got.State != "READY_WORKER" {
+		t.Fatalf("legacy unknown track count = %#v, want READY_WORKER (unknown is not ambiguity)", got)
+	}
+	repo.audioTracks, repo.audioRate, repo.audioChannels = 0, 0, 0
+	report, err = service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "runtime-audio", SHA256: digest, SizeBytes: 4096, Kind: "audio"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Items[0]; got.State != "PENDING_VERIFICATION" || got.Issue != "worker_audio_facts_missing" {
+		t.Fatalf("unknown rate/channels = %#v, want PENDING worker_audio_facts_missing", got)
+	}
 	repo.audioTracks = 1
+	repo.audioRate, repo.audioChannels = 48000, 2
 	repo.verificationStatus = "MEDIA_REJECTED"
 	report, err = service.AdmissionPreflight(context.Background(), []AssetAdmissionRequirement{{AssetID: "runtime-audio", SHA256: digest, SizeBytes: 4096, Kind: "audio"}})
 	if err != nil {
