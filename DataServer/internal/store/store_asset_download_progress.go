@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -51,6 +52,61 @@ type AssetDownloadProgressRecord struct {
 	CheckpointSequence int64
 	TransferGeneration int64
 	ReceivedAt         time.Time
+}
+
+// RecordPreparedJobAssetEvidence persists the job-scoped link carried by a
+// per-asset prefetch_prepared event. The event proves that this worker has the
+// exact manifest bytes locally and has completed the required media probe;
+// unlike transfer progress it does not claim that a new download occurred.
+func (s *SQLiteStore) RecordPreparedJobAssetEvidence(ctx context.Context, jobID, taskID, workerID, assetID, assetKey, sha256 string, sizeBytes int64, taskRevision int) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("prepared asset evidence: store is not initialized")
+	}
+	jobID, taskID, workerID = strings.TrimSpace(jobID), strings.TrimSpace(taskID), strings.TrimSpace(workerID)
+	assetID, assetKey = strings.TrimSpace(assetID), strings.TrimSpace(assetKey)
+	sha256 = strings.ToLower(strings.TrimSpace(sha256))
+	if jobID == "" || taskID == "" || workerID == "" || assetID == "" || assetKey == "" || sizeBytes <= 0 || len(sha256) != 64 || taskRevision < 0 {
+		return fmt.Errorf("prepared asset evidence: incomplete job/task/worker/asset identity")
+	}
+	if _, err := hex.DecodeString(sha256); err != nil {
+		return fmt.Errorf("prepared asset evidence: malformed SHA-256")
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO job_required_asset_transfers
+		(job_id,asset_id,worker_id,asset_key,transfer_id,matched_sha256,created_at,evidence_source,verified_at,transfer_generation,job_revision,task_id)
+		SELECT r.job_id,r.asset_id,?,?, '',LOWER(r.sha256),?,'prefetch_prepared',?,0,?,?
+		  FROM job_required_assets r
+	  JOIN tasks t ON t.task_id=? AND t.job_id=r.job_id
+	  JOIN jobs j ON j.job_id=r.job_id
+		 WHERE r.job_id=? AND r.asset_id=? AND LOWER(r.sha256)=LOWER(?) AND r.size_bytes=?
+		   AND t.revision=? AND t.status IN ('READY','LEASED','RUNNING') AND j.status='RUNNING'
+		   AND EXISTS (SELECT 1 FROM asset_identity_catalog i
+		                WHERE i.asset_id=r.asset_id AND LOWER(i.sha256)=LOWER(r.sha256)
+		                  AND i.size_bytes=r.size_bytes AND i.worker_id=?
+		                  AND i.verification_status='MEDIA_VERIFIED' AND i.media_metadata_verified=1)
+		ON CONFLICT(job_id,asset_id,worker_id,asset_key) DO UPDATE SET
+			matched_sha256=excluded.matched_sha256,created_at=excluded.created_at,
+			transfer_id=CASE WHEN job_required_asset_transfers.evidence_source IN ('download','cache_hit') THEN job_required_asset_transfers.transfer_id ELSE excluded.transfer_id END,
+			evidence_source=CASE WHEN job_required_asset_transfers.evidence_source IN ('download','cache_hit') THEN job_required_asset_transfers.evidence_source ELSE excluded.evidence_source END,
+			verified_at=excluded.verified_at,transfer_generation=CASE WHEN job_required_asset_transfers.evidence_source IN ('download','cache_hit') THEN job_required_asset_transfers.transfer_generation ELSE excluded.transfer_generation END,
+			job_revision=CASE WHEN job_required_asset_transfers.evidence_source IN ('download','cache_hit') THEN job_required_asset_transfers.job_revision ELSE excluded.job_revision END,
+			task_id=CASE WHEN job_required_asset_transfers.evidence_source IN ('download','cache_hit') THEN job_required_asset_transfers.task_id ELSE excluded.task_id END
+		WHERE LOWER(excluded.matched_sha256)=LOWER(job_required_asset_transfers.matched_sha256)
+		  AND excluded.job_revision>=job_required_asset_transfers.job_revision`,
+		workerID, assetKey, now, now, taskRevision, taskID, taskID,
+		jobID, assetID, sha256, sizeBytes, taskRevision, workerID)
+	if err != nil {
+		return fmt.Errorf("prepared asset evidence: persist job=%s asset=%s: %w", jobID, assetID, err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("prepared asset evidence: rows affected: %w", err)
+	}
+	if changed != 1 {
+		return fmt.Errorf("prepared asset evidence: job/task/manifest identity mismatch or stale revision (job=%s task=%s asset=%s)", jobID, taskID, assetID)
+	}
+	return nil
 }
 
 // IngestAssetDownloadProgress atomically upserts the latest physical transfer

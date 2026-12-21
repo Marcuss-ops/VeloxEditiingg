@@ -145,3 +145,46 @@ func TestPrefetchDownloadRecordsPreferManifestLogicalEvidence(t *testing.T) {
 		t.Fatalf("missing asset ids = %v", summary.MissingAssetIDs)
 	}
 }
+
+func TestPreparedAssetEventCreatesJobScopedEvidenceForExactManifestItem(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir() + "/prefetch-prepared-evidence.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	const jobID, taskID, workerID = "job-prepared-evidence", "task-prepared-evidence", "worker-57"
+	const assetID = "scene-47-clip"
+	contentHash := strings.Repeat("f", 64)
+	const manifestRevision = 3
+	now := "2026-12-21T16:18:14Z"
+	if _, err := s.DB().Exec(`INSERT INTO jobs (job_id,status,created_at,migrated_at,request_json) VALUES (?,'RUNNING',?,?, '{}')`, jobID, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO tasks (task_id,job_id,executor_id,status,revision,created_at,updated_at,depends_on) VALUES (?,?,'video.assemble.copy.v1','READY',?,?,?,'[]')`, taskID, jobID, manifestRevision, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO job_required_assets (job_id,asset_id,sha256,size_bytes,kind,paths_json,manifest_sha256,created_at) VALUES (?,?,?,4096,'video','[]',?,?)`, jobID, assetID, contentHash, strings.Repeat("a", 64), now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO asset_identity_catalog (asset_id,sha256,size_bytes,verified_at,worker_id,asset_revision,kind,duration_us,media_metadata_json,media_metadata_verified,verification_status) VALUES (?,?,4096,?,?,?,'video',1000000,'{}',1,'MEDIA_VERIFIED')`, assetID, contentHash, now, workerID, contentHash); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordPreparedJobAssetEvidence(ctx, jobID, taskID, workerID, assetID, "sha256:"+contentHash, contentHash, 4096, manifestRevision); err != nil {
+		t.Fatalf("RecordPreparedJobAssetEvidence: %v", err)
+	}
+	summary, err := s.PrefetchAssetEvidence(ctx, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.RequiredLogical != 1 || summary.VerifiedLogical != 1 || summary.MissingEvidence != 0 || summary.ActualDownloads != 0 {
+		t.Fatalf("evidence summary = %+v, want one prepared logical asset and zero new downloads", summary)
+	}
+	rows, err := s.ListPrefetchDownloadRecords(ctx, jobID)
+	if err != nil || len(rows) != 1 || rows[0].State != "PREPARED" {
+		t.Fatalf("prepared evidence row = %+v, err=%v", rows, err)
+	}
+	if err := s.RecordPreparedJobAssetEvidence(ctx, jobID, "another-job-task", workerID, assetID, "sha256:"+contentHash, contentHash, 4096, manifestRevision); err == nil {
+		t.Fatal("prepared event from a task owned by another job was accepted")
+	}
+}

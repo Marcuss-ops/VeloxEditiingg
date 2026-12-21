@@ -281,6 +281,41 @@ func TestRequeueExpiredLeases_FreshLeaseUntouched(t *testing.T) {
 	}
 }
 
+func TestRequeueExpiredLeases_ReclaimsUnacceptedOfferBeforeExecutionTTL(t *testing.T) {
+	s, taskR := openTaskReaperTestDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 16, 20, 0, 0, time.UTC)
+	leaseExpiry := now.Add(30 * time.Minute).Format(time.RFC3339)
+	seedLeasedTaskAt(t, s.db, "T-unaccepted", "w-1", "L-unaccepted", leaseExpiry, "LEASED", 2, 1)
+	attemptCreated := now.Add(-taskgraph.DefaultTaskStartTimeout - time.Second).Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO task_attempts
+		(id,task_id,job_id,worker_id,attempt_number,lease_id,status,created_at,updated_at)
+		VALUES ('A-unaccepted','T-unaccepted','job-T-unaccepted','w-1',1,'L-unaccepted','PENDING',?,?)`, attemptCreated, attemptCreated); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET attempt_id='A-unaccepted' WHERE task_id='T-unaccepted'`); err != nil {
+		t.Fatal(err)
+	}
+
+	candidates, results, err := reapOne(t, taskR, now.Format(time.RFC3339), 3)
+	if err != nil {
+		t.Fatalf("reap unaccepted offer: %v", err)
+	}
+	if len(candidates) != 1 || candidates[0].ID != "T-unaccepted" || candidates[0].Reason != "start_timeout" || len(results) != 1 || results[0].TaskStatus != taskgraph.StatusReady {
+		t.Fatalf("candidates=%+v results=%+v, want the unaccepted task requeued", candidates, results)
+	}
+	var taskStatus, attemptStatus, errorCode string
+	if err := s.db.QueryRowContext(ctx, `SELECT status FROM tasks WHERE task_id='T-unaccepted'`).Scan(&taskStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT status,error_code FROM task_attempts WHERE id='A-unaccepted'`).Scan(&attemptStatus, &errorCode); err != nil {
+		t.Fatal(err)
+	}
+	if taskStatus != "READY" || attemptStatus != "TIMED_OUT" || errorCode != "LEASE_EXPIRED" {
+		t.Fatalf("task=%s attempt=%s error=%s, want READY/TIMED_OUT/LEASE_EXPIRED", taskStatus, attemptStatus, errorCode)
+	}
+}
+
 // TestRequeueExpiredLeases_StaleCASDoesNotReap: a worker that JUST
 // renewed (write lease_expires_at to NEW) must NOT be reaped when the
 // reaper observed the OLD value (audit P0#6 closure).

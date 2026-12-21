@@ -411,6 +411,7 @@ type RequeueCandidate struct {
 	LeaseExpiresAt string
 	WorkerID       string
 	AttemptCount   int
+	Reason         string
 }
 
 // ExpireResult reports the outcome of ExpireTaskLeaseAtomic.

@@ -62,6 +62,12 @@ type staleRuntimePrepareFailer interface {
 // abandoned PENDING renders within a bounded interval.
 const DefaultRuntimeAssetsPrepareTTL = 45 * time.Minute
 
+// DefaultTaskStartTimeout bounds how long a claimed task may remain LEASED
+// with its attempt still PENDING. It is separate from the long execution
+// lease: a worker that never accepts an offer must not reserve capacity for
+// the full task lease TTL.
+const DefaultTaskStartTimeout = 2 * time.Minute
+
 // NewLifecycleService constructs the transactional LifecycleService.
 func NewLifecycleService(repo Repository) (*LifecycleService, error) {
 	if repo == nil {

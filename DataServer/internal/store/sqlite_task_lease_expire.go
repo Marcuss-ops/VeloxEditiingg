@@ -232,11 +232,10 @@ func (r *SQLiteTaskRepository) expireTaskLeaseAtomic(
 	}, nil
 }
 
-// RequeueExpiredLeases scans tasks whose `lease_expires_at` is in the
-// past and surfaces them as RequeueCandidate rows. SELECT-only: no
-// UPDATE happens here. Per-task ExpireTaskLeaseAtomic owns the write
-// so the audit-mandated CAS tuple + retry budget + Attempt close
-// always run in a single tx.
+// RequeueExpiredLeases scans tasks whose lease expired, plus offers that
+// remained LEASED with their canonical attempt PENDING beyond
+// DefaultTaskStartTimeout. SELECT-only: per-task ExpireTaskLeaseAtomic owns
+// the write so the CAS tuple, retry budget and attempt close stay atomic.
 //
 // Tasks with NULL `lease_expires_at` (pre-migration-049 rows) are
 // treated as "never expires" via the COALESCE-default so a long-running
@@ -260,23 +259,34 @@ func (r *SQLiteTaskRepository) RequeueExpiredLeases(ctx context.Context, nowRFC3
 		limit = 100
 	}
 
-	// Select expired tasks in LEASED or RUNNING with worker_id+lease_id
-	// present. Full identity columns (worker_id, lease_id,
-	// lease_expires_at) are pulled so the reaper can build the
-	// candidate without a second roundtrip. A leased task without a
-	// worker_id is a half-claim artefact and is skipped.
+	now, err := time.Parse(time.RFC3339, nowRFC3339)
+	if err != nil {
+		return nil, fmt.Errorf("task repository: RequeueExpiredLeases invalid nowRFC3339: %w", err)
+	}
+	startCutoff := now.UTC().Add(-taskgraph.DefaultTaskStartTimeout).Format(time.RFC3339Nano)
+	// Select expired execution leases and unaccepted offers. The latter must
+	// match the task's current attempt/worker/lease and remain PENDING, so a
+	// stale attempt row or a worker that already accepted cannot be reaped by
+	// the start timeout. Full task lease identity is retained for the atomic
+	// CAS in ExpireTaskLeaseAtomic.
 	rows, err := r.store.db.QueryContext(ctx,
 		`SELECT task_id, COALESCE(worker_id, ''), COALESCE(lease_id, ''),
-		        COALESCE(lease_expires_at, ''), attempt_count
+		        COALESCE(lease_expires_at, ''), attempt_count,
+	        CASE WHEN lease_expires_at < ? THEN 'lease_expired' ELSE 'start_timeout' END
 		 FROM tasks
 		 WHERE status IN ('LEASED', 'RUNNING')
 		   AND COALESCE(lease_expires_at, '') <> ''
-		   AND lease_expires_at < ?
 		   AND COALESCE(worker_id, '') <> ''
 		   AND COALESCE(lease_id, '') <> ''
+		   AND (lease_expires_at < ? OR (status='LEASED' AND EXISTS (
+		       SELECT 1 FROM task_attempts a
+		        WHERE a.id=tasks.attempt_id AND a.task_id=tasks.task_id
+		          AND a.worker_id=tasks.worker_id AND a.lease_id=tasks.lease_id
+		          AND a.status='PENDING' AND julianday(a.created_at)<julianday(?)
+		   )))
 		 ORDER BY lease_expires_at ASC
 		 LIMIT ?`,
-		nowRFC3339, limit,
+		nowRFC3339, nowRFC3339, startCutoff, limit,
 	)
 	if err != nil {
 		return nil, wrapDBInfrastructure("task reaper select", err)
@@ -286,7 +296,7 @@ func (r *SQLiteTaskRepository) RequeueExpiredLeases(ctx context.Context, nowRFC3
 	var candidates []taskgraph.RequeueCandidate
 	for rows.Next() {
 		var c taskgraph.RequeueCandidate
-		if scanErr := rows.Scan(&c.ID, &c.WorkerID, &c.LeaseID, &c.LeaseExpiresAt, &c.AttemptCount); scanErr != nil {
+		if scanErr := rows.Scan(&c.ID, &c.WorkerID, &c.LeaseID, &c.LeaseExpiresAt, &c.AttemptCount, &c.Reason); scanErr != nil {
 			return nil, wrapDBInfrastructure("task reaper scan", scanErr)
 		}
 		candidates = append(candidates, c)

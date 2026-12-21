@@ -82,6 +82,11 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 					ProbeStatus: event.GetMediaVerificationStatus(),
 				}); err != nil {
 					logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] asset identity catalog write asset=%s worker=%s: %v", event.GetAssetId(), workerID, err)
+				} else if event.GetMediaMetadataVerified() {
+					if err := h.dbStore.RecordPreparedJobAssetEvidence(context.Background(), event.GetJobId(), event.GetTaskId(), workerID,
+						event.GetAssetId(), event.GetAssetKey(), event.GetAssetSha256(), event.GetAssetSizeBytes(), int(event.GetTaskRevision())); err != nil {
+						logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPrefetchFailed, "[PREFETCH] job asset evidence write job=%s task=%s asset=%s worker=%s: %v", event.GetJobId(), event.GetTaskId(), event.GetAssetId(), workerID, err)
+					}
 				}
 			}
 			h.markPreparedAsset(workerID, &preparedAssetEvidence{

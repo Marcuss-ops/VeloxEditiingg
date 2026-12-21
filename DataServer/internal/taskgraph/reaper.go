@@ -21,6 +21,7 @@ package taskgraph
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 )
@@ -29,11 +30,10 @@ import (
 // audit-mandated per-task atomic reap. The reaper owns its own ticker
 // and goroutine so its cadence is decoupled from the readiness dispatcher.
 //
-// Default cadence: 30 s. The 30-s interval matches the master-side default
-// task lease TTL (30 * time.Minute) so a freshly leased task waits at
-// most TTL + 30 s before being reaped if its worker crashes mid-flight —
-// well within the audit §P0.4 budget "worker crash → Task returns to
-// READY within 1× TTL".
+// Default cadence: 30 s. Running tasks retain the 30-minute execution lease;
+// an offer that remains LEASED with a PENDING attempt is reclaimed after the
+// shorter DefaultTaskStartTimeout so a worker that never accepts cannot pin
+// the task until the execution TTL expires.
 type TaskLeaseReaper struct {
 	lifecycle *LifecycleService
 	ticker    time.Duration
@@ -113,27 +113,34 @@ func (r *TaskLeaseReaper) Run(ctx context.Context) error {
 				continue
 			}
 
-			var reaped, exhausted, raceLost, reapErr int
+			var reaped, startTimedOut, exhausted, noActiveAttempt, raceLost, reapErr int
 			for _, c := range candidates {
 				res, aerr := r.lifecycle.ExpireTaskLease(ctx, c)
 				switch {
 				case aerr != nil:
 					// CAS raced out (worker just renewed, task already
 					// terminal, etc.) — non-fatal, log and continue.
-					reapErr++
-					log.Printf("[TASK-LEASE-REAPER] task %s expired-lease reap non-fatal error: %v", c.ID, aerr)
+					if errors.Is(aerr, ErrTransitionConflict) {
+						raceLost++
+					} else {
+						reapErr++
+					}
+					log.Printf("[TASK-LEASE-REAPER] task %s reason=%s reap non-fatal error: %v", c.ID, c.Reason, aerr)
 					continue
 				case res.AttemptsExhausted:
 					exhausted++
 				case !res.AttemptClosed:
-					raceLost++
+					noActiveAttempt++
 				default:
 					reaped++
+					if c.Reason == "start_timeout" {
+						startTimedOut++
+					}
 				}
 			}
 
-			log.Printf("[TASK-LEASE-REAPER] reaped=%d exhausted=%d no-active-attempt=%d race-lost=%d errors=%d",
-				reaped, exhausted, raceLost, raceLost, reapErr)
+			log.Printf("[TASK-LEASE-REAPER] reaped=%d start-timeout=%d exhausted=%d no-active-attempt=%d race-lost=%d errors=%d",
+				reaped, startTimedOut, exhausted, noActiveAttempt, raceLost, reapErr)
 		}
 	}
 }

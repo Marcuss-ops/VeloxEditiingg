@@ -83,7 +83,7 @@ func (s *SQLiteStore) PrefetchAssetEvidence(ctx context.Context, jobID string) (
 		SELECT r.asset_id,r.sha256,logical.matched_sha256,logical.transfer_id,logical.evidence_source,
 		       CASE WHEN logical.asset_id IS NOT NULL AND LOWER(logical.matched_sha256)=LOWER(r.sha256) AND (
 		         (logical.evidence_source='download' AND d.hash_verified=1 AND d.state IN ('READY','CACHE_HIT') AND d.transfer_generation=logical.transfer_generation) OR
-		         (logical.evidence_source='cache_hit' AND logical.verified_at<>'' AND i.verification_status='MEDIA_VERIFIED' AND i.media_metadata_verified=1 AND LOWER(i.sha256)=LOWER(r.sha256) AND i.size_bytes=r.size_bytes AND i.worker_id=logical.worker_id)
+	         (logical.evidence_source IN ('cache_hit','prefetch_prepared') AND logical.verified_at<>'' AND i.verification_status='MEDIA_VERIFIED' AND i.media_metadata_verified=1 AND LOWER(i.sha256)=LOWER(r.sha256) AND i.size_bytes=r.size_bytes AND i.worker_id=logical.worker_id)
 		       ) THEN 1 ELSE 0 END AS evidence_valid
 		  FROM job_required_assets r
 	  LEFT JOIN job_required_asset_transfers logical ON logical.job_id=r.job_id AND logical.asset_id=r.asset_id
@@ -252,7 +252,7 @@ func (s *SQLiteStore) ListPrefetchDownloadRecords(ctx context.Context, jobID str
 	rows, err := s.DB().QueryContext(ctx, `
 		SELECT r.asset_id,
 		       COALESCE(NULLIF(d.asset_id,''), NULLIF(logical.matched_sha256,''), NULLIF(c.asset_id,''), r.sha256),
-		       COALESCE(d.state, CASE WHEN logical.evidence_source='cache_hit' THEN 'CACHE_HIT' ELSE '' END),
+		       COALESCE(d.state, CASE logical.evidence_source WHEN 'cache_hit' THEN 'CACHE_HIT' WHEN 'prefetch_prepared' THEN 'PREPARED' ELSE '' END),
 		       COALESCE(d.attempt,0), COALESCE(d.bytes_downloaded,0), COALESCE(d.bytes_total,0),
 		       COALESCE(d.error_code,''), COALESCE(d.error_detail,''), COALESCE(d.worker_id,logical.worker_id,refs.worker_id,''),
 		       COALESCE(d.updated_at,logical.verified_at,logical.created_at,''),
