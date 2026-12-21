@@ -470,6 +470,11 @@ func compiledPlanAssetRequirements(plan *contract.CompiledRenderPlanV2) ([]voice
 	if err := add(plan.FinalAudio.AssetID, plan.FinalAudio.SHA256, plan.FinalAudio.SizeBytes, "audio", "compiled_render_plan.final_audio"); err != nil {
 		return nil, err
 	}
+	if audio, ok := byID[strings.TrimSpace(plan.FinalAudio.AssetID)]; ok {
+		audio.RequiredAudioSampleRateHz = plan.FinalAudio.SampleRateHz
+		audio.RequiredAudioChannels = plan.FinalAudio.Channels
+		byID[strings.TrimSpace(plan.FinalAudio.AssetID)] = audio
+	}
 	requirements := make([]voiceoverassets.AssetAdmissionRequirement, 0, len(order))
 	for _, assetID := range order {
 		requirements = append(requirements, byID[assetID])

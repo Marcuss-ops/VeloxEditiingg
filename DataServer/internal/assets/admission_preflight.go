@@ -11,12 +11,15 @@ import (
 // AssetAdmissionRequirement is the immutable identity the compiled plan
 // needs before it can be admitted to the job queue.
 type AssetAdmissionRequirement struct {
-	AssetID   string
-	SHA256    string
-	SizeBytes int64
-	Kind      string
-	Path      string
-	Paths     []string
+	AssetID                   string
+	SHA256                    string
+	SizeBytes                 int64
+	Kind                      string
+	RequiredAudioSampleRateHz int
+	RequiredAudioChannels     int
+	AudioTrackSelected        bool
+	Path                      string
+	Paths                     []string
 }
 
 // AssetAdmissionItem is a bounded, path-aware admission result. It contains no
@@ -44,6 +47,10 @@ type WorkerAssetAdmissionEvidence interface {
 	LookupWorkerAssetAdmissionEvidence(context.Context, string) (sha256 string, sizeBytes int64, verified, inProgress, mediaVerified bool, kind string, durationUS int64, verificationStatus string, err error)
 }
 
+type WorkerAssetAdmissionEvidenceV2 interface {
+	LookupWorkerAssetAdmissionEvidenceV2(context.Context, string) (sha256 string, sizeBytes int64, verified, inProgress, mediaVerified bool, kind string, durationUS int64, verificationStatus string, audioSampleRateHz, audioChannels, audioTrackCount int, err error)
+}
+
 // AdmissionPreflight performs bounded registry and filesystem metadata checks.
 // It never hashes or downloads asset bytes. Content identity is established at
 // registration; job admission verifies that the immutable registry identity,
@@ -69,31 +76,49 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 			return nil, fmt.Errorf("read asset registry: %w", err)
 		}
 		if rec == nil {
-			if evidence, ok := s.repo.(WorkerAssetAdmissionEvidence); ok {
-				sha, size, verified, inProgress, mediaVerified, mediaKind, durationUS, verificationStatus, evidenceErr := evidence.LookupWorkerAssetAdmissionEvidence(ctx, item.AssetID)
-				if evidenceErr != nil {
-					return nil, fmt.Errorf("read worker asset evidence: %w", evidenceErr)
-				}
-				if verified && (strings.TrimSpace(req.SHA256) == "" || req.SizeBytes <= 0) {
-					item.State, item.Issue = "REJECTED", "asset_identity_required"
-				} else if verified && (!strings.EqualFold(req.SHA256, sha) || req.SizeBytes != size) {
-					item.State, item.Issue = "REJECTED", "asset_identity_stale"
-				} else if verified && verificationStatus == "MEDIA_REJECTED" {
-					item.State, item.Issue = "REJECTED", "worker_media_invalid"
-				} else if verified && (requiresMediaMetadata(req.Kind, "") || strings.EqualFold(strings.TrimSpace(req.Kind), "image")) {
-					if mediaVerified && normalizedAdmissionKind(req.Kind) == normalizedAdmissionKind(mediaKind) &&
-						(!requiresMediaMetadata(req.Kind, "") || durationUS > 0) {
-						item.State, item.MediaDurationUS = "READY_WORKER", durationUS
-					} else {
-						item.State, item.Issue = "PENDING_VERIFICATION", "worker_media_metadata_unverified"
+			var sha, mediaKind, verificationStatus string
+			var size, durationUS int64
+			var verified, inProgress, mediaVerified bool
+			var audioRate, audioChannels, audioTracks int
+			var evidenceErr error
+			if detailed, ok := s.repo.(WorkerAssetAdmissionEvidenceV2); ok {
+				sha, size, verified, inProgress, mediaVerified, mediaKind, durationUS, verificationStatus, audioRate, audioChannels, audioTracks, evidenceErr = detailed.LookupWorkerAssetAdmissionEvidenceV2(ctx, item.AssetID)
+			} else if evidence, ok := s.repo.(WorkerAssetAdmissionEvidence); ok {
+				sha, size, verified, inProgress, mediaVerified, mediaKind, durationUS, verificationStatus, evidenceErr = evidence.LookupWorkerAssetAdmissionEvidence(ctx, item.AssetID)
+			} else {
+				item.State, item.Issue = "REJECTED", "asset_not_registered"
+				report.Items = append(report.Items, item)
+				continue
+			}
+			if evidenceErr != nil {
+				return nil, fmt.Errorf("read worker asset evidence: %w", evidenceErr)
+			}
+			if verified && (strings.TrimSpace(req.SHA256) == "" || req.SizeBytes <= 0) {
+				item.State, item.Issue = "REJECTED", "asset_identity_required"
+			} else if verified && (!strings.EqualFold(req.SHA256, sha) || req.SizeBytes != size) {
+				item.State, item.Issue = "REJECTED", "asset_identity_stale"
+			} else if verified && verificationStatus == "MEDIA_REJECTED" {
+				item.State, item.Issue = "REJECTED", "worker_media_invalid"
+			} else if verified && (requiresMediaMetadata(req.Kind, "") || strings.EqualFold(strings.TrimSpace(req.Kind), "image")) {
+				if mediaVerified && normalizedAdmissionKind(req.Kind) == normalizedAdmissionKind(mediaKind) &&
+					(!requiresMediaMetadata(req.Kind, "") || durationUS > 0) &&
+					(!isAudioAdmissionKind(req.Kind) || audioRate > 0 && audioChannels > 0 && (audioTracks == 1 || req.AudioTrackSelected)) {
+					if isAudioAdmissionKind(req.Kind) && (req.RequiredAudioSampleRateHz > 0 && audioRate != req.RequiredAudioSampleRateHz || req.RequiredAudioChannels > 0 && audioChannels != req.RequiredAudioChannels) {
+						item.State, item.Issue = "REJECTED", "audio_profile_incompatible"
+						report.Items = append(report.Items, item)
+						continue
 					}
-				} else if verified {
-					item.State = "READY_WORKER"
-				} else if inProgress {
-					item.State, item.Issue = "PENDING_VERIFICATION", "worker_asset_transfer_in_progress"
+					item.State, item.MediaDurationUS = "READY_WORKER", durationUS
 				} else {
-					item.State, item.Issue = "REJECTED", "asset_not_registered"
+					item.State, item.Issue = "PENDING_VERIFICATION", "worker_audio_facts_missing"
+					if !isAudioAdmissionKind(req.Kind) {
+						item.Issue = "worker_media_metadata_unverified"
+					}
 				}
+			} else if verified {
+				item.State = "READY_WORKER"
+			} else if inProgress {
+				item.State, item.Issue = "PENDING_VERIFICATION", "worker_asset_transfer_in_progress"
 			} else {
 				item.State, item.Issue = "REJECTED", "asset_not_registered"
 			}
@@ -147,6 +172,10 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 			}
 			if !metadata.Verified() || metadata.DurationMs <= 0 || metadata.DurationMs > math.MaxInt64/1000 {
 				item.State, item.Issue = "REJECTED", "media_metadata_unverified"
+			} else if isAudioAdmissionKind(req.Kind) && (metadata.AudioCodec == "" || metadata.AudioSampleRate <= 0 || metadata.AudioChannels <= 0) {
+				item.State, item.Issue = "PENDING_VERIFICATION", "worker_audio_facts_missing"
+			} else if isAudioAdmissionKind(req.Kind) && (req.RequiredAudioSampleRateHz > 0 && metadata.AudioSampleRate != req.RequiredAudioSampleRateHz || req.RequiredAudioChannels > 0 && metadata.AudioChannels != req.RequiredAudioChannels) {
+				item.State, item.Issue = "REJECTED", "audio_profile_incompatible"
 			} else {
 				item.MediaDurationUS = metadata.DurationMs * 1000
 			}
@@ -154,6 +183,10 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 		report.Items = append(report.Items, item)
 	}
 	return report, nil
+}
+
+func isAudioAdmissionKind(kind string) bool {
+	return normalizedAdmissionKind(kind) == "audio"
 }
 
 func (s *AssetService) admissionLocalBlob(rec *AssetRecord) (ready, missing bool, err error) {

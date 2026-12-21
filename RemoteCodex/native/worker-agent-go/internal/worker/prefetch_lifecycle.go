@@ -117,6 +117,7 @@ func (w *Worker) prefetchPreparedHook() func(prefetch.PreparedJob) {
 				e.MediaAudioCodec = asset.AudioCodec
 				e.MediaAudioSampleRateHz = int32(asset.AudioSampleRateHz)
 				e.MediaAudioChannels = int32(asset.AudioChannels)
+				e.MediaAudioTrackCount = int32(asset.AudioTrackCount)
 				e.MediaDurationUs = int64(asset.DurationSec * 1_000_000)
 				e.MediaWidth = int32(asset.Width)
 				e.MediaHeight = int32(asset.Height)

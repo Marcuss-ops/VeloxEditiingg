@@ -30,6 +30,7 @@ type PreparedAssetMetadata struct {
 	Height            int       `json:"height,omitempty"`
 	AudioSampleRateHz int       `json:"audio_sample_rate_hz,omitempty"`
 	AudioChannels     int       `json:"audio_channels,omitempty"`
+	AudioTrackCount   int       `json:"audio_track_count,omitempty"`
 	HasVideo          bool      `json:"has_video"`
 	HasAudio          bool      `json:"has_audio"`
 	FfprobeOK         bool      `json:"ffprobe_ok"`
@@ -178,7 +179,8 @@ func defaultMetadataResolver(ctx context.Context, asset futureasset.AssetManifes
 		Codec: manifest.Codec, AudioCodec: manifest.AudioCodec, DurationSec: manifest.DurationSec,
 		Width: manifest.Width, Height: manifest.Height, AudioSampleRateHz: manifest.AudioSampleRateHz,
 		AudioChannels: manifest.AudioChannels, HasVideo: manifest.HasVideoStream,
-		HasAudio: manifest.HasAudioStream, FfprobeOK: manifest.FfprobeOK,
+		AudioTrackCount: manifest.AudioTrackCount,
+		HasAudio:        manifest.HasAudioStream, FfprobeOK: manifest.FfprobeOK,
 		FfprobeValid: manifest.FfprobeValid, FfprobeError: manifest.FfprobeErr,
 		LocalPath: resolved.LocalPath, PreparedAt: time.Now().UTC(),
 	}, nil

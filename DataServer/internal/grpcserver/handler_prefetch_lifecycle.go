@@ -50,7 +50,8 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 				metadata, _ := json.Marshal(map[string]interface{}{
 					"format": event.GetMediaFormat(), "codec": event.GetMediaCodec(), "audio_codec": event.GetMediaAudioCodec(),
 					"audio_sample_rate_hz": event.GetMediaAudioSampleRateHz(), "audio_channels": event.GetMediaAudioChannels(),
-					"duration_us": event.GetMediaDurationUs(), "width": event.GetMediaWidth(), "height": event.GetMediaHeight(),
+					"audio_track_count": event.GetMediaAudioTrackCount(),
+					"duration_us":       event.GetMediaDurationUs(), "width": event.GetMediaWidth(), "height": event.GetMediaHeight(),
 					"has_audio": event.GetMediaHasAudio(), "has_video": event.GetMediaHasVideo(),
 				})
 				if err := h.dbStore.RecordWorkerAssetMediaEvidence(context.Background(), store.WorkerAssetMediaEvidence{
@@ -58,6 +59,7 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 					AssetRevision: event.GetAssetRevision(), Kind: event.GetAssetKind(), DurationUS: event.GetMediaDurationUs(),
 					MetadataJSON: string(metadata), Format: event.GetMediaFormat(), Codec: event.GetMediaCodec(), AudioCodec: event.GetMediaAudioCodec(),
 					Width: int(event.GetMediaWidth()), Height: int(event.GetMediaHeight()), HasAudio: event.GetMediaHasAudio(),
+					AudioSampleRateHz: int(event.GetMediaAudioSampleRateHz()), AudioChannels: int(event.GetMediaAudioChannels()), AudioTrackCount: int(event.GetMediaAudioTrackCount()),
 					HasVideo: event.GetMediaHasVideo(), MetadataVerified: event.GetMediaMetadataVerified(),
 					ProbeStatus: event.GetMediaVerificationStatus(),
 				}); err != nil {
@@ -154,7 +156,8 @@ func (h *Handler) handleAssetPrewarmResult(workerID string, event *pb.PrefetchLi
 			metadata, _ := json.Marshal(map[string]interface{}{
 				"format": event.GetMediaFormat(), "codec": event.GetMediaCodec(), "audio_codec": event.GetMediaAudioCodec(),
 				"audio_sample_rate_hz": event.GetMediaAudioSampleRateHz(), "audio_channels": event.GetMediaAudioChannels(),
-				"duration_us": event.GetMediaDurationUs(), "width": event.GetMediaWidth(), "height": event.GetMediaHeight(),
+				"audio_track_count": event.GetMediaAudioTrackCount(),
+				"duration_us":       event.GetMediaDurationUs(), "width": event.GetMediaWidth(), "height": event.GetMediaHeight(),
 				"has_audio": event.GetMediaHasAudio(), "has_video": event.GetMediaHasVideo(),
 			})
 			if err := h.dbStore.RecordWorkerAssetMediaEvidence(context.Background(), store.WorkerAssetMediaEvidence{
@@ -162,6 +165,7 @@ func (h *Handler) handleAssetPrewarmResult(workerID string, event *pb.PrefetchLi
 				AssetRevision: event.GetAssetRevision(), Kind: event.GetAssetKind(), DurationUS: event.GetMediaDurationUs(),
 				MetadataJSON: string(metadata), Format: event.GetMediaFormat(), Codec: event.GetMediaCodec(), AudioCodec: event.GetMediaAudioCodec(),
 				Width: int(event.GetMediaWidth()), Height: int(event.GetMediaHeight()), HasAudio: event.GetMediaHasAudio(),
+				AudioSampleRateHz: int(event.GetMediaAudioSampleRateHz()), AudioChannels: int(event.GetMediaAudioChannels()), AudioTrackCount: int(event.GetMediaAudioTrackCount()),
 				HasVideo: event.GetMediaHasVideo(), MetadataVerified: event.GetMediaMetadataVerified(), ProbeStatus: event.GetMediaVerificationStatus(),
 			}); err != nil {
 				logGRPCf(context.Background(), logging.LevelError, logging.CodeGRPCPrefetchFailed, "[PREWARM] media evidence rejected request=%s worker=%s asset=%s: %v", event.GetRequestId(), workerID, event.GetAssetId(), err)

@@ -140,4 +140,6 @@ message PrefetchLifecycleEvent {
   // as proof of audio compatibility.
   int32 media_audio_sample_rate_hz = 37;
   int32 media_audio_channels = 38;
+  // Number of audio streams observed by the probe. Zero means unknown.
+  int32 media_audio_track_count = 39;
 }

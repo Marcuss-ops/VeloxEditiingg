@@ -390,7 +390,11 @@ func verifyRecoveryRequiredAssetManifest(ctx context.Context, conn *sql.Conn, jo
 	}
 	for _, asset := range plan.Assets {
 		if !strings.EqualFold(strings.TrimSpace(asset.Kind), "video") {
-			if !recoveryNonVideoAssetVerified(ctx, conn, asset.AssetID, asset.SHA256, asset.SizeBytes, asset.Kind) {
+			rate, channels := 0, 0
+			if strings.EqualFold(asset.AssetID, plan.FinalAudio.AssetID) {
+				rate, channels = plan.FinalAudio.SampleRateHz, plan.FinalAudio.Channels
+			}
+			if !recoveryNonVideoAssetVerified(ctx, conn, asset.AssetID, asset.SHA256, asset.SizeBytes, asset.Kind, rate, channels) {
 				return 0, ErrAdminAssemblyRecoveryNotEligible
 			}
 			continue
@@ -432,7 +436,7 @@ func verifyRecoveryRequiredAssetManifest(ctx context.Context, conn *sql.Conn, jo
 			return 0, ErrAdminAssemblyRecoveryNotEligible
 		}
 	}
-	if !recoveryNonVideoAssetVerified(ctx, conn, plan.FinalAudio.AssetID, plan.FinalAudio.SHA256, plan.FinalAudio.SizeBytes, "final_audio") {
+	if !recoveryNonVideoAssetVerified(ctx, conn, plan.FinalAudio.AssetID, plan.FinalAudio.SHA256, plan.FinalAudio.SizeBytes, "final_audio", plan.FinalAudio.SampleRateHz, plan.FinalAudio.Channels) {
 		return 0, ErrAdminAssemblyRecoveryNotEligible
 	}
 	return len(expected), nil
@@ -576,22 +580,24 @@ func reconcileJobAssetRefsFromManifest(ctx context.Context, conn *sql.Conn, jobI
 	return nil
 }
 
-func recoveryNonVideoAssetVerified(ctx context.Context, conn *sql.Conn, assetID, sha string, size int64, kind string) bool {
+func recoveryNonVideoAssetVerified(ctx context.Context, conn *sql.Conn, assetID, sha string, size int64, kind string, requiredRate, requiredChannels int) bool {
 	var ready int
 	if strings.EqualFold(kind, "final_audio") || strings.EqualFold(kind, "audio") {
 		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM assets a JOIN asset_media_metadata m ON m.asset_id=a.asset_id
 			WHERE a.asset_id=? AND a.sha256=? AND a.size_bytes=? AND a.status='READY' AND COALESCE(a.verified_at,'')<>''
-			AND COALESCE(m.metadata_verified_at,'')<>'' AND m.duration_ms>0 AND m.audio_codec<>'' AND m.audio_sample_rate>0 AND m.audio_channels>0`,
-			assetID, strings.ToLower(sha), size).Scan(&ready); err == nil && ready == 1 {
+			AND COALESCE(m.metadata_verified_at,'')<>'' AND m.duration_ms>0 AND m.audio_codec<>'' AND m.audio_sample_rate>0 AND m.audio_channels>0
+			AND (?<=0 OR m.audio_sample_rate=?) AND (?<=0 OR m.audio_channels=?)`,
+			assetID, strings.ToLower(sha), size, requiredRate, requiredRate, requiredChannels, requiredChannels).Scan(&ready); err == nil && ready == 1 {
 			return true
 		}
 		var storedSHA, storedKind, status string
 		var storedSize, duration int64
 		var metadataVerified int
-		err := conn.QueryRowContext(ctx, `SELECT sha256,size_bytes,kind,duration_us,media_metadata_verified,verification_status
+		var sampleRate, channels, audioTracks int
+		err := conn.QueryRowContext(ctx, `SELECT sha256,size_bytes,kind,duration_us,media_metadata_verified,verification_status,audio_sample_rate_hz,audio_channels,audio_track_count
 			FROM asset_identity_catalog WHERE asset_id=? AND julianday(verified_at)>=julianday(?)`, assetID,
-			time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339Nano)).Scan(&storedSHA, &storedSize, &storedKind, &duration, &metadataVerified, &status)
-		return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, "audio") && duration > 0 && metadataVerified == 1 && status == "MEDIA_VERIFIED"
+			time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339Nano)).Scan(&storedSHA, &storedSize, &storedKind, &duration, &metadataVerified, &status, &sampleRate, &channels, &audioTracks)
+		return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, "audio") && duration > 0 && metadataVerified == 1 && status == "MEDIA_VERIFIED" && sampleRate > 0 && channels > 0 && (requiredRate <= 0 || sampleRate == requiredRate) && (requiredChannels <= 0 || channels == requiredChannels) && audioTracks == 1
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM assets WHERE asset_id=? AND sha256=? AND size_bytes=? AND status='READY' AND COALESCE(verified_at,'')<>''`, assetID, strings.ToLower(sha), size).Scan(&ready); err == nil && ready == 1 {
 		return true
@@ -599,9 +605,13 @@ func recoveryNonVideoAssetVerified(ctx context.Context, conn *sql.Conn, assetID,
 	var storedSHA, storedKind, status string
 	var storedSize int64
 	var metadataVerified int
-	err := conn.QueryRowContext(ctx, `SELECT sha256,size_bytes,kind,media_metadata_verified,verification_status
+	var sampleRate, channels, audioTracks int
+	err := conn.QueryRowContext(ctx, `SELECT sha256,size_bytes,kind,media_metadata_verified,verification_status,audio_sample_rate_hz,audio_channels,audio_track_count
 		FROM asset_identity_catalog WHERE asset_id=? AND julianday(verified_at)>=julianday(?)`, assetID,
-		time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339Nano)).Scan(&storedSHA, &storedSize, &storedKind, &metadataVerified, &status)
+		time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339Nano)).Scan(&storedSHA, &storedSize, &storedKind, &metadataVerified, &status, &sampleRate, &channels, &audioTracks)
+	if strings.EqualFold(kind, "audio") || strings.EqualFold(kind, "final_audio") {
+		return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, "audio") && metadataVerified == 1 && status == "MEDIA_VERIFIED" && sampleRate > 0 && channels > 0 && (requiredRate <= 0 || sampleRate == requiredRate) && (requiredChannels <= 0 || channels == requiredChannels) && audioTracks == 1
+	}
 	return err == nil && strings.EqualFold(storedSHA, sha) && storedSize == size && strings.EqualFold(storedKind, kind) && metadataVerified == 1 && status == "MEDIA_VERIFIED"
 }
 

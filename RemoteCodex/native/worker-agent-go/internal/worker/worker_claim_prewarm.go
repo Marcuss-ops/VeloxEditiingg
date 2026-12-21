@@ -346,6 +346,7 @@ func (w *Worker) sendAssetPrewarmResult(ctx context.Context, requestID string, i
 		event.MediaAudioCodec = asset.AudioCodec
 		event.MediaAudioSampleRateHz = int32(asset.AudioSampleRateHz)
 		event.MediaAudioChannels = int32(asset.AudioChannels)
+		event.MediaAudioTrackCount = int32(asset.AudioTrackCount)
 		event.MediaDurationUs = int64(asset.DurationSec * 1_000_000)
 		event.MediaWidth = int32(asset.Width)
 		event.MediaHeight = int32(asset.Height)
