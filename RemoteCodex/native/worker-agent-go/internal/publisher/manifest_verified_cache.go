@@ -327,20 +327,22 @@ func probeLevelName(mode ProbeMode) string {
 }
 
 // ManifestMediaVerified applies admission rules for one known media role.
+// Timed media (audio and video) additionally requires a positive duration,
+// while a still image has no duration and is validated by its dimensions.
 func ManifestMediaVerified(kind string, m *OutputManifest) bool {
-	if m == nil || !m.FfprobeOK || strings.TrimSpace(m.Format) == "" || m.DurationSec <= 0 {
+	if m == nil || !m.FfprobeOK || strings.TrimSpace(m.Format) == "" {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "audio":
-		return m.HasAudioStream && strings.TrimSpace(m.AudioCodec) != "" && m.AudioSampleRateHz > 0 && m.AudioChannels > 0
+		return m.DurationSec > 0 && m.HasAudioStream && strings.TrimSpace(m.AudioCodec) != "" && m.AudioSampleRateHz > 0 && m.AudioChannels > 0
 	case "video", "video_with_audio":
-		return m.HasVideoStream && strings.TrimSpace(m.Codec) != "" && m.Width > 0 && m.Height > 0
+		return m.DurationSec > 0 && m.HasVideoStream && strings.TrimSpace(m.Codec) != "" && m.Width > 0 && m.Height > 0
 	case "video_mute":
-		return m.HasVideoStream && !m.HasAudioStream && strings.TrimSpace(m.Codec) != "" && m.Width > 0 && m.Height > 0
+		return m.DurationSec > 0 && m.HasVideoStream && !m.HasAudioStream && strings.TrimSpace(m.Codec) != "" && m.Width > 0 && m.Height > 0
 	case "image":
 		return m.HasVideoStream && m.Width > 0 && m.Height > 0
 	default:
-		return m.HasVideoStream && strings.TrimSpace(m.Codec) != "" && m.Width > 0 && m.Height > 0 || m.HasAudioStream && strings.TrimSpace(m.AudioCodec) != "" && m.AudioSampleRateHz > 0 && m.AudioChannels > 0
+		return false
 	}
 }
