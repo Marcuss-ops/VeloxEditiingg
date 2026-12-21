@@ -105,6 +105,115 @@ func TestRecordWorkerAssetMediaEvidenceRequiresKindSpecificFacts(t *testing.T) {
 	}
 }
 
+func TestRecordWorkerAssetMediaEvidenceRejectedProbeCannotBePromoted(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir() + "/worker-media-rejected.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := WorkerAssetMediaEvidence{
+		AssetID: "rejected-video", WorkerID: "worker-57", SHA256: strings.Repeat("d", 64), SizeBytes: 8192,
+		Kind: "video", DurationUS: 5_000_000, Format: "mov,mp4,m4a", Codec: "h264", Width: 1920, Height: 1080,
+		HasVideo: true, MetadataVerified: true, ProbeStatus: "REJECTED",
+	}
+	if err := s.RecordWorkerAssetMediaEvidence(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.LookupAssetIdentity(context.Background(), e.AssetID)
+	if err != nil || !found {
+		t.Fatalf("identity found=%v err=%v", found, err)
+	}
+	if got.VerificationStatus != "MEDIA_REJECTED" || got.MediaMetadataVerified {
+		t.Fatalf("rejected probe was promoted: %+v", got)
+	}
+}
+
+func verifiedVideoEvidence(assetID, sha string) WorkerAssetMediaEvidence {
+	return WorkerAssetMediaEvidence{
+		AssetID: assetID, WorkerID: "worker-57", SHA256: sha, SizeBytes: 8192,
+		Kind: "video", DurationUS: 5_000_000, Format: "mov,mp4,m4a", Codec: "h264", Width: 1920, Height: 1080,
+		HasVideo: true, MetadataVerified: true,
+	}
+}
+
+// SG-42: a late IDENTITY_ONLY event (stale probe of a superseded binding)
+// must not overwrite the current MEDIA_VERIFIED projection.
+func TestRecordWorkerAssetMediaEvidenceLateEventCannotDowngradeVerified(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir() + "/worker-media-late.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	shaV2 := strings.Repeat("2", 64)
+	if err := s.RecordWorkerAssetMediaEvidence(context.Background(), verifiedVideoEvidence("asset-a", shaV2)); err != nil {
+		t.Fatal(err)
+	}
+	late := WorkerAssetMediaEvidence{
+		AssetID: "asset-a", WorkerID: "worker-57", SHA256: strings.Repeat("1", 64), SizeBytes: 4096,
+		Kind: "video",
+	}
+	if err := s.RecordWorkerAssetMediaEvidence(context.Background(), late); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.LookupAssetIdentity(context.Background(), "asset-a")
+	if err != nil || !found {
+		t.Fatalf("identity found=%v err=%v", found, err)
+	}
+	if got.VerificationStatus != "MEDIA_VERIFIED" || !got.MediaMetadataVerified || got.SHA256 != shaV2 {
+		t.Fatalf("late event downgraded verified projection: %+v", got)
+	}
+	// Same content, incomplete answer: still no declassification.
+	incomplete := verifiedVideoEvidence("asset-a", shaV2)
+	incomplete.MetadataVerified = false
+	if err := s.RecordWorkerAssetMediaEvidence(context.Background(), incomplete); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = s.LookupAssetIdentity(context.Background(), "asset-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.VerificationStatus != "MEDIA_VERIFIED" || got.SHA256 != shaV2 {
+		t.Fatalf("incomplete same-content event downgraded verified projection: %+v", got)
+	}
+}
+
+// SG-42: an explicit REJECTED probe blocks reuse (downgrades verified),
+// while a genuinely verified new binding replaces the old projection.
+func TestRecordWorkerAssetMediaEvidenceExplicitRejectionAndRecertification(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir() + "/worker-media-recertify.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	shaV1 := strings.Repeat("3", 64)
+	if err := s.RecordWorkerAssetMediaEvidence(context.Background(), verifiedVideoEvidence("asset-b", shaV1)); err != nil {
+		t.Fatal(err)
+	}
+	rejected := verifiedVideoEvidence("asset-b", shaV1)
+	rejected.ProbeStatus = "REJECTED"
+	if err := s.RecordWorkerAssetMediaEvidence(context.Background(), rejected); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.LookupAssetIdentity(context.Background(), "asset-b")
+	if err != nil || !found {
+		t.Fatalf("identity found=%v err=%v", found, err)
+	}
+	if got.VerificationStatus != "MEDIA_REJECTED" || got.MediaMetadataVerified {
+		t.Fatalf("explicit rejection did not block reuse: %+v", got)
+	}
+	shaV2 := strings.Repeat("4", 64)
+	if err := s.RecordWorkerAssetMediaEvidence(context.Background(), verifiedVideoEvidence("asset-b", shaV2)); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = s.LookupAssetIdentity(context.Background(), "asset-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.VerificationStatus != "MEDIA_VERIFIED" || got.SHA256 != shaV2 {
+		t.Fatalf("verified new binding did not replace projection: %+v", got)
+	}
+}
+
 func TestAssetSourceLookupUsesWindowSpecificCertificate(t *testing.T) {
 	s, err := NewSQLiteStore(t.TempDir() + "/source-evidence.db")
 	if err != nil {

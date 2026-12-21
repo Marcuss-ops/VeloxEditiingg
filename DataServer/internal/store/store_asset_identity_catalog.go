@@ -82,15 +82,22 @@ func (s *SQLiteStore) RecordWorkerAssetMediaEvidence(ctx context.Context, e Work
 	default:
 		verified = false
 	}
+	rejected := strings.EqualFold(strings.TrimSpace(e.ProbeStatus), "REJECTED")
 	status := "IDENTITY_ONLY"
-	if strings.EqualFold(strings.TrimSpace(e.ProbeStatus), "REJECTED") || e.MetadataVerified && !verified {
+	if rejected || e.MetadataVerified && !verified {
 		status = "MEDIA_REJECTED"
-	}
-	if verified {
+		verified = false
+	} else if verified {
 		status = "MEDIA_VERIFIED"
 	}
+	// SG-42: a late IDENTITY_ONLY event (no probe facts: a stale or
+	// incomplete answer) must never declassify the current MEDIA_VERIFIED
+	// projection nor renew its freshness timestamp. Events whose probe
+	// actually ran still replace it: MEDIA_VERIFIED recertifies (also across
+	// a genuine source change) and MEDIA_REJECTED — explicit rejection or
+	// kind facts contradicting the verified flag — blocks reuse fail-closed.
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO asset_identity_catalog(asset_id,sha256,size_bytes,verified_at,worker_id,asset_revision,kind,duration_us,media_metadata_json,media_metadata_verified,verification_status)
-VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET sha256=excluded.sha256,size_bytes=excluded.size_bytes,verified_at=excluded.verified_at,worker_id=excluded.worker_id,asset_revision=excluded.asset_revision,kind=excluded.kind,duration_us=excluded.duration_us,media_metadata_json=excluded.media_metadata_json,media_metadata_verified=excluded.media_metadata_verified,verification_status=excluded.verification_status`,
+VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET sha256=excluded.sha256,size_bytes=excluded.size_bytes,verified_at=excluded.verified_at,worker_id=excluded.worker_id,asset_revision=excluded.asset_revision,kind=excluded.kind,duration_us=excluded.duration_us,media_metadata_json=excluded.media_metadata_json,media_metadata_verified=excluded.media_metadata_verified,verification_status=excluded.verification_status WHERE asset_identity_catalog.verification_status <> 'MEDIA_VERIFIED' OR excluded.verification_status <> 'IDENTITY_ONLY'`,
 		e.AssetID, e.SHA256, e.SizeBytes, time.Now().UTC().Format(time.RFC3339Nano), e.WorkerID, e.AssetRevision, e.Kind, e.DurationUS, e.MetadataJSON, boolToSQLite(verified), status); err != nil {
 		return fmt.Errorf("asset identity catalog: record verified media %q: %w", e.AssetID, err)
 	}
