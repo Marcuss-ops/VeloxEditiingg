@@ -148,6 +148,9 @@ func (s *SQLiteStore) IngestAssetDownloadProgress(ctx context.Context, p AssetDo
 	if _, err := tx.ExecContext(ctx, `DELETE FROM job_asset_refs WHERE worker_id=? AND asset_key=?`, p.WorkerID, p.AssetKey); err != nil {
 		return fmt.Errorf("asset download progress: replace refs: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM job_required_asset_transfers WHERE worker_id=? AND asset_key=?`, p.WorkerID, p.AssetKey); err != nil {
+		return fmt.Errorf("asset download progress: replace logical asset refs: %w", err)
+	}
 	for _, ref := range jobRefs {
 		refScenes, err := json.Marshal(uniqueNonEmptyStrings(ref.SceneIDs))
 		if err != nil {
@@ -166,6 +169,18 @@ func (s *SQLiteStore) IngestAssetDownloadProgress(ctx context.Context, p AssetDo
 			string(refScenes), ref.TaskID, now,
 		); err != nil {
 			return fmt.Errorf("asset download progress: upsert job ref %s: %w", ref.JobID, err)
+		}
+		if p.SHA256 != "" {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO job_required_asset_transfers
+				(job_id,asset_id,worker_id,asset_key,transfer_id,matched_sha256,created_at)
+				SELECT r.job_id,r.asset_id,?,?,?,LOWER(r.sha256),?
+				  FROM job_required_assets r
+				 WHERE r.job_id=? AND LOWER(r.sha256)=LOWER(?)
+				ON CONFLICT(job_id,asset_id,worker_id,asset_key) DO UPDATE SET
+					transfer_id=excluded.transfer_id,matched_sha256=excluded.matched_sha256,created_at=excluded.created_at`,
+				p.WorkerID, p.AssetKey, p.TransferID, now, ref.JobID, p.SHA256); err != nil {
+				return fmt.Errorf("asset download progress: upsert logical asset refs for job %s: %w", ref.JobID, err)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

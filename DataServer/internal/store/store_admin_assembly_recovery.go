@@ -562,6 +562,17 @@ func reconcileJobAssetRefsFromManifest(ctx context.Context, conn *sql.Conn, jobI
 	if err != nil {
 		return wrapDBInfrastructure("admin assembly recovery transfer reference reconciliation", err)
 	}
+	_, err = conn.ExecContext(ctx, `INSERT INTO job_required_asset_transfers
+		(job_id,asset_id,worker_id,asset_key,transfer_id,matched_sha256,created_at)
+		SELECT r.job_id,r.asset_id,d.worker_id,d.asset_key,d.transfer_id,LOWER(r.sha256),?
+		  FROM job_required_assets r
+		  JOIN worker_asset_downloads d ON LOWER(d.sha256)=LOWER(r.sha256)
+		 WHERE r.job_id=? AND d.hash_verified=1 AND d.state IN ('READY','CACHE_HIT')
+		ON CONFLICT(job_id,asset_id,worker_id,asset_key) DO UPDATE SET
+			transfer_id=excluded.transfer_id,matched_sha256=excluded.matched_sha256,created_at=excluded.created_at`, now, jobID)
+	if err != nil {
+		return wrapDBInfrastructure("admin assembly recovery logical asset reference reconciliation", err)
+	}
 	return nil
 }
 

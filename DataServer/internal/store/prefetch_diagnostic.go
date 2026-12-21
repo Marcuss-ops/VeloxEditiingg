@@ -163,16 +163,18 @@ func (s *SQLiteStore) ListPrefetchDownloadRecords(ctx context.Context, jobID str
 		return nil, fmt.Errorf("store: prefetch diagnostic database is unavailable")
 	}
 	rows, err := s.DB().QueryContext(ctx, `
-		SELECT d.asset_id, c.asset_id AS source_asset_id,
+		SELECT COALESCE(logical.asset_id, d.asset_id), c.asset_id AS source_asset_id,
 		       d.state, d.attempt, d.bytes_downloaded, d.bytes_total,
 		       d.error_code, d.error_detail, d.worker_id, d.updated_at,
 		       d.http_status, d.content_range
-		  FROM job_asset_refs r
+		  FROM job_asset_refs refs
 		  JOIN worker_asset_downloads d
-		    ON d.worker_id = r.worker_id AND d.asset_key = r.asset_key
+		    ON d.worker_id = refs.worker_id AND d.asset_key = refs.asset_key
+		  LEFT JOIN job_required_asset_transfers logical
+		    ON logical.job_id = refs.job_id AND logical.worker_id = refs.worker_id AND logical.asset_key = refs.asset_key
 		  LEFT JOIN asset_identity_catalog c
 		    ON c.sha256 = d.asset_id
-		 WHERE r.job_id = ?
+		 WHERE refs.job_id = ?
 		 ORDER BY d.updated_at DESC`, jobID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list prefetch download records: %w", err)
