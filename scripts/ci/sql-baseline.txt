@@ -22,7 +22,7 @@
 3 DataServer/internal/forwardingstore/forwardingstore_atomic.go
 4 DataServer/internal/forwardingstore/forwardingstore_lease.go
 4 DataServer/internal/forwardingstore/forwardingstore_metrics.go
-9 DataServer/internal/forwardingstore/forwardingstore_query.go
+10 DataServer/internal/forwardingstore/forwardingstore_query.go
 2 DataServer/internal/forwardingstore/forwardingstore_sync.go
 18 DataServer/internal/forwardingstore/forwardingstore_transitions.go
 2 DataServer/internal/forwardingstore/forwardingstore_write.go
