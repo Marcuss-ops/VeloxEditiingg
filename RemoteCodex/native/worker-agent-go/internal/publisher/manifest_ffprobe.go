@@ -16,6 +16,16 @@ var (
 	ErrProbeKilled  = errors.New("ffprobe killed")
 )
 
+// ProbeMode selects whether ffprobe only reads stream/container metadata or
+// scans packets to count every video frame. Metadata mode is suitable for
+// prefetch admission; exact mode is required for final artifact validation.
+type ProbeMode uint8
+
+const (
+	ProbeMetadata ProbeMode = iota
+	ProbeExact
+)
+
 // Full-duration output validation uses -count_frames. A valid long-form
 // delivery can need substantially more than 30 seconds to walk every frame,
 // especially on the production worker's CPU quota. Keep a generous bounded
@@ -95,10 +105,21 @@ type ffprobeFormat struct {
 // Returns an error when ffprobe is missing, non-zero-exits, or emits invalid
 // JSON. Callers decide whether missing media streams are a quality failure.
 func ProbeMediaDetails(ctx context.Context, path string) (MediaProbe, error) {
-	return probeMediaDetailsWithTimeout(ctx, path, mediaProbeTimeout)
+	return ProbeMediaDetailsWithMode(ctx, path, ProbeExact)
+}
+
+// ProbeMediaDetailsWithMode probes stream metadata and optionally counts all
+// video frames. The default ProbeMediaDetails API remains exact for existing
+// callers that certify final output.
+func ProbeMediaDetailsWithMode(ctx context.Context, path string, mode ProbeMode) (MediaProbe, error) {
+	return probeMediaDetailsWithModeTimeout(ctx, path, mode, mediaProbeTimeout)
 }
 
 func probeMediaDetailsWithTimeout(ctx context.Context, path string, timeout time.Duration) (MediaProbe, error) {
+	return probeMediaDetailsWithModeTimeout(ctx, path, ProbeExact, timeout)
+}
+
+func probeMediaDetailsWithModeTimeout(ctx context.Context, path string, mode ProbeMode, timeout time.Duration) (MediaProbe, error) {
 	if _, lookErr := exec.LookPath("ffprobe"); lookErr != nil {
 		return MediaProbe{}, fmt.Errorf("ffprobe missing on PATH")
 	}
@@ -112,9 +133,11 @@ func probeMediaDetailsWithTimeout(ctx context.Context, path string, timeout time
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
-		"-count_frames",
-		path,
 	}
+	if mode == ProbeExact {
+		args = append(args, "-count_frames")
+	}
+	args = append(args, path)
 	cmd := exec.CommandContext(probeCtx, "ffprobe", args...)
 	out, runErr := cmd.Output()
 	if runErr != nil {

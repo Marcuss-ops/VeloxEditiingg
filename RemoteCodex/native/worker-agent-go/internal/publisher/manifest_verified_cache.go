@@ -15,6 +15,7 @@ import (
 
 type verifiedManifestCacheEntry struct {
 	SchemaVersion int    `json:"schema_version"`
+	ProbeLevel    string `json:"probe_level"`
 	SHA256Hex     string `json:"sha256"`
 	SizeBytes     int64  `json:"size_bytes"`
 	ModTimeNS     int64  `json:"mod_time_ns"`
@@ -33,7 +34,8 @@ type verifiedManifestCacheEntry struct {
 	FfprobeValid    bool    `json:"ffprobe_valid"`
 }
 
-const verifiedManifestCacheSchema = 1
+const verifiedManifestCacheSchema = 2
+const verifiedManifestProbeLevel = "metadata"
 
 // ComputeVerifiedLocalManifest builds media metadata for a file whose content
 // identity has already been verified at the canonical asset-cache promotion
@@ -103,7 +105,7 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 	m.Timings.MetadataMS = time.Since(metadataStarted).Milliseconds()
 
 	probeStarted := time.Now()
-	probe, probeErr := ProbeMediaDetails(ctx, path)
+	probe, probeErr := ProbeMediaDetailsWithMode(ctx, path, ProbeMetadata)
 	m.Timings.FfprobeMS = time.Since(probeStarted).Milliseconds()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -164,7 +166,7 @@ func loadVerifiedManifestSidecar(path, sha string, st os.FileInfo) (verifiedMani
 	if err := json.Unmarshal(data, &entry); err != nil {
 		return verifiedManifestCacheEntry{}, false
 	}
-	if !entry.FfprobeOK || entry.SchemaVersion != verifiedManifestCacheSchema ||
+	if !entry.FfprobeOK || entry.SchemaVersion != verifiedManifestCacheSchema || entry.ProbeLevel != verifiedManifestProbeLevel ||
 		entry.SHA256Hex != sha || entry.SizeBytes != st.Size() || entry.ModTimeNS != st.ModTime().UnixNano() {
 		return verifiedManifestCacheEntry{}, false
 	}
@@ -207,6 +209,7 @@ func persistVerifiedManifestSidecar(path string, entry verifiedManifestCacheEntr
 func entryFromOutputManifest(m *OutputManifest, modTimeNS int64) verifiedManifestCacheEntry {
 	return verifiedManifestCacheEntry{
 		SchemaVersion:   verifiedManifestCacheSchema,
+		ProbeLevel:      verifiedManifestProbeLevel,
 		SHA256Hex:       m.SHA256Hex,
 		SizeBytes:       m.SizeBytes,
 		ModTimeNS:       modTimeNS,
