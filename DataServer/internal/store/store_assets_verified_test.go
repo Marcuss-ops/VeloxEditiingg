@@ -79,6 +79,7 @@ func TestRecordWorkerAssetMediaEvidenceRequiresKindSpecificFacts(t *testing.T) {
 	evidence := WorkerAssetMediaEvidence{
 		AssetID: "worker-audio", WorkerID: "worker-57", SHA256: strings.Repeat("b", 64), SizeBytes: 4096,
 		Kind: "audio", DurationUS: 3_000_000, Format: "mov,mp4,m4a", AudioCodec: "aac", HasAudio: true,
+		AudioSampleRateHz: 48000, AudioChannels: 2, AudioTrackCount: 1,
 		MetadataVerified: true, MetadataJSON: `{"audio_codec":"aac","duration_us":3000000}`,
 	}
 	if err := s.RecordWorkerAssetMediaEvidence(ctx, evidence); err != nil {
@@ -88,7 +89,7 @@ func TestRecordWorkerAssetMediaEvidenceRequiresKindSpecificFacts(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("identity found=%v err=%v", found, err)
 	}
-	if !identity.MediaMetadataVerified || identity.VerificationStatus != "MEDIA_VERIFIED" || identity.DurationUS != evidence.DurationUS || identity.AssetRevision != evidence.SHA256 {
+	if !identity.MediaMetadataVerified || identity.VerificationStatus != "MEDIA_VERIFIED" || identity.DurationUS != evidence.DurationUS || identity.AssetRevision != evidence.SHA256 || identity.AudioSampleRateHz != 48000 || identity.AudioChannels != 2 || identity.AudioTrackCount != 1 {
 		t.Fatalf("persisted evidence = %+v", identity)
 	}
 	evidence.HasAudio = false
@@ -102,6 +103,23 @@ func TestRecordWorkerAssetMediaEvidenceRequiresKindSpecificFacts(t *testing.T) {
 	}
 	if identity.MediaMetadataVerified || identity.VerificationStatus != "MEDIA_REJECTED" || identity.SHA256 != evidence.SHA256 {
 		t.Fatalf("replacement retained stale media evidence: %+v", identity)
+	}
+
+	// An audio asset whose sample rate/channel/track facts are unknown can never
+	// be promoted to MEDIA_VERIFIED: zero means unknown, not 48 kHz stereo.
+	withoutAudioFacts := evidence
+	withoutAudioFacts.SHA256 = strings.Repeat("e", 64)
+	withoutAudioFacts.HasAudio = true
+	withoutAudioFacts.AudioSampleRateHz, withoutAudioFacts.AudioChannels, withoutAudioFacts.AudioTrackCount = 0, 0, 0
+	if err := s.RecordWorkerAssetMediaEvidence(ctx, withoutAudioFacts); err != nil {
+		t.Fatal(err)
+	}
+	identity, found, err = s.LookupAssetIdentity(ctx, withoutAudioFacts.AssetID)
+	if err != nil || !found {
+		t.Fatalf("identity after missing-facts write found=%v err=%v", found, err)
+	}
+	if identity.MediaMetadataVerified || identity.VerificationStatus != "IDENTITY_ONLY" || identity.AudioSampleRateHz != 0 || identity.AudioChannels != 0 || identity.AudioTrackCount != 0 {
+		t.Fatalf("audio evidence without measured facts = %+v", identity)
 	}
 }
 

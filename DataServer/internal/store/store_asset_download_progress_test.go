@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestIngestAssetDownloadProgressUpsertsLatestAndReplacesJobRefs(t *testing.T) {
+func TestIngestAssetDownloadProgressUpsertsLatestAndRetainsSharedJobRefs(t *testing.T) {
 	s, err := NewSQLiteStore(t.TempDir() + "/asset-progress.db")
 	if err != nil {
 		t.Fatal(err)
@@ -28,14 +28,16 @@ func TestIngestAssetDownloadProgressUpsertsLatestAndReplacesJobRefs(t *testing.T
 		t.Fatal(err)
 	}
 	// Replay the same physical transfer at READY, now referenced only by
-	// job-b. The latest row must update and job-a must disappear atomically.
+	// job-b. The latest transfer row must update, while job-a keeps its
+	// association: a progress message lists the refs the reporting task knows
+	// about, and absence is not a deletion signal for a shared transfer.
 	base.State = "READY"
 	base.BytesDownloaded = 1000
 	base.BytesPerSecond = 0
 	base.ETASeconds = 0
 	base.SharedWaiters = 0
 	base.JobIDs = []string{"job-b", "job-b"}
-	base.JobRefs = []AssetDownloadJobRef{{JobID: "job-b", TaskID: "task-b", SceneIDs: []string{"scene-b"}}}
+	base.JobRefs = []AssetDownloadJobRef{{JobID: "job-b", TaskID: "task-b", SceneIDs: []string{"scene-b", "scene-b2"}}}
 	base.CheckpointSequence = 2
 	base.CompletedAt = now.Add(time.Second)
 	base.ReceivedAt = now.Add(time.Second)
@@ -54,15 +56,46 @@ func TestIngestAssetDownloadProgressUpsertsLatestAndReplacesJobRefs(t *testing.T
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM job_asset_refs WHERE worker_id=? AND asset_key=?`, base.WorkerID, base.AssetKey).Scan(&refs); err != nil {
 		t.Fatal(err)
 	}
-	if refs != 1 {
-		t.Fatalf("job refs=%d, want 1 after replacement/deduplication", refs)
+	if refs != 2 {
+		t.Fatalf("job refs=%d, want 2: the shared transfer keeps both job associations", refs)
 	}
-	var jobID string
-	if err := s.db.QueryRow(`SELECT job_id FROM job_asset_refs WHERE worker_id=? AND asset_key=?`, base.WorkerID, base.AssetKey).Scan(&jobID); err != nil {
+	for _, want := range []string{"job-a", "job-b"} {
+		var found int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM job_asset_refs WHERE worker_id=? AND asset_key=? AND job_id=?`, base.WorkerID, base.AssetKey, want).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		if found != 1 {
+			t.Fatalf("job ref for %s=%d, want 1", want, found)
+		}
+	}
+	var scenesJSON string
+	if err := s.db.QueryRow(`SELECT scene_ids_json FROM job_asset_refs WHERE worker_id=? AND asset_key=? AND job_id='job-b'`, base.WorkerID, base.AssetKey).Scan(&scenesJSON); err != nil {
 		t.Fatal(err)
 	}
-	if jobID != "job-b" {
-		t.Fatalf("remaining job ref=%q, want job-b", jobID)
+	if scenesJSON != `["scene-b","scene-b2"]` {
+		t.Fatalf("job-b scenes=%s, want deduplicated latest scenes", scenesJSON)
+	}
+
+	// A stale checkpoint must not touch the transfer row nor any job ref.
+	stale := base
+	stale.State = "FAILED"
+	stale.ErrorCode = "HTTP_503"
+	stale.CheckpointSequence = 1
+	stale.JobRefs = []AssetDownloadJobRef{{JobID: "job-a", TaskID: "task-a", SceneIDs: []string{"stale-scene"}}}
+	if err := s.IngestAssetDownloadProgress(context.Background(), stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT state FROM worker_asset_downloads WHERE worker_id=? AND asset_key=?`, base.WorkerID, base.AssetKey).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "READY" {
+		t.Fatalf("stale checkpoint changed state to %q, want READY", state)
+	}
+	if err := s.db.QueryRow(`SELECT scene_ids_json FROM job_asset_refs WHERE worker_id=? AND asset_key=? AND job_id='job-a'`, base.WorkerID, base.AssetKey).Scan(&scenesJSON); err != nil {
+		t.Fatal(err)
+	}
+	if scenesJSON != `["scene-a"]` {
+		t.Fatalf("stale checkpoint rewrote job-a scenes=%s", scenesJSON)
 	}
 
 	var cacheHit int

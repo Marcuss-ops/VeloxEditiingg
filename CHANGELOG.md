@@ -1,5 +1,15 @@
 ## [Unreleased] - 2026-12-21
 
+## [1.4.92] - 2026-12-21
+
+### Fixed — media verification, audio admission and asset-evidence parity
+
+- Worker media verification again admits still images: the positive-duration requirement now applies only to timed audio/video streams, so image prefetch evidence verifies as before v1.4.91.
+- Verified-probe cache is probe-level aware and coalesces concurrent identical probes. A metadata sidecar hit never satisfies an exact request, an exact entry satisfies both, and a cancelled follower no longer aborts the shared probe.
+- Audio admission distinguishes unverified media (`worker_media_metadata_unverified`) from verified media with unknown sample rate/channels/track count (`worker_audio_facts_missing`); an unknown value is never assumed to be 48 kHz stereo.
+- `/prefetch` download records keep the manifest/logical asset id and expose the physical content id as the source alias, and still list transfers for jobs that predate the required-asset manifest.
+- Store and admission tests now pin verified audio facts, shared-transfer retention (a progress message never deletes another job's references) and job-scoped recovery reconciliation.
+
 ## [1.4.91] - 2026-12-21
 
 ### Added — recover M2M job receipts by idempotency key

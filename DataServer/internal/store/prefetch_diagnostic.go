@@ -245,24 +245,44 @@ func (s *SQLiteStore) ListPrefetchDownloadRecords(ctx context.Context, jobID str
 	if s == nil || s.DB() == nil {
 		return nil, fmt.Errorf("store: prefetch diagnostic database is unavailable")
 	}
+	// The manifest is authoritative for required assets, while the logical
+	// transfer table carries the richest evidence. A job that predates the
+	// manifest-backed association still exposes its transfer through
+	// job_asset_refs, so the fallback join keeps those rows visible.
 	rows, err := s.DB().QueryContext(ctx, `
-		SELECT r.asset_id, c.asset_id,
+		SELECT r.asset_id,
+		       COALESCE(NULLIF(d.asset_id,''), NULLIF(logical.matched_sha256,''), NULLIF(c.asset_id,''), r.sha256),
 		       COALESCE(d.state, CASE WHEN logical.evidence_source='cache_hit' THEN 'CACHE_HIT' ELSE '' END),
 		       COALESCE(d.attempt,0), COALESCE(d.bytes_downloaded,0), COALESCE(d.bytes_total,0),
-		       COALESCE(d.error_code,''), COALESCE(d.error_detail,''), COALESCE(d.worker_id,logical.worker_id,''),
+		       COALESCE(d.error_code,''), COALESCE(d.error_detail,''), COALESCE(d.worker_id,logical.worker_id,refs.worker_id,''),
 		       COALESCE(d.updated_at,logical.verified_at,logical.created_at,''),
 		       COALESCE(d.http_status,0), COALESCE(d.content_range,'')
 		  FROM job_required_assets r
 		  LEFT JOIN job_required_asset_transfers logical
 		    ON logical.job_id=r.job_id AND logical.asset_id=r.asset_id
 		   AND LOWER(logical.matched_sha256)=LOWER(r.sha256)
+		  LEFT JOIN job_asset_refs refs
+		    ON refs.job_id=r.job_id AND refs.asset_id=r.asset_id
 		  LEFT JOIN worker_asset_downloads d
-		    ON d.worker_id=logical.worker_id AND d.asset_key=logical.asset_key
-		   AND (logical.task_id='' OR d.task_id=logical.task_id)
-		   AND d.transfer_generation=logical.transfer_generation
+		    ON d.worker_id=COALESCE(NULLIF(logical.worker_id,''), refs.worker_id)
+		   AND d.asset_key=COALESCE(NULLIF(logical.asset_key,''), refs.asset_key)
+		   AND (NULLIF(logical.task_id,'') IS NULL OR d.task_id=logical.task_id)
+		   AND d.transfer_generation=COALESCE(NULLIF(logical.transfer_generation,0), d.transfer_generation)
 		  LEFT JOIN asset_identity_catalog c ON c.asset_id=r.asset_id
 		 WHERE r.job_id = ?
-	 ORDER BY COALESCE(d.updated_at,logical.verified_at,logical.created_at,'') DESC`, jobID)
+		UNION ALL
+		SELECT refs.asset_id, COALESCE(NULLIF(d.asset_id,''), NULLIF(refs.asset_id,'')),
+		       COALESCE(d.state,''),
+		       COALESCE(d.attempt,0), COALESCE(d.bytes_downloaded,0), COALESCE(d.bytes_total,0),
+		       COALESCE(d.error_code,''), COALESCE(d.error_detail,''), COALESCE(d.worker_id,refs.worker_id,''),
+		       COALESCE(d.updated_at,''), COALESCE(d.http_status,0), COALESCE(d.content_range,'')
+		  FROM job_asset_refs refs
+		  LEFT JOIN worker_asset_downloads d
+		    ON d.worker_id=refs.worker_id AND d.asset_key=refs.asset_key
+		 WHERE refs.job_id = ?
+		   AND NOT EXISTS (SELECT 1 FROM job_required_assets r
+		                    WHERE r.job_id=refs.job_id AND r.asset_id=refs.asset_id)
+	 ORDER BY 10 DESC`, jobID, jobID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list prefetch download records: %w", err)
 	}

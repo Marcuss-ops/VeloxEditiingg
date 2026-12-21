@@ -68,7 +68,80 @@ func TestPrefetchDiagnosticQueriesReturnJobAndAssetAliases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListPrefetchDownloadRecords: %v", err)
 	}
-	if len(rows) != 1 || rows[0].AssetID != contentHash || rows[0].SourceAssetID != "drive-file-1" || rows[0].State != "FAILED" || rows[0].Attempt != 2 || rows[0].HTTPStatus != 503 || rows[0].ContentRange != "bytes 0-127/1024" {
+	// A job without a manifest row still exposes its transfer through the
+	// job_asset_refs fallback: the manifest/logical asset id is the primary
+	// identity and the physical content id is the source alias.
+	if len(rows) != 1 || rows[0].AssetID != "drive-file-1" || rows[0].SourceAssetID != contentHash || rows[0].State != "FAILED" || rows[0].Attempt != 2 || rows[0].HTTPStatus != 503 || rows[0].ContentRange != "bytes 0-127/1024" {
 		t.Fatalf("download records = %+v", rows)
+	}
+}
+
+func TestPrefetchDownloadRecordsPreferManifestLogicalEvidence(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir() + "/prefetch-manifest.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := context.Background()
+
+	const jobID = "job-prefetch-manifest"
+	contentHash := strings.Repeat("d", 64)
+	if _, err := s.DB().Exec(`INSERT INTO jobs (job_id, status, created_at, migrated_at, request_json) VALUES (?, ?, ?, ?, ?)`,
+		jobID, "RUNNING", "2026-12-21T10:00:00Z", "2026-12-21T10:00:00Z", `{"runtime_assets_pending":false}`); err != nil {
+		t.Fatalf("insert job: %v", err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO job_required_assets (job_id, asset_id, sha256, size_bytes, kind, paths_json, manifest_sha256, created_at) VALUES (?, ?, ?, ?, ?, '[]', ?, ?)`,
+		jobID, "scene-01-clip", contentHash, 2048, "video", strings.Repeat("e", 64), "2026-12-21T10:00:00Z"); err != nil {
+		t.Fatalf("insert required asset: %v", err)
+	}
+	// Two logical asset ids can share one physical transfer; only the manifest
+	// row that carries the logical id must appear here, once per logical asset.
+	if _, err := s.DB().Exec(`INSERT INTO job_required_assets (job_id, asset_id, sha256, size_bytes, kind, paths_json, manifest_sha256, created_at) VALUES (?, ?, ?, ?, ?, '[]', ?, ?)`,
+		jobID, "scene-12-clip", contentHash, 2048, "video", strings.Repeat("e", 64), "2026-12-21T10:00:00Z"); err != nil {
+		t.Fatalf("insert second required asset: %v", err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO asset_identity_catalog (asset_id, sha256, size_bytes, verified_at, worker_id, asset_revision, kind, duration_us, media_metadata_json, media_metadata_verified, verification_status) VALUES (?, ?, ?, ?, ?, ?, 'video', 1000000, '{}', 1, 'MEDIA_VERIFIED')`,
+		"scene-01-clip", contentHash, 2048, "2026-12-21T10:00:00Z", "worker-1", contentHash); err != nil {
+		t.Fatalf("insert asset identity: %v", err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO job_required_asset_transfers (job_id, asset_id, worker_id, asset_key, transfer_id, matched_sha256, created_at, evidence_source, verified_at, transfer_generation, job_revision, task_id) VALUES (?, ?, 'worker-1', 'sha256:key', '', ?, ?, 'cache_hit', ?, 0, 0, '')`,
+		jobID, "scene-01-clip", contentHash, "2026-12-21T10:00:00Z", "2026-12-21T10:00:02Z"); err != nil {
+		t.Fatalf("insert logical cache-hit evidence: %v", err)
+	}
+	// A ref for the same logical id must not duplicate the manifest row.
+	if _, err := s.DB().Exec(`INSERT INTO job_asset_refs (job_id, worker_id, asset_key, asset_id, created_at) VALUES (?, 'worker-1', 'sha256:key', ?, ?)`,
+		jobID, "scene-01-clip", "2026-12-21T10:00:00Z"); err != nil {
+		t.Fatalf("insert job asset ref: %v", err)
+	}
+
+	rows, err := s.ListPrefetchDownloadRecords(ctx, jobID)
+	if err != nil {
+		t.Fatalf("ListPrefetchDownloadRecords: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("download records = %+v, want one row per logical manifest asset", rows)
+	}
+	byID := map[string]PrefetchDownloadRecord{}
+	for _, row := range rows {
+		byID[row.AssetID] = row
+	}
+	cacheHit, ok := byID["scene-01-clip"]
+	if !ok || cacheHit.State != "CACHE_HIT" || cacheHit.SourceAssetID != contentHash || cacheHit.UpdatedAt == "" {
+		t.Fatalf("cache-hit logical row = %+v", cacheHit)
+	}
+	shared, ok := byID["scene-12-clip"]
+	if !ok || shared.SourceAssetID != contentHash {
+		t.Fatalf("shared-content logical row = %+v", shared)
+	}
+
+	summary, err := s.PrefetchAssetEvidence(ctx, jobID)
+	if err != nil {
+		t.Fatalf("PrefetchAssetEvidence: %v", err)
+	}
+	if summary.RequiredLogical != 2 || summary.UniqueContent != 1 || summary.VerifiedLogical != 1 || summary.MissingEvidence != 1 {
+		t.Fatalf("evidence summary = %+v", summary)
+	}
+	if len(summary.MissingAssetIDs) != 1 || summary.MissingAssetIDs[0] != "scene-12-clip" {
+		t.Fatalf("missing asset ids = %v", summary.MissingAssetIDs)
 	}
 }

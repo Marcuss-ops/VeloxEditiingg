@@ -110,10 +110,14 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 					}
 					item.State, item.MediaDurationUS = "READY_WORKER", durationUS
 				} else {
-					item.State, item.Issue = "PENDING_VERIFICATION", "worker_audio_facts_missing"
-					if !isAudioAdmissionKind(req.Kind) {
-						item.Issue = "worker_media_metadata_unverified"
+					// Report the precise missing evidence: unverified media facts
+					// first, then the audio-specific gaps (sample rate, channels,
+					// ambiguous track count) once the media itself is verified.
+					issue := "worker_media_metadata_unverified"
+					if isAudioAdmissionKind(req.Kind) && mediaVerified && normalizedAdmissionKind(req.Kind) == normalizedAdmissionKind(mediaKind) && durationUS > 0 {
+						issue = "worker_audio_facts_missing"
 					}
+					item.State, item.Issue = "PENDING_VERIFICATION", issue
 				}
 			} else if verified {
 				item.State = "READY_WORKER"

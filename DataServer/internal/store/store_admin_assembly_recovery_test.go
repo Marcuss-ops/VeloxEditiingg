@@ -56,13 +56,16 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 	if err := db.RecordWorkerAssetMediaEvidence(ctx, WorkerAssetMediaEvidence{
 		AssetID: "audio", WorkerID: "worker-1", SHA256: strings.Repeat("a", 64), SizeBytes: 10,
 		Kind: "audio", DurationUS: 1_000_000, Format: "mov,mp4", AudioCodec: "aac", HasAudio: true,
+		AudioSampleRateHz: 48000, AudioChannels: 2, AudioTrackCount: 1,
 		MetadataVerified: true, ProbeStatus: "VERIFIED",
 	}); err != nil {
 		t.Fatalf("insert worker audio evidence: %v", err)
 	}
 	for i, sha := range []string{strings.Repeat("a", 64), strings.Repeat("b", 64)} {
 		assetKey := "sha256:" + sha
-		if _, err := db.DB().ExecContext(ctx, `INSERT INTO worker_asset_downloads(worker_id,asset_key,asset_id,sha256,state,attempt,received_at,hash_verified) VALUES('worker-1',?,?,?,'CACHE_HIT',1,?,1)`, assetKey, sha, sha, now); err != nil {
+		// Transfer rows are scoped to the job's own task: recovery must never
+		// adopt a download recorded for another job that shares the same SHA.
+		if _, err := db.DB().ExecContext(ctx, `INSERT INTO worker_asset_downloads(worker_id,asset_key,asset_id,sha256,state,attempt,received_at,hash_verified,task_id) VALUES('worker-1',?,?,?,'CACHE_HIT',1,?,1,'task-admin-recovery')`, assetKey, sha, sha, now); err != nil {
 			t.Fatalf("insert verified worker cache row %d: %v", i, err)
 		}
 	}
