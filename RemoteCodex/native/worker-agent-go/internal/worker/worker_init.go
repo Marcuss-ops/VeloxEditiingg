@@ -274,6 +274,22 @@ func New(cfg *config.WorkerConfig, version string, opts ...Option) (*Worker, err
 		ramCache = prefetch.NewRAMCache(cfg.TmpfsDir, cfg.PrefetchRAMBudgetBytes, cfg.PrefetchRAMMaxAssetBytes)
 	}
 	var workerRef *Worker
+	renderLimit := cfg.RenderSlots
+	if renderLimit <= 0 {
+		renderLimit = cfg.MaxActiveJobs
+	}
+	prefetchLimit := cfg.PrefetchSlots
+	if prefetchLimit <= 0 {
+		prefetchLimit = cfg.MaxActiveJobs
+	}
+	publisherLimit := cfg.PublisherConcurrency
+	if publisherLimit <= 0 {
+		publisherLimit = defaultPublisherConcurrency
+	}
+	if cfg.PublisherSlots > 0 && cfg.PublisherSlots < publisherLimit {
+		publisherLimit = cfg.PublisherSlots
+	}
+	phaseLimiters := map[TaskPhase]*phaseLimiter{PhaseRender: newPhaseLimiter(renderLimit), PhasePrefetch: newPhaseLimiter(prefetchLimit), PhasePublisher: newPhaseLimiter(publisherLimit)}
 	w := &Worker{
 		config:           cfg,
 		apiClient:        apiClient,
@@ -326,7 +342,8 @@ func New(cfg *config.WorkerConfig, version string, opts ...Option) (*Worker, err
 		activeTaskLeases:   make(map[string]*ActiveTaskLease),
 		connState:          ConnDisconnected,
 		concurrencyLimiter: concurrency.NewConcurrencyLimiter(detectedConcurrency),
-		publisherPool:      NewPublisherPool(cfg.PublisherConcurrency),
+		publisherPool:      NewPublisherPool(publisherLimit),
+		phaseLimiters:      phaseLimiters,
 		cpuTokens:          NewCPUTokenPool(usableCPUs),
 		// admissionCtrl is wired into the pool after construction via
 		// SetAdmissionController below (same pattern as the scheduler).

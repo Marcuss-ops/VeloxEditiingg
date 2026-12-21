@@ -292,6 +292,7 @@ type Worker struct {
 	activeRender    atomic.Int32
 	activePrefetch  atomic.Int32
 	activePublisher atomic.Int32
+	phaseLimiters   map[TaskPhase]*phaseLimiter
 
 	// Connection state machine
 	connState        ConnectionState

@@ -48,23 +48,52 @@ func (w *Worker) handleConfigurationUpdateMessage(msg controltransport.ControlMe
 		case float64:
 			w.config.MaxActiveJobs = int(v)
 			w.concurrencyLimiter.SetMaxActiveJobs(int(v))
+			if w.config.RenderSlots <= 0 {
+				if limiter := w.phaseLimiterFor(PhaseRender); limiter != nil {
+					limiter.SetMax(int(v))
+				}
+			}
+			if w.config.PrefetchSlots <= 0 {
+				if limiter := w.phaseLimiterFor(PhasePrefetch); limiter != nil {
+					limiter.SetMax(int(v))
+				}
+			}
 			w.logger.Info("[CONFIG] MaxActiveJobs updated to %d", int(v))
 		case int:
 			w.config.MaxActiveJobs = v
 			w.concurrencyLimiter.SetMaxActiveJobs(v)
+			if w.config.RenderSlots <= 0 {
+				if limiter := w.phaseLimiterFor(PhaseRender); limiter != nil {
+					limiter.SetMax(v)
+				}
+			}
+			if w.config.PrefetchSlots <= 0 {
+				if limiter := w.phaseLimiterFor(PhasePrefetch); limiter != nil {
+					limiter.SetMax(v)
+				}
+			}
 			w.logger.Info("[CONFIG] MaxActiveJobs updated to %d", v)
 		}
 	}
 	if v, ok := cfgMap["render_slots"].(float64); ok && v > 0 {
 		w.config.RenderSlots = int(v)
+		if limiter := w.phaseLimiterFor(PhaseRender); limiter != nil {
+			limiter.SetMax(int(v))
+		}
 		w.logger.Info("[CONFIG] RenderSlots updated to %d", int(v))
 	}
 	if v, ok := cfgMap["prefetch_slots"].(float64); ok && v > 0 {
 		w.config.PrefetchSlots = int(v)
+		if limiter := w.phaseLimiterFor(PhasePrefetch); limiter != nil {
+			limiter.SetMax(int(v))
+		}
 		w.logger.Info("[CONFIG] PrefetchSlots updated to %d", int(v))
 	}
 	if v, ok := cfgMap["publisher_slots"].(float64); ok && v > 0 {
 		w.config.PublisherSlots = int(v)
+		if limiter := w.phaseLimiterFor(PhasePublisher); limiter != nil {
+			limiter.SetMax(int(v))
+		}
 		w.logger.Info("[CONFIG] PublisherSlots updated to %d", int(v))
 	}
 	if newLogLevel, ok := cfgMap["log_level"].(string); ok && newLogLevel != "" {

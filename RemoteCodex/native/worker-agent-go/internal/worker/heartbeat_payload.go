@@ -158,6 +158,23 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 	// the previous active_jobs projection indefinitely.
 	extraMap["active_jobs"] = activeJobList
 	extraMap["active_tasks"] = len(activeJobList)
+	for phase, key := range map[TaskPhase]string{
+		PhaseRender: "render_slots", PhasePrefetch: "prefetch_slots", PhasePublisher: "publisher_slots",
+	} {
+		if limiter := w.phaseLimiterFor(phase); limiter != nil {
+			active, max := limiter.Stats()
+			extraMap[key] = max
+			switch phase {
+			case PhaseRender:
+				extraMap["render_slots_active"] = active
+			case PhasePrefetch:
+				extraMap["prefetch_slots_active"] = active
+			case PhasePublisher:
+				extraMap["publisher_slots_active"] = active
+			}
+		}
+	}
+	extraMap["asset_prewarm_concurrency"] = w.assetPrewarmConcurrency()
 	if w.concurrencyLimiter != nil {
 		extraMap["task_slots"] = w.concurrencyLimiter.MaxActiveJobs()
 	}

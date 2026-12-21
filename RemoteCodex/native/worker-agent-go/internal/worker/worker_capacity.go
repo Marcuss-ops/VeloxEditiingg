@@ -111,10 +111,8 @@ func classifyExecutor(executorID string) TaskPhase {
 	}
 }
 
-// capacitySnapshot captures all currently competing admission authorities.
-// It is diagnostic rather than a reservation: values can change immediately
-// after the snapshot is taken, as they can for any non-blocking admission
-// check.
+// capacitySnapshot reports current occupancy and caps. The phase limiter is
+// the reservation authority; these values are only a point-in-time view.
 func (w *Worker) capacitySnapshot(phase TaskPhase) CapacitySnapshot {
 	s := CapacitySnapshot{
 		Phase:           phase,
@@ -139,6 +137,21 @@ func (w *Worker) capacitySnapshot(phase TaskPhase) CapacitySnapshot {
 		stats := w.concurrencyLimiter.Stats()
 		s.LimiterActive = stats.ActiveJobs
 		s.LimiterMax = stats.MaxActiveJobs
+	}
+	if limiter := w.phaseLimiterFor(PhaseRender); limiter != nil {
+		active, max := limiter.Stats()
+		s.ActiveRender = int32(active)
+		s.RenderSlots = max
+	}
+	if limiter := w.phaseLimiterFor(PhasePrefetch); limiter != nil {
+		active, max := limiter.Stats()
+		s.ActivePrefetch = int32(active)
+		s.PrefetchSlots = max
+	}
+	if limiter := w.phaseLimiterFor(PhasePublisher); limiter != nil {
+		active, max := limiter.Stats()
+		s.ActivePublisher = int32(active)
+		s.PublisherSlots = max
 	}
 
 	switch phase {
@@ -165,6 +178,13 @@ func (w *Worker) capacitySnapshot(phase TaskPhase) CapacitySnapshot {
 	}
 	s.FlatAvailable = s.RenderOccupyingTasks+s.PendingTasks < s.MaxActiveJobs
 	return s
+}
+
+func (w *Worker) phaseLimiterFor(phase TaskPhase) *phaseLimiter {
+	if w == nil || w.phaseLimiters == nil {
+		return nil
+	}
+	return w.phaseLimiters[phase]
 }
 
 func (w *Worker) logCapacityFull(s CapacitySnapshot, gate string) {

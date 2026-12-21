@@ -83,6 +83,12 @@ func (w *Worker) executeTask(ctx context.Context, pte *PendingTaskExecution, tas
 		return
 	}
 	acquired = true
+	accountedLimiter := w.phaseLimiterFor(taskPhase)
+	if err := accountedLimiter.Acquire(ctx); err != nil {
+		w.logger.Warn("[CONCURRENCY] Failed to acquire %s phase slot for job %s: %v", taskPhase, pte.JobID, err)
+		w.concurrencyLimiter.Release()
+		return
+	}
 	w.incrementPhase(taskPhase)
 	phaseAccounted = true
 	defer func() {
@@ -91,6 +97,9 @@ func (w *Worker) executeTask(ctx context.Context, pte *PendingTaskExecution, tas
 		}
 		if acquired {
 			w.concurrencyLimiter.Release()
+		}
+		if accountedLimiter != nil {
+			accountedLimiter.Release()
 		}
 	}()
 
@@ -209,31 +218,42 @@ func (w *Worker) executeTask(ctx context.Context, pte *PendingTaskExecution, tas
 		// The deferred cleanup follows accountedPhase, so each phase counter is
 		// released exactly once on both success and failure paths.
 		if phaseAccounted {
-			w.transitionPhase(accountedPhase, PhasePublisher)
-			accountedPhase = PhasePublisher
-		}
-		waterfall.Transition("upload", time.Now().UTC())
-		// Publish admission: when RSS is above 88%, log a backpressure signal
-		// but do NOT reject — the upload has already succeeded and the output
-		// must be delivered. The publisher pool reads IsThrottled to reduce
-		// its effective concurrency for concurrent uploads.
-		if w.admissionController != nil {
-			if w.admissionController.IsThrottled(ResourcePublish) {
-				w.logger.Info("[ADMISSION] Publish backpressure active for task %s (RSS %.0f%%)", taskID, w.admissionController.RSSPressurePercent())
+			nextLimiter := w.phaseLimiterFor(PhasePublisher)
+			if phaseErr := nextLimiter.Acquire(jobCtx); phaseErr != nil {
+				execErr = phaseErr
+			} else {
+				w.transitionPhase(accountedPhase, PhasePublisher)
+				if accountedLimiter != nil {
+					accountedLimiter.Release()
+				}
+				accountedLimiter = nextLimiter
+				accountedPhase = PhasePublisher
 			}
-			w.admissionController.RecordAdmissionResult(ResourceClaim{Kind: ResourcePublish}, true)
 		}
-		// The render/upload overlap is NOT measured here: the legacy upload
-		// path starts strictly after the render ended, so a naive
-		// renderEndedAt.Sub(uploadStartedAt) would always be negative. The
-		// progressive publisher records the true overlap window (first part
-		// sent while the engine is still finalizing) via
-		// RecordProgressiveUploadTiming -> velox_render_upload_overlap_seconds.
-		if uploadErr := w.uploadTaskOutputs(jobCtx, pte, report); uploadErr != nil {
-			execErr = fmt.Errorf("upload task outputs: %w", uploadErr)
-		}
-		if m := telemetry.MilestoneRecorderFromContext(jobCtx); m != nil {
-			m.Mark(sharedtelemetry.MilestonePublishCompleted)
+		if execErr == nil {
+			waterfall.Transition("upload", time.Now().UTC())
+			// Publish admission: when RSS is above 88%, log a backpressure signal
+			// but do NOT reject — the upload has already succeeded and the output
+			// must be delivered. The publisher pool reads IsThrottled to reduce
+			// its effective concurrency for concurrent uploads.
+			if w.admissionController != nil {
+				if w.admissionController.IsThrottled(ResourcePublish) {
+					w.logger.Info("[ADMISSION] Publish backpressure active for task %s (RSS %.0f%%)", taskID, w.admissionController.RSSPressurePercent())
+				}
+				w.admissionController.RecordAdmissionResult(ResourceClaim{Kind: ResourcePublish}, true)
+			}
+			// The render/upload overlap is NOT measured here: the legacy upload
+			// path starts strictly after the render ended, so a naive
+			// renderEndedAt.Sub(uploadStartedAt) would always be negative. The
+			// progressive publisher records the true overlap window (first part
+			// sent while the engine is still finalizing) via
+			// RecordProgressiveUploadTiming -> velox_render_upload_overlap_seconds.
+			if uploadErr := w.uploadTaskOutputs(jobCtx, pte, report); uploadErr != nil {
+				execErr = fmt.Errorf("upload task outputs: %w", uploadErr)
+			}
+			if m := telemetry.MilestoneRecorderFromContext(jobCtx); m != nil {
+				m.Mark(sharedtelemetry.MilestonePublishCompleted)
+			}
 		}
 	}
 
