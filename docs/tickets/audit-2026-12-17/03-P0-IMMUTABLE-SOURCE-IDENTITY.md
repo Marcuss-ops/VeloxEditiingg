@@ -1,0 +1,14 @@
+# VX-03 | P0 — Coerenza catalogo Drive, blob e certificato
+
+**Stato:** OPEN — remediation proposta, non implementata. **Baseline:** `6bee2829`. Scope e gate: [indice](00-INDEX.md).
+
+## Evidenza
+Report: asset Master non presente e Producer 77 non invia sempre SHA/size correnti. Ticket prewarm 10/12 documenta 409 Drive bridge per contenuto cambiato; rigetto previsto. Il Producer non è in VeloxEditiingg: il Master non può ricostruire da solo il piano del chiamante. Il report non prova che tutti i 7 asset mancanti derivino da Drive stale.
+## Implementazione
+1. Tracciare il caso con lookup read-only asset registry, identity catalog, storage key, source locator, stato e certificate registry. Confrontare digest dichiarato, size e actual hash di copia autorizzata; distinguere record mai registrato, DELETED/QUARANTINED, missing blob, changed Drive e reference errata. Non scrivere direttamente su DB prod.
+2. Esporre/documentare il percorso canonico di registrazione e risoluzione identità esistente, o aggiungere read/resolve autorizzato per identità attuale se manca. Master verifica bytes in staging, SHA256 e size da bytes effettivi, promozione atomica nel content-addressed store; record READY solo dopo successo. Locator Drive è puntatore mutabile, non identità. Versionare il binding locator->digest; niente overwrite di un vecchio SHA per nuovi bytes. Race sullo stesso locator: conditional generation/CAS, recheck del digest.
+3. Usare errori distinti e stabili ASSET_NOT_REGISTERED, ASSET_BLOB_MISSING, SOURCE_IDENTITY_STALE, SOURCE_CERTIFICATION_INCOMPATIBLE (mappare a vocab esistente o documentare). Il 409 restituisce remediation refresh/rebuild, non bytes corrotti o URI privati. Una sorgente incompatibile deve essere rigettata oppure preparata da trasformazione esplicita e versionata: nuovo digest, nuova metadata e certificazione; mai fingere che sia compatibile.
+4. Handoff Producer: recuperare identità aggiornata dal percorso canonico, costruire piano con asset_id/SHA/size e durata verificata, chiamare prewarm e leggere stato VX-02, aggiornare tutti i riferimenti e hash del piano dopo ogni cambio. Retry solo transient e budget; stesso intent/idempotency quando request identica, nuova revision/key per payload diverso. Non cambiare codice Producer in questa repo.
+5. Pin delle identità ancora usate da job/reservation; riutilizzare certificate registry immutabile per SHA + revisione; GC non cancella blob referenziati.
+## Test/DoD
+Drive stesso ID ma bytes A->B; A resta immutabile e utilizzabile se presente; B riceve identità nuova. Stale SHA restituisce 409, zero certificato falso. Concurrent registration, corruption, absent source, retry timeout; fixture con H.264 non assembly-ready produce errore esplicito; nuova source compatibile certificata. Canary end-to-end con Producer autorizzato (dipendenza esterna); altrimenti stato handoff aperto. Misurare successi per intent, non solo FAILED.
