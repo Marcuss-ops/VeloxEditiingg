@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,24 +21,36 @@ type verifiedManifestCacheEntry struct {
 	SizeBytes     int64  `json:"size_bytes"`
 	ModTimeNS     int64  `json:"mod_time_ns"`
 
-	MIMEType          string  `json:"mime_type"`
-	Format            string  `json:"format,omitempty"`
-	Codec             string  `json:"codec,omitempty"`
-	AudioCodec        string  `json:"audio_codec,omitempty"`
-	DurationSec       float64 `json:"duration_sec,omitempty"`
-	Width             int     `json:"width,omitempty"`
-	Height            int     `json:"height,omitempty"`
-	AudioSampleRateHz int     `json:"audio_sample_rate_hz,omitempty"`
-	AudioChannels     int     `json:"audio_channels,omitempty"`
-	HasVideoStream    bool    `json:"has_video_stream"`
-	HasAudioStream    bool    `json:"has_audio_stream"`
-	AudioTrackCount   int     `json:"audio_track_count,omitempty"`
-	FfprobeOK         bool    `json:"ffprobe_ok"`
-	FfprobeValid      bool    `json:"ffprobe_valid"`
+	MIMEType             string  `json:"mime_type"`
+	Format               string  `json:"format,omitempty"`
+	Codec                string  `json:"codec,omitempty"`
+	AudioCodec           string  `json:"audio_codec,omitempty"`
+	DurationSec          float64 `json:"duration_sec,omitempty"`
+	Width                int     `json:"width,omitempty"`
+	Height               int     `json:"height,omitempty"`
+	AudioSampleRateHz    int     `json:"audio_sample_rate_hz,omitempty"`
+	AudioChannels        int     `json:"audio_channels,omitempty"`
+	HasVideoStream       bool    `json:"has_video_stream"`
+	HasAudioStream       bool    `json:"has_audio_stream"`
+	AudioTrackCount      int     `json:"audio_track_count,omitempty"`
+	VideoFrameCount      int64   `json:"video_frame_count,omitempty"`
+	VideoFrameCountExact bool    `json:"video_frame_count_exact,omitempty"`
+	FfprobeOK            bool    `json:"ffprobe_ok"`
+	FfprobeValid         bool    `json:"ffprobe_valid"`
 }
 
-const verifiedManifestCacheSchema = 3
-const verifiedManifestProbeLevel = "metadata"
+const verifiedManifestCacheSchema = 4
+
+type manifestProbeFlight struct {
+	done chan struct{}
+	m    *OutputManifest
+	err  error
+}
+
+var verifiedManifestFlights = struct {
+	sync.Mutex
+	items map[string]*manifestProbeFlight
+}{items: make(map[string]*manifestProbeFlight)}
 
 // ComputeVerifiedLocalManifest builds media metadata for a file whose content
 // identity has already been verified at the canonical asset-cache promotion
@@ -53,8 +66,18 @@ const verifiedManifestProbeLevel = "metadata"
 // falls back to ComputeLocalManifest and therefore preserves the strict
 // integrity contract.
 func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 string, expectedSize int64) (*OutputManifest, error) {
+	return ComputeVerifiedLocalManifestWithMode(ctx, path, expectedSHA256, expectedSize, ProbeMetadata)
+}
+
+// ComputeVerifiedLocalManifestWithMode reads a verified content blob and
+// reuses a sidecar only when its probe level satisfies the request. Exact
+// results can satisfy metadata requests; metadata results never satisfy exact.
+func ComputeVerifiedLocalManifestWithMode(ctx context.Context, path, expectedSHA256 string, expectedSize int64, mode ProbeMode) (*OutputManifest, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if mode != ProbeMetadata && mode != ProbeExact {
+		return nil, fmt.Errorf("publisher.ComputeVerifiedLocalManifestWithMode: invalid probe mode %d", mode)
 	}
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -81,9 +104,41 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 		return ComputeLocalManifest(ctx, path)
 	}
 
-	if entry, ok := loadVerifiedManifestSidecar(path, expectedSHA256, st); ok {
+	if entry, ok := loadVerifiedManifestSidecar(path, expectedSHA256, st, mode); ok {
 		return entry.output(path), nil
 	}
+	flightKey := fmt.Sprintf("%s\x00%s\x00%d\x00%d", filepath.Clean(path), expectedSHA256, st.Size(), mode)
+	verifiedManifestFlights.Lock()
+	if flight := verifiedManifestFlights.items[flightKey]; flight != nil {
+		verifiedManifestFlights.Unlock()
+		select {
+		case <-flight.done:
+			return flight.m, flight.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	flight := &manifestProbeFlight{done: make(chan struct{})}
+	verifiedManifestFlights.items[flightKey] = flight
+	verifiedManifestFlights.Unlock()
+	defer func() {
+		verifiedManifestFlights.Lock()
+		delete(verifiedManifestFlights.items, flightKey)
+		close(flight.done)
+		verifiedManifestFlights.Unlock()
+	}()
+
+	// The shared probe outlives an individual caller's cancellation. The
+	// ffprobe helper still applies its own bounded five-minute timeout.
+	probeCtx := context.WithoutCancel(ctx)
+	compute := func() (*OutputManifest, error) {
+		return computeVerifiedManifestProbe(probeCtx, path, expectedSHA256, st, mode)
+	}
+	flight.m, flight.err = compute()
+	return flight.m, flight.err
+}
+
+func computeVerifiedManifestProbe(ctx context.Context, path, expectedSHA256 string, st os.FileInfo, mode ProbeMode) (*OutputManifest, error) {
 
 	started := time.Now()
 	m := &OutputManifest{
@@ -107,7 +162,7 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 	m.Timings.MetadataMS = time.Since(metadataStarted).Milliseconds()
 
 	probeStarted := time.Now()
-	probe, probeErr := ProbeMediaDetailsWithMode(ctx, path, ProbeMetadata)
+	probe, probeErr := ProbeMediaDetailsWithMode(ctx, path, mode)
 	m.Timings.FfprobeMS = time.Since(probeStarted).Milliseconds()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -125,15 +180,17 @@ func ComputeVerifiedLocalManifest(ctx context.Context, path, expectedSHA256 stri
 		m.HasVideoStream = probe.HasVideo
 		m.HasAudioStream = probe.HasAudio
 		m.AudioTrackCount = probe.AudioTrackCount
+		m.VideoFrameCount = probe.VideoFrameCount
+		m.VideoFrameCountExact = probe.VideoFrameCountExact
 		m.FfprobeOK = true
-		m.FfprobeValid = probe.HasVideo && probe.HasAudio && probe.VideoCodec != "" && probe.Width > 0 && probe.Height > 0
+		m.FfprobeValid = probe.DurationSec > 0 && ((probe.HasVideo && probe.VideoCodec != "" && probe.Width > 0 && probe.Height > 0) || (probe.HasAudio && probe.AudioCodec != "" && probe.AudioSampleRateHz > 0 && probe.AudioChannels > 0))
 	}
 	m.Timings.TotalMS = time.Since(started).Milliseconds()
 	if probeErr != nil {
 		return m, nil
 	}
 
-	entry := entryFromOutputManifest(m, st.ModTime().UnixNano())
+	entry := entryFromOutputManifest(m, st.ModTime().UnixNano(), mode)
 	// Metadata acceleration is opportunistic. A read-only cache mount must not
 	// turn a valid prepared asset into a failed job merely because the sidecar
 	// cannot be persisted.
@@ -161,7 +218,7 @@ func verifiedManifestSidecarPath(path, sha string) string {
 	return filepath.Join(filepath.Dir(path), ".velox-meta", name)
 }
 
-func loadVerifiedManifestSidecar(path, sha string, st os.FileInfo) (verifiedManifestCacheEntry, bool) {
+func loadVerifiedManifestSidecar(path, sha string, st os.FileInfo, requested ProbeMode) (verifiedManifestCacheEntry, bool) {
 	data, err := os.ReadFile(verifiedManifestSidecarPath(path, sha))
 	if err != nil {
 		return verifiedManifestCacheEntry{}, false
@@ -170,7 +227,9 @@ func loadVerifiedManifestSidecar(path, sha string, st os.FileInfo) (verifiedMani
 	if err := json.Unmarshal(data, &entry); err != nil {
 		return verifiedManifestCacheEntry{}, false
 	}
-	if !entry.FfprobeOK || entry.SchemaVersion != verifiedManifestCacheSchema || entry.ProbeLevel != verifiedManifestProbeLevel ||
+	requestedLevel := probeLevelName(requested)
+	levelSatisfies := entry.ProbeLevel == requestedLevel || (entry.ProbeLevel == "exact" && requested == ProbeMetadata)
+	if !entry.FfprobeOK || entry.SchemaVersion != verifiedManifestCacheSchema || !levelSatisfies ||
 		entry.SHA256Hex != sha || entry.SizeBytes != st.Size() || entry.ModTimeNS != st.ModTime().UnixNano() {
 		return verifiedManifestCacheEntry{}, false
 	}
@@ -210,48 +269,78 @@ func persistVerifiedManifestSidecar(path string, entry verifiedManifestCacheEntr
 	return os.Rename(tmpName, dst)
 }
 
-func entryFromOutputManifest(m *OutputManifest, modTimeNS int64) verifiedManifestCacheEntry {
+func entryFromOutputManifest(m *OutputManifest, modTimeNS int64, mode ProbeMode) verifiedManifestCacheEntry {
 	return verifiedManifestCacheEntry{
-		SchemaVersion:     verifiedManifestCacheSchema,
-		ProbeLevel:        verifiedManifestProbeLevel,
-		SHA256Hex:         m.SHA256Hex,
-		SizeBytes:         m.SizeBytes,
-		ModTimeNS:         modTimeNS,
-		MIMEType:          m.MIMEType,
-		Format:            m.Format,
-		Codec:             m.Codec,
-		AudioCodec:        m.AudioCodec,
-		DurationSec:       m.DurationSec,
-		Width:             m.Width,
-		Height:            m.Height,
-		AudioSampleRateHz: m.AudioSampleRateHz,
-		AudioChannels:     m.AudioChannels,
-		HasVideoStream:    m.HasVideoStream,
-		HasAudioStream:    m.HasAudioStream,
-		AudioTrackCount:   m.AudioTrackCount,
-		FfprobeOK:         m.FfprobeOK,
-		FfprobeValid:      m.FfprobeValid,
+		SchemaVersion:        verifiedManifestCacheSchema,
+		ProbeLevel:           probeLevelName(mode),
+		SHA256Hex:            m.SHA256Hex,
+		SizeBytes:            m.SizeBytes,
+		ModTimeNS:            modTimeNS,
+		MIMEType:             m.MIMEType,
+		Format:               m.Format,
+		Codec:                m.Codec,
+		AudioCodec:           m.AudioCodec,
+		DurationSec:          m.DurationSec,
+		Width:                m.Width,
+		Height:               m.Height,
+		AudioSampleRateHz:    m.AudioSampleRateHz,
+		AudioChannels:        m.AudioChannels,
+		HasVideoStream:       m.HasVideoStream,
+		HasAudioStream:       m.HasAudioStream,
+		AudioTrackCount:      m.AudioTrackCount,
+		VideoFrameCount:      m.VideoFrameCount,
+		VideoFrameCountExact: m.VideoFrameCountExact,
+		FfprobeOK:            m.FfprobeOK,
+		FfprobeValid:         m.FfprobeValid,
 	}
 }
 
 func (e verifiedManifestCacheEntry) output(path string) *OutputManifest {
 	return &OutputManifest{
-		LocalPath:         path,
-		SizeBytes:         e.SizeBytes,
-		SHA256Hex:         e.SHA256Hex,
-		MIMEType:          e.MIMEType,
-		Format:            e.Format,
-		Codec:             e.Codec,
-		AudioCodec:        e.AudioCodec,
-		DurationSec:       e.DurationSec,
-		Width:             e.Width,
-		Height:            e.Height,
-		AudioSampleRateHz: e.AudioSampleRateHz,
-		AudioChannels:     e.AudioChannels,
-		HasVideoStream:    e.HasVideoStream,
-		HasAudioStream:    e.HasAudioStream,
-		AudioTrackCount:   e.AudioTrackCount,
-		FfprobeOK:         e.FfprobeOK,
-		FfprobeValid:      e.FfprobeValid,
+		LocalPath:            path,
+		SizeBytes:            e.SizeBytes,
+		SHA256Hex:            e.SHA256Hex,
+		MIMEType:             e.MIMEType,
+		Format:               e.Format,
+		Codec:                e.Codec,
+		AudioCodec:           e.AudioCodec,
+		DurationSec:          e.DurationSec,
+		Width:                e.Width,
+		Height:               e.Height,
+		AudioSampleRateHz:    e.AudioSampleRateHz,
+		AudioChannels:        e.AudioChannels,
+		HasVideoStream:       e.HasVideoStream,
+		HasAudioStream:       e.HasAudioStream,
+		AudioTrackCount:      e.AudioTrackCount,
+		VideoFrameCount:      e.VideoFrameCount,
+		VideoFrameCountExact: e.VideoFrameCountExact,
+		FfprobeOK:            e.FfprobeOK,
+		FfprobeValid:         e.FfprobeValid,
+	}
+}
+
+func probeLevelName(mode ProbeMode) string {
+	if mode == ProbeExact {
+		return "exact"
+	}
+	return "metadata"
+}
+
+// ManifestMediaVerified applies admission rules for one known media role.
+func ManifestMediaVerified(kind string, m *OutputManifest) bool {
+	if m == nil || !m.FfprobeOK || strings.TrimSpace(m.Format) == "" || m.DurationSec <= 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "audio":
+		return m.HasAudioStream && strings.TrimSpace(m.AudioCodec) != "" && m.AudioSampleRateHz > 0 && m.AudioChannels > 0
+	case "video", "video_with_audio":
+		return m.HasVideoStream && strings.TrimSpace(m.Codec) != "" && m.Width > 0 && m.Height > 0
+	case "video_mute":
+		return m.HasVideoStream && !m.HasAudioStream && strings.TrimSpace(m.Codec) != "" && m.Width > 0 && m.Height > 0
+	case "image":
+		return m.HasVideoStream && m.Width > 0 && m.Height > 0
+	default:
+		return m.HasVideoStream && strings.TrimSpace(m.Codec) != "" && m.Width > 0 && m.Height > 0 || m.HasAudioStream && strings.TrimSpace(m.AudioCodec) != "" && m.AudioSampleRateHz > 0 && m.AudioChannels > 0
 	}
 }

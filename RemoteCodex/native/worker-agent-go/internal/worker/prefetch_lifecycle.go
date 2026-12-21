@@ -11,6 +11,7 @@ import (
 	pb "velox-shared/controltransport/pb"
 	"velox-shared/futureasset"
 	"velox-worker-agent/internal/prefetch"
+	"velox-worker-agent/internal/publisher"
 )
 
 // sendPrefetchLifecycleEvent sends a lightweight lifecycle event to the
@@ -176,19 +177,13 @@ func preparedAssetKind(asset prefetch.PreparedAssetMetadata) string {
 }
 
 func preparedAssetMediaVerified(asset prefetch.PreparedAssetMetadata) bool {
-	if !asset.FfprobeOK || strings.TrimSpace(asset.Format) == "" {
-		return false
-	}
-	switch preparedAssetKind(asset) {
-	case "audio":
-		return asset.HasAudio && strings.TrimSpace(asset.AudioCodec) != "" && asset.DurationSec > 0 && asset.AudioSampleRateHz > 0 && asset.AudioChannels > 0
-	case "video":
-		return asset.HasVideo && strings.TrimSpace(asset.Codec) != "" && asset.Width > 0 && asset.Height > 0 && asset.DurationSec > 0
-	case "image":
-		return asset.Width > 0 && asset.Height > 0 && asset.HasVideo
-	default:
-		return false
-	}
+	return publisher.ManifestMediaVerified(preparedAssetKind(asset), &publisher.OutputManifest{
+		Format: asset.Format, Codec: asset.Codec, AudioCodec: asset.AudioCodec,
+		DurationSec: asset.DurationSec, Width: asset.Width, Height: asset.Height,
+		AudioSampleRateHz: asset.AudioSampleRateHz, AudioChannels: asset.AudioChannels,
+		HasVideoStream: asset.HasVideo, HasAudioStream: asset.HasAudio,
+		FfprobeOK: asset.FfprobeOK,
+	})
 }
 
 func (w *Worker) rememberPreparedEvidence(job prefetch.PreparedJob) {

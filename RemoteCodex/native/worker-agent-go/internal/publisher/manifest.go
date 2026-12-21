@@ -62,23 +62,24 @@ type OutputManifest struct {
 	// "mp4" iff the ftyp box is present, else "" (we do not guess).
 	Format string
 	// Ffprobe populated iff ffprobe was on PATH and returned parseable
-	// JSON. FfprobeValid is the final media-quality predicate: a real
-	// video stream and a real audio stream with usable metadata. These
-	// fields are deliberately derived from the final artifact, never from
-	// the render plan.
-	Codec             string
-	AudioCodec        string
-	DurationSec       float64
-	Width             int
-	Height            int
-	AudioSampleRateHz int
-	AudioChannels     int
-	HasVideoStream    bool
-	HasAudioStream    bool
-	AudioTrackCount   int
-	FfprobeOK         bool
-	FfprobeValid      bool
-	FfprobeErr        string
+	// JSON. FfprobeValid indicates usable audio or video media metadata;
+	// ManifestMediaVerified applies kind-specific admission where the asset
+	// role is known. These fields are derived from the file, never the plan.
+	Codec                string
+	AudioCodec           string
+	DurationSec          float64
+	Width                int
+	Height               int
+	AudioSampleRateHz    int
+	AudioChannels        int
+	HasVideoStream       bool
+	HasAudioStream       bool
+	AudioTrackCount      int
+	VideoFrameCount      int64
+	VideoFrameCountExact bool
+	FfprobeOK            bool
+	FfprobeValid         bool
+	FfprobeErr           string
 	// Timings describes the work performed while constructing this
 	// manifest. It is transport-local observability data; callers must not
 	// interpret TotalMS as only SHA time because it also includes metadata
@@ -231,7 +232,7 @@ func computeLocalManifest(ctx context.Context, path string, opts manifestOptions
 		m.HasAudioStream = probe.HasAudio
 		m.AudioTrackCount = probe.AudioTrackCount
 		m.FfprobeOK = true
-		m.FfprobeValid = probe.HasVideo && probe.HasAudio && probe.VideoCodec != "" && probe.Width > 0 && probe.Height > 0
+		m.FfprobeValid = probe.DurationSec > 0 && ((probe.HasVideo && probe.VideoCodec != "" && probe.Width > 0 && probe.Height > 0) || (probe.HasAudio && probe.AudioCodec != "" && probe.AudioSampleRateHz > 0 && probe.AudioChannels > 0))
 	}
 	return m, nil
 }

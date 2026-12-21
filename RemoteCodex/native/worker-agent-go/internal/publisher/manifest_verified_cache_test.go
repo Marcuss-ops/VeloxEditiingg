@@ -48,7 +48,7 @@ func TestVerifiedManifestRetriesFailedProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := persistVerifiedManifestSidecar(path, entryFromOutputManifest(manifest, info.ModTime().UnixNano())); err != nil {
+	if err := persistVerifiedManifestSidecar(path, entryFromOutputManifest(manifest, info.ModTime().UnixNano(), ProbeMetadata)); err != nil {
 		t.Fatal(err)
 	}
 	writeProbe(`printf '%s\n' '{"streams":[{"codec_type":"video","codec_name":"h264","width":32,"height":32},{"codec_type":"audio","codec_name":"aac"}]}'`)
