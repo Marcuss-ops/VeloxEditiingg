@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/creatorflow"
+	"velox-server/internal/store"
 	"velox-server/internal/taskgraph"
 	"velox-shared/contract"
 )
@@ -291,7 +292,11 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 				"runtime_assets_pending":           true,
 			}
 			if _, err := specStore.MergeTaskSpecPayload(c.Request.Context(), task.ID, patch); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "runtime_payload_update_failed", "message": err.Error()})
+				status, code := http.StatusInternalServerError, "runtime_payload_update_failed"
+				if errors.Is(err, store.ErrFinalizeKeyReused) {
+					status, code = http.StatusConflict, "idempotency_key_reused"
+				}
+				c.JSON(status, gin.H{"ok": false, "error": code, "message": err.Error()})
 				return
 			}
 			logFinalizeAccepted(jobID, req, current, false)
@@ -309,10 +314,14 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 		}
 		if _, err := specStore.MergeTaskSpecPayload(c.Request.Context(), task.ID, patch); err != nil {
 			status := http.StatusConflict
+			code := "runtime_payload_update_failed"
+			if errors.Is(err, store.ErrFinalizeKeyReused) {
+				status, code = http.StatusConflict, "idempotency_key_reused"
+			}
 			if strings.Contains(err.Error(), "not initialized") || strings.Contains(err.Error(), "not found") {
 				status = http.StatusInternalServerError
 			}
-			c.JSON(status, gin.H{"ok": false, "error": "runtime_payload_update_failed", "message": err.Error()})
+			c.JSON(status, gin.H{"ok": false, "error": code, "message": err.Error()})
 			return
 		}
 		if h.enqueuer != nil {

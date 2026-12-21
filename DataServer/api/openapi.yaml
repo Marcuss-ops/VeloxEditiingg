@@ -1829,6 +1829,25 @@ components:
                         only when `status == FAILED` and an attempt row exists.
                     example: FAILED
                     type: string
+                blocking_assets:
+                    description: Bounded list of asset identities preventing the current phase from advancing.
+                    items:
+                        additionalProperties: true
+                        type: object
+                    type: array
+                blocking_reason:
+                    description: Machine-readable current blocker for PREPARE, FINALIZE or dispatch.
+                    enum:
+                        - awaiting_producer_finalize
+                        - waiting_runtime_assets
+                        - prefetch_queued
+                        - worker_prefetch_in_progress
+                        - finalize_queued
+                        - finalize_waiting_assets
+                        - dispatch_pending
+                        - succeeded
+                        - failed
+                    type: string
                 cancel_reason:
                     description: Operator or caller reason recorded when the job was cancelled.
                     type: string
@@ -2420,6 +2439,12 @@ components:
                     enum:
                         - true
                     type: boolean
+                phase:
+                    description: Intake phase resolved by this key, PREPARE or FINALIZE.
+                    enum:
+                        - PREPARE
+                        - FINALIZE
+                    type: string
                 status:
                     type: string
                 status_url:
@@ -2565,6 +2590,50 @@ paths:
             security:
                 - bearerAdminToken: []
             summary: Inspect a job with execution, artifact, delivery, and event projections.
+            tags:
+                - admin
+    /api/v1/admin/jobs/lookup:
+        get:
+            operationId: lookupAdminJobByKey
+            parameters:
+                - $ref: '#/components/parameters/AuthorizationHeader'
+                - $ref: '#/components/parameters/XRequestIDHeader'
+                - $ref: '#/components/parameters/IdempotencyKeyQuery'
+                - $ref: '#/components/parameters/CorrelationIDQuery'
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SubmittedJobLookupResponse'
+                    description: OK.
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Bad Request.
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Unauthorized.
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Not Found.
+                "500":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorEnvelope'
+                    description: Internal Server Error.
+            security:
+                - bearerAdminToken: []
+            summary: Resolve a PREPARE or FINALIZE idempotency key or correlation ID.
             tags:
                 - admin
     /api/v1/assets/prewarm:

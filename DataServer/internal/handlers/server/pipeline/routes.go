@@ -111,6 +111,7 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	// the handler runs.
 	if adminAuth != nil {
 		r.GET("/api/v1/admin/jobs", adminAuth, h.AdminJobList())
+		r.GET("/api/v1/admin/jobs/lookup", adminAuth, h.AdminLookupSubmittedJob())
 		r.GET("/api/v1/admin/jobs/:job_id/prefetch", adminAuth, h.PrefetchDiagnostic())
 		r.POST("/api/v1/admin/jobs/:job_id/reconcile", adminAuth, h.AdminJobRecovery())
 	}

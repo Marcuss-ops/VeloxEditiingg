@@ -63,6 +63,30 @@ routes:
       "500":
         $ref: "#/components/schemas/ErrorEnvelope"
 
+  - path: /api/v1/admin/jobs/lookup
+    method: get
+    operationId: lookupAdminJobByKey
+    security: bearerAdminToken
+    tag: admin
+    summary: "Resolve a PREPARE or FINALIZE idempotency key or correlation ID."
+    parameters:
+      - AuthorizationHeader
+      - XRequestIDHeader
+      - IdempotencyKeyQuery
+      - CorrelationIDQuery
+    requestBody: null
+    responses:
+      "200":
+        $ref: "#/components/schemas/SubmittedJobLookupResponse"
+      "400":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "401":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "404":
+        $ref: "#/components/schemas/ErrorEnvelope"
+      "500":
+        $ref: "#/components/schemas/ErrorEnvelope"
+
   - path: /api/v1/assets/prewarm
     method: post
     operationId: prewarmAssets

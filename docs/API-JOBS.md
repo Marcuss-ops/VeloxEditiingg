@@ -50,12 +50,26 @@ GET /api/v1/jobs?correlation_id=<original-correlation-id>
 Authorization: Bearer <same-M2M-credential>
 ```
 
+The same lookup also resolves a FINALIZE `idempotency_key`; its response
+includes `phase: "FINALIZE"`. Operators can use the read-only mirror:
+
+```http
+GET /api/v1/admin/jobs/lookup?idempotency_key=<key>
+GET /api/v1/admin/jobs/lookup?correlation_id=<id>
+Authorization: Bearer <admin-token>
+```
+
 Once assigned, the response contains the canonical `job_id` and `status_url`.
 If forwarding is recorded but the job has not materialized, it returns
 `found=true` with `dispatch_status` and an empty `job_id`; the caller should
 poll the lookup again and must not submit another PREPARE. Unknown keys and
 keys owned by another M2M client return the same `404 job_not_found` response.
 These lookups are read-only.
+
+Job status receipts include `blocking_reason`. During two-stage intake this
+distinguishes `awaiting_producer_finalize` from worker-side prefetch and
+`finalize_waiting_assets`; when available, `blocking_assets` lists the
+bounded asset IDs with missing evidence.
 
 The endpoint maps the external payload through the SAME `remoteengine.ParseRemotePipelineResult` adapter the Creator push uses; the resolver sees one canonical shape regardless of the producer (operator Creator workstation vs. external automation).
 

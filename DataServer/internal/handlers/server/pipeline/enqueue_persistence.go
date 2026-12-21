@@ -420,8 +420,72 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 				resp["queue_telemetry"] = buildQueueTelemetry(status, runtimeAssetsPending, runtimeTaskPayload, prefetchEvents, assetProgress, attemptSnapshot)
 			}
 		}
+		blockingReason := submittedJobBlockingReason(status, runtimeAssetsPending, runtimeTaskPayload, prefetchDispatchStatus)
+		resp["blocking_reason"] = blockingReason
+		if blockingReason == "finalize_waiting_assets" {
+			blockingAssets := make([]gin.H, 0, 10)
+			if runtimeTaskPayload != nil {
+				if missing, ok := runtimeTaskPayload["runtime_finalize_missing_assets"].([]interface{}); ok {
+					for _, raw := range missing {
+						if len(blockingAssets) < 10 {
+							blockingAssets = append(blockingAssets, gin.H{"asset_id": raw, "state": "missing_evidence"})
+						}
+					}
+				}
+			}
+			if len(blockingAssets) == 0 && h.store != nil {
+				if evidence, evidenceErr := h.store.PrefetchAssetEvidence(ctx, jobID); evidenceErr == nil {
+					for _, assetID := range evidence.MissingAssetIDs {
+						blockingAssets = append(blockingAssets, gin.H{"asset_id": assetID, "state": "missing_evidence"})
+					}
+				}
+			}
+			if len(blockingAssets) > 0 {
+				resp["blocking_assets"] = blockingAssets
+			}
+		}
+		if phase, ok := c.Get("job_lookup_phase"); ok {
+			resp["phase"] = phase
+		}
 		c.JSON(http.StatusOK, resp)
 	}
+}
+
+func submittedJobBlockingReason(status string, runtimeAssetsPending bool, payload map[string]interface{}, dispatchStatus string) string {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "SUCCEEDED":
+		return "succeeded"
+	case "FAILED", "CANCELLED":
+		return "failed"
+	}
+	if runtimeAssetsPending {
+		key, _ := payload["runtime_finalize_idempotency_key"].(string)
+		if strings.TrimSpace(key) == "" {
+			return "awaiting_producer_finalize"
+		}
+		switch state, _ := payload[runtimeFinalizeStatusKey].(string); state {
+		case runtimeFinalizeWaitingAssets:
+			return "finalize_waiting_assets"
+		case runtimeFinalizeRunning, runtimeFinalizeQueued, runtimeFinalizeRetryWait:
+			return "worker_prefetch_in_progress"
+		case runtimeFinalizeFailed:
+			return "failed"
+		default:
+			return "finalize_queued"
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(dispatchStatus)) {
+	case "prefetch_queued":
+		return "prefetch_queued"
+	case "waiting_runtime_assets", "waiting_assets":
+		return "waiting_runtime_assets"
+	case "finalization_queued", "finalization_running", "finalization_retry_wait":
+		return "finalize_queued"
+	}
+	if status == "READY" || status == "PENDING" || status == "RUNNING" {
+		return "dispatch_pending"
+	}
+	return "dispatch_pending"
 }
 
 func logM2MPollEnrichmentFailure(field, jobID string, err error) {

@@ -184,7 +184,7 @@ func (s *SQLiteForwardingStore) GetCreatorForwardingBySourceJobIDForClient(ctx c
 	if sourceJobID == "" || externalClientID == "" {
 		return nil, storecore.ErrCreatorForwardingNoRow
 	}
-	query := `SELECT forwarding_id, COALESCE(external_client_id, ''),
+	selectColumns := `SELECT forwarding_id, COALESCE(external_client_id, ''),
 		        source_provider, source_job_id, source_status,
 		        target_executor_id, COALESCE(target_job_id, ''),
 		        COALESCE(payload_json, ''), COALESCE(payload_sha256, ''),
@@ -195,10 +195,31 @@ func (s *SQLiteForwardingStore) GetCreatorForwardingBySourceJobIDForClient(ctx c
 		        COALESCE(last_error_code, ''), COALESCE(last_error_message, ''), COALESCE(last_error_class, ''),
 		        created_at, updated_at, COALESCE(forwarded_at, '')
 		 FROM creator_forwardings
-		 WHERE external_client_id = ?
-		   AND (source_job_id = ? OR COALESCE(json_extract(NULLIF(payload_json, ''), '$.correlation_id'), '') = ?)
+		 WHERE external_client_id = ? AND source_job_id = ?
 		 ORDER BY created_at DESC LIMIT 1`
-	return scanCreatorForwardingWithExternalClient(s.db.QueryRowContext(ctx, query, externalClientID, sourceJobID, sourceJobID))
+	fwd, err := scanCreatorForwardingWithExternalClient(s.db.QueryRowContext(ctx, selectColumns, externalClientID, sourceJobID))
+	if err == nil || err != storecore.ErrCreatorForwardingNoRow {
+		return fwd, err
+	}
+	correlationQuery := strings.Replace(selectColumns, `source_job_id = ?`, `COALESCE(json_extract(NULLIF(payload_json, ''), '$.correlation_id'), '') = ?`, 1)
+	return scanCreatorForwardingWithExternalClient(s.db.QueryRowContext(ctx, correlationQuery, externalClientID, sourceJobID))
+}
+
+func (s *SQLiteForwardingStore) GetCreatorForwardingBySourceJobID(ctx context.Context, sourceJobID string) (*forwardingcontract.CreatorForwarding, error) {
+	sourceJobID = strings.TrimSpace(sourceJobID)
+	if sourceJobID == "" {
+		return nil, storecore.ErrCreatorForwardingNoRow
+	}
+	columns := `SELECT forwarding_id, COALESCE(external_client_id, ''),source_provider,source_job_id,source_status,
+		target_executor_id,COALESCE(target_job_id,''),COALESCE(payload_json,''),COALESCE(payload_sha256,''),status,attempt_count,
+		COALESCE(next_attempt_at,''),poll_attempts,COALESCE(next_poll_at,''),COALESCE(last_polled_at,''),COALESCE(last_remote_status,''),
+		COALESCE(locked_by,''),COALESCE(lease_id,''),COALESCE(lease_expires_at,''),COALESCE(last_error_code,''),COALESCE(last_error_message,''),
+		COALESCE(last_error_class,''),created_at,updated_at,COALESCE(forwarded_at,'') FROM creator_forwardings WHERE `
+	fwd, err := scanCreatorForwardingWithExternalClient(s.db.QueryRowContext(ctx, columns+`source_job_id=? ORDER BY created_at DESC LIMIT 1`, sourceJobID))
+	if err == nil || err != storecore.ErrCreatorForwardingNoRow {
+		return fwd, err
+	}
+	return scanCreatorForwardingWithExternalClient(s.db.QueryRowContext(ctx, columns+`COALESCE(json_extract(NULLIF(payload_json,''),'$.correlation_id'),'')=? ORDER BY created_at DESC LIMIT 1`, sourceJobID))
 }
 
 // ExpiredCreatorForwardingLeases returns forwarding records whose lease has

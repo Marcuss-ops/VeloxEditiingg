@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"velox-server/internal/taskgraph"
@@ -14,6 +15,8 @@ import (
 
 var _ taskgraph.TaskSpecStore = (*SQLiteTaskRepository)(nil)
 var _ taskgraph.RuntimeTaskFinalizer = (*SQLiteTaskRepository)(nil)
+
+var ErrFinalizeKeyReused = errors.New("task spec store: finalize idempotency key reused for a different job or plan")
 
 func (r *SQLiteTaskRepository) GetTaskSpecPayload(ctx context.Context, taskID string) (map[string]interface{}, error) {
 	if r == nil || r.store == nil || r.store.db == nil {
@@ -162,6 +165,23 @@ func (r *SQLiteTaskRepository) mergeTaskSpecPayload(ctx context.Context, taskID,
 	if updateExecutor {
 		if _, err := conn.ExecContext(ctx, `UPDATE tasks SET executor_id = ? WHERE task_id = ? AND status IN ('PENDING','READY')`, executorID, taskID); err != nil {
 			return nil, wrapDBInfrastructure("task spec merge executor", err)
+		}
+	}
+	if finalizeKey, _ := payload["runtime_finalize_idempotency_key"].(string); strings.TrimSpace(finalizeKey) != "" {
+		finalizeKey = strings.TrimSpace(finalizeKey)
+		planSHA, _ := payload["compiled_render_plan_sha256"].(string)
+		var existingJob, existingTask, existingPlan string
+		lookupErr := conn.QueryRowContext(ctx, `SELECT job_id,task_id,plan_sha256 FROM job_finalize_keys WHERE idempotency_key=?`, finalizeKey).Scan(&existingJob, &existingTask, &existingPlan)
+		if lookupErr == nil {
+			if existingJob != jobID || existingTask != taskID || existingPlan != "" && planSHA != "" && !strings.EqualFold(existingPlan, planSHA) {
+				return nil, ErrFinalizeKeyReused
+			}
+		} else if errors.Is(lookupErr, sql.ErrNoRows) {
+			if _, err := conn.ExecContext(ctx, `INSERT INTO job_finalize_keys(idempotency_key,job_id,task_id,plan_sha256,created_at) VALUES(?,?,?,?,?)`, finalizeKey, jobID, taskID, planSHA, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+				return nil, wrapDBInfrastructure("task spec finalize key insert", err)
+			}
+		} else {
+			return nil, wrapDBInfrastructure("task spec finalize key lookup", lookupErr)
 		}
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE tasks SET updated_at = ? WHERE task_id = ? AND status IN ('PENDING','READY')`, time.Now().UTC().Format(time.RFC3339), taskID); err != nil {
