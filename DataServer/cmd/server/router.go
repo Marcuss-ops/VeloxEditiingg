@@ -70,6 +70,9 @@ type PipelineRouteDeps struct {
 	AssetService      *voiceoverassets.AssetService
 	WorkerRegistry    *workers.Registry
 	StockFolderLister pipeline.StockFolderLister
+	// JobPhaseTiming is the bounded-label phase-duration sink
+	// (velox_job_phase_duration_seconds). Nil is a noop.
+	JobPhaseTiming pipeline.JobPhaseTimingRecorder
 }
 
 // UploadRouteDeps carries the deps for upload POST routes

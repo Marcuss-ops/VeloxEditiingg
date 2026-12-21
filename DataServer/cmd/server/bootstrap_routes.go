@@ -42,6 +42,7 @@ func (c *appComponents) routerBundle() RouterBundle {
 			Resolver:       c.resolver,
 			AssetService:   c.modules.AssetService,
 			WorkerRegistry: c.workers.Registry,
+			JobPhaseTiming: c.metricsCollector,
 			StockFolderLister: func() pipeline.StockFolderLister {
 				if c.modules.Drive != nil {
 					return c.modules.Drive.Service()

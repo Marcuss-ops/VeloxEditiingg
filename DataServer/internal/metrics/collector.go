@@ -146,6 +146,7 @@ type Collector struct {
 	jobSucceededTotal    *Family // velox_job_succeeded_total
 	jobFailedTotal       *Family // velox_job_failed_total
 	jobE2EDuration       *Family // velox_job_e2e_duration_seconds{phase}
+	jobPhaseDuration     *Family // velox_job_phase_duration_seconds{phase,outcome}
 
 	// Dispatch-side wait histograms (collector_scheduling.go): the
 	// queue/lease/first-worker columns from migration 074 finally get
@@ -293,6 +294,7 @@ func NewCollector(reg *Registry) *Collector {
 	c.initWorkerFamilies()
 	c.initMasterFamilies()
 	c.initJobFamilies()
+	c.initJobPhaseFamilies()
 	c.initSchedulingFamilies()
 	c.initComputeFamilies()
 	c.initDerivedFamilies()
@@ -361,6 +363,7 @@ func (c *Collector) allFamilies() []*Family {
 	families = append(families, c.workerFamilies()...)
 	families = append(families, c.masterFamilies()...)
 	families = append(families, c.jobFamilies()...)
+	families = append(families, c.jobPhaseFamilies()...)
 	families = append(families, c.schedulingFamilies()...)
 	families = append(families, c.computeFamilies()...)
 	families = append(families, c.derivedFamilies()...)

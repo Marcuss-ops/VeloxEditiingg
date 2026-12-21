@@ -48,6 +48,7 @@ type Handlers struct {
 	assetCASLocks           [256]sync.Mutex
 	planReceiptSigner       *planReceiptSigner
 	planReceiptSignerErr    error
+	jobPhaseTimingRecorder  JobPhaseTimingRecorder
 }
 
 // JobsDeps bundles the optional jobs-layer dependencies used by
@@ -140,6 +141,13 @@ type IntakeRejectionRecorder interface {
 
 func (h *Handlers) WithIntakeRejectionRecorder(recorder IntakeRejectionRecorder) *Handlers {
 	h.intakeRejectionRecorder = recorder
+	return h
+}
+
+// WithJobPhaseTimingRecorder wires the bounded-label phase-duration
+// histogram sink (velox_job_phase_duration_seconds). Nil is a noop.
+func (h *Handlers) WithJobPhaseTimingRecorder(recorder JobPhaseTimingRecorder) *Handlers {
+	h.jobPhaseTimingRecorder = recorder
 	return h
 }
 

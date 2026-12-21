@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"velox-server/internal/logging"
+	velmetrics "velox-server/internal/metrics"
 	"velox-server/internal/store"
 	"velox-shared/contract"
 	pb "velox-shared/controltransport/pb"
@@ -35,6 +37,9 @@ func (h *Handler) handlePrefetchLifecycleEvent(workerID string, event *pb.Prefet
 		for _, timing := range event.GetPhaseTimings() {
 			if timing == nil || strings.TrimSpace(timing.GetPhase()) == "" {
 				continue
+			}
+			if sink, ok := h.prefetchTelemetry.(velmetrics.JobPhaseTimingSink); ok && sink != nil {
+				sink.RecordJobPhase(timing.GetPhase(), timing.GetOutcome(), time.Duration(timing.GetDurationMs())*time.Millisecond)
 			}
 			if err := h.dbStore.RecordJobPhaseTiming(context.Background(), store.JobPhaseTiming{
 				JobID: event.GetJobId(), TaskID: event.GetTaskId(), WorkerID: workerID, RunID: event.GetJobId(),

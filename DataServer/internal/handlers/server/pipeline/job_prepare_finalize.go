@@ -64,7 +64,7 @@ func (h *Handlers) PrepareJob() gin.HandlerFunc {
 		}
 		stages := append([]intakePhaseTiming(nil), collector.stages...)
 		stages = append(stages, intakePhaseTiming{phase: "decode", durationMS: decodeMS, outcome: "ok"}, intakePhaseTiming{phase: "master_intake", durationMS: time.Since(submitStarted).Milliseconds(), outcome: outcome})
-		persistIntakePhaseTimings(ctx, h.store, jobID, taskID, req.CompiledRenderPlanSHA256, stages)
+		persistIntakePhaseTimings(ctx, h.store, h.jobPhaseTimingRecorder, jobID, taskID, req.CompiledRenderPlanSHA256, stages)
 		if out.Status < http.StatusMultipleChoices {
 			out.Body["phase"] = "PREPARE"
 			if req.RuntimeAssetsPending {

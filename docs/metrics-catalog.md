@@ -237,6 +237,7 @@ copy-only job whose entire render was packet mux reported
 | 48f | `velox_job_succeeded_total`                | C    | Jobs reaching `SUCCEEDED` (asserted by `tests/e2e/workload-mtls` step 5) | count | _(none)_ | `jobs.status` on terminal transition | 90d | N |
 | 48g | `velox_job_failed_total`                   | C    | Jobs reaching `FAILED` (CANCELLED excluded, mirroring the error-rate policy) | count | _(none)_ | `jobs.status` on terminal transition | 90d | N |
 | 48h | `velox_job_e2e_duration_seconds`           | H    | Submit → terminal latency **by phase**: `queue` (submit→start), `execute` (start→terminal), `total` (submit→terminal). Never sum across phases — `total` contains the other two | seconds | `phase` | `jobs.created_at / started_at / completed_at` | 90d | N |
+| 48i | `velox_job_phase_duration_seconds`         | H    | Measured duration of one canonical job phase (master intake `plan_validation`/`asset_admission`/… and worker lifecycle `prejob_finalize`/`output_ready`/`cache_warm`/`evidence_persist`), from the durable `job_phase_timings` rows. Labels are closed vocabularies — unknown values collapse to `other`; job/task/plan ids never become labels | seconds | `phase`, `outcome` | `job_phase_timings.duration_ms/1000` | 90d | N |
 
 ---
 
