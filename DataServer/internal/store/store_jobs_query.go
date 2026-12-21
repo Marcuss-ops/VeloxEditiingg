@@ -224,6 +224,19 @@ func (s *SQLiteStore) GetJob(ctx context.Context, jobID string) (map[string]any,
 	return scanJobRow(row)
 }
 
+// LookupJobStatus returns only the lifecycle state needed by read-only job
+// reconciliation endpoints. A missing job is reported as found=false.
+func (s *SQLiteStore) LookupJobStatus(ctx context.Context, jobID string) (status string, found bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT status FROM jobs WHERE job_id = ?`, jobID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, wrapDBInfrastructure("LookupJobStatus", err)
+	}
+	return status, true, nil
+}
+
 // ListJobsByWorkspace returns jobs scoped to an InstaEdit workspace.
 // Pass workspaceID == 0 to list jobs without an explicit workspace
 // (legacy rows).

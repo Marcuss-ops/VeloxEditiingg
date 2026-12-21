@@ -16,7 +16,6 @@ package pipeline
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
@@ -140,12 +139,12 @@ func (h *Handlers) AdminLookupSubmittedJob() gin.HandlerFunc {
 				return
 			}
 		}
-		var status string
-		if err := h.store.DB().QueryRowContext(ctx, `SELECT status FROM jobs WHERE job_id=?`, jobID).Scan(&status); err != nil {
-			if !errors.Is(err, sql.ErrNoRows) {
-				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "store_failure"})
-				return
-			}
+		status, found, err := h.store.LookupJobStatus(ctx, jobID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "store_failure"})
+			return
+		}
+		if !found {
 			c.JSON(http.StatusOK, gin.H{"ok": true, "found": true, "job_id": jobID, "phase": phase, "dispatch_status": "forwarding_recorded"})
 			return
 		}
