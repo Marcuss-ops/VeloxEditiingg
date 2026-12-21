@@ -13,9 +13,11 @@ func TestPreparedAssetMediaVerificationUsesInputStreamRequirements(t *testing.T)
 		wantKind string
 		want     bool
 	}{
-		{"audio-only final audio", prefetch.PreparedAssetMetadata{MIMEType: "audio/mp4", Format: "mov,mp4,m4a", AudioCodec: "aac", DurationSec: 40, HasAudio: true, FfprobeOK: true}, "audio", true},
-		{"audio-only final audio in video mp4 container", prefetch.PreparedAssetMetadata{MIMEType: "video/mp4", Format: "mov,mp4,m4a", AudioCodec: "aac", DurationSec: 40, HasAudio: true, FfprobeOK: true}, "audio", true},
-		{"audio without stream", prefetch.PreparedAssetMetadata{MIMEType: "audio/mp4", Format: "mov,mp4,m4a", AudioCodec: "aac", DurationSec: 40, FfprobeOK: true}, "audio", false},
+		{"audio-only final audio", prefetch.PreparedAssetMetadata{MIMEType: "audio/mp4", Format: "mov,mp4,m4a", AudioCodec: "aac", DurationSec: 40, AudioSampleRateHz: 48000, AudioChannels: 2, HasAudio: true, FfprobeOK: true}, "audio", true},
+		{"audio-only final audio in video mp4 container", prefetch.PreparedAssetMetadata{MIMEType: "video/mp4", Format: "mov,mp4,m4a", AudioCodec: "aac", DurationSec: 40, AudioSampleRateHz: 48000, AudioChannels: 2, HasAudio: true, FfprobeOK: true}, "audio", true},
+		{"audio without stream", prefetch.PreparedAssetMetadata{MIMEType: "audio/mp4", Format: "mov,mp4,m4a", AudioCodec: "aac", DurationSec: 40, AudioSampleRateHz: 48000, AudioChannels: 2, FfprobeOK: true}, "audio", false},
+		{"audio without sample rate", prefetch.PreparedAssetMetadata{MIMEType: "audio/mp4", Format: "mov,mp4,m4a", AudioCodec: "aac", DurationSec: 40, AudioChannels: 2, HasAudio: true, FfprobeOK: true}, "audio", false},
+		{"audio without channel count", prefetch.PreparedAssetMetadata{MIMEType: "audio/mp4", Format: "mov,mp4,m4a", AudioCodec: "aac", DurationSec: 40, AudioSampleRateHz: 48000, HasAudio: true, FfprobeOK: true}, "audio", false},
 		{"video source", prefetch.PreparedAssetMetadata{MIMEType: "video/mp4", Format: "mov,mp4", Codec: "h264", DurationSec: 40, Width: 1920, Height: 1080, HasVideo: true, FfprobeOK: true}, "video", true},
 		{"image source", prefetch.PreparedAssetMetadata{MIMEType: "image/png", Format: "png_pipe", Width: 1200, Height: 800, HasVideo: true, FfprobeOK: true}, "image", true},
 		{"probe unavailable", prefetch.PreparedAssetMetadata{MIMEType: "audio/mp4", Format: "mp4", AudioCodec: "aac", DurationSec: 40, HasAudio: true}, "audio", false},
