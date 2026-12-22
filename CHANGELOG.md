@@ -1,4 +1,11 @@
-## [Unreleased] - 2026-12-21
+## [Unreleased] - 2026-12-22
+
+## [1.4.95] - 2026-12-22
+
+### Fixed
+
+- Allow the same task's durable FINALIZE commit to persist its certified, transformed render-plan hash while continuing to reject idempotency-key reuse across jobs/tasks and uncommitted plan changes.
+
 
 ## [1.4.93] - 2026-12-21
 

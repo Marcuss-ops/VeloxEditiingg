@@ -173,9 +173,17 @@ func (r *SQLiteTaskRepository) mergeTaskSpecPayload(ctx context.Context, taskID,
 		var existingJob, existingTask, existingPlan string
 		lookupErr := conn.QueryRowContext(ctx, `SELECT job_id,task_id,plan_sha256 FROM job_finalize_keys WHERE idempotency_key=?`, finalizeKey).Scan(&existingJob, &existingTask, &existingPlan)
 		if lookupErr == nil {
-			if existingJob != jobID || existingTask != taskID || existingPlan != "" && planSHA != "" && !strings.EqualFold(existingPlan, planSHA) {
+			planChanged := existingPlan != "" && planSHA != "" && !strings.EqualFold(existingPlan, planSHA)
+			finalizeStatus, _ := payload["runtime_finalize_status"].(string)
+			finalizerCommitted := strings.EqualFold(strings.TrimSpace(finalizeStatus), "SUCCEEDED")
+			if existingJob != jobID || existingTask != taskID || planChanged && !finalizerCommitted {
 				return nil, ErrFinalizeKeyReused
 			}
+			// The durable finalizer can certify and rewrite source bindings in the
+			// same task's compiled plan before committing it. That is a valid
+			// PREPARE -> FINALIZE transition, not reuse of the external idempotency
+			// key. Keep rejecting cross-job/task reuse and plan changes that are not
+			// part of a successful finalizer commit.
 		} else if errors.Is(lookupErr, sql.ErrNoRows) {
 			if _, err := conn.ExecContext(ctx, `INSERT INTO job_finalize_keys(idempotency_key,job_id,task_id,plan_sha256,created_at) VALUES(?,?,?,?,?)`, finalizeKey, jobID, taskID, planSHA, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 				return nil, wrapDBInfrastructure("task spec finalize key insert", err)
