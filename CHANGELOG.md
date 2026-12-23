@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-22
 
+## [1.4.97] - 2026-12-23
+
+### Fixed
+
+- Retain the plan-derived frame count after an infrastructure ffprobe failure when the copy-only native sidecar omits its aggregate frame counter; any non-zero counter that disagrees with the plan remains rejected.
+
 ## [1.4.96] - 2026-12-23
 
 ### Fixed

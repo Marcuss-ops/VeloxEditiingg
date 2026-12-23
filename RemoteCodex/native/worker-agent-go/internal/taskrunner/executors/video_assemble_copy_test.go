@@ -105,6 +105,44 @@ func TestVerifyFinalVideoOutputKeepsMuxerFactsWhenProbeIsKilled(t *testing.T) {
 	}
 }
 
+func TestVerifyFinalVideoOutputKeepsPlanFactsWhenMuxerFrameCountIsUnavailable(t *testing.T) {
+	previousProbe := probeMediaDetails
+	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
+		return publisher.MediaProbe{}, publisher.ErrProbeTimeout
+	}
+	t.Cleanup(func() { probeMediaDetails = previousProbe })
+
+	plan := copyOnlyPlan(strings.Repeat("a", 64), strings.Repeat("b", 64), 100, 100)
+	profile, err := validateCopyOnlyProfile(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := verifyFinalVideoOutput(context.Background(), "output.mp4", plan, profile, pipeline.RenderMetrics{})
+	if err != nil {
+		t.Fatalf("unavailable aggregate frame count rejected plan-certified output: %v", err)
+	}
+	if metadata.Probe != "native_muxer" || metadata.FrameCount != 24 || metadata.ProbeStatus != "PROBE_SKIPPED_MUXER_CERTIFIED" {
+		t.Fatalf("fallback metadata = %+v", metadata)
+	}
+}
+
+func TestVerifyFinalVideoOutputRejectsMuxerFrameCountMismatchOnProbeFailure(t *testing.T) {
+	previousProbe := probeMediaDetails
+	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
+		return publisher.MediaProbe{}, publisher.ErrProbeKilled
+	}
+	t.Cleanup(func() { probeMediaDetails = previousProbe })
+
+	plan := copyOnlyPlan(strings.Repeat("a", 64), strings.Repeat("b", 64), 100, 100)
+	profile, err := validateCopyOnlyProfile(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyFinalVideoOutput(context.Background(), "output.mp4", plan, profile, pipeline.RenderMetrics{Frames: 23}); err == nil || !strings.Contains(err.Error(), "independent output ffprobe failed") {
+		t.Fatalf("muxer frame count mismatch = %v, want fail-closed output validation", err)
+	}
+}
+
 func TestVerifyFinalVideoOutputDoesNotSkipDeterministicProbeFailure(t *testing.T) {
 	previousProbe := probeMediaDetails
 	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {

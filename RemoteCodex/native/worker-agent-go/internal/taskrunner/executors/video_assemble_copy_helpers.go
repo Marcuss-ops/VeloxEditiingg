@@ -40,7 +40,10 @@ func verifyFinalVideoOutput(ctx context.Context, path string, plan *contract.Com
 		// declared or uploaded. Parse/content failures remain fail-closed below.
 		if errors.Is(err, publisher.ErrProbeTimeout) || errors.Is(err, publisher.ErrProbeKilled) {
 			frameCount, ok := expectedOutputFrameCount(plan.DurationUS, plan.Output.FPSNum, plan.Output.FPSDen)
-			if ok && metrics.Frames == frameCount {
+			// Some copy-only sidecars omit the aggregate frames field entirely
+			// (zero means unavailable). A reported non-zero mismatch is still a
+			// deterministic plan violation and remains rejected.
+			if ok && (metrics.Frames == 0 || metrics.Frames == frameCount) {
 				return &executor.ArtifactMediaMetadata{
 					VideoDurationUS: plan.DurationUS, AudioDurationUS: plan.DurationUS,
 					FrameCount: frameCount, Width: profile.Width, Height: profile.Height,
