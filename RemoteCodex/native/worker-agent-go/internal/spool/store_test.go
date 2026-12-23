@@ -13,6 +13,7 @@ package spool
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -410,12 +411,15 @@ func TestLifecycle_CASConflicts_OutOfFromState(t *testing.T) {
 		}
 	}
 
-	// 1) MarkReady → 2) MarkReady again should fail (already moved off RENDERING).
+	// 1) A replay with identical bytes is safe after the row moved forward.
 	if err := s.MarkReady(ctx, e.SpoolID, strings.Repeat("f", 64), 64); err != nil {
 		t.Fatalf("first MarkReady → %v", err)
 	}
-	if err := s.MarkReady(ctx, e.SpoolID, strings.Repeat("f", 64), 64); err == nil {
-		t.Fatalf("second MarkReady: expected CAS conflict")
+	if err := s.MarkReady(ctx, e.SpoolID, strings.Repeat("f", 64), 64); err != nil {
+		t.Fatalf("same-content MarkReady replay should be idempotent: %v", err)
+	}
+	if err := s.MarkReady(ctx, e.SpoolID, strings.Repeat("e", 64), 64); !errors.Is(err, ErrIncompatibleSpool) {
+		t.Fatalf("different-content MarkReady replay = %v, want ErrIncompatibleSpool", err)
 	}
 }
 

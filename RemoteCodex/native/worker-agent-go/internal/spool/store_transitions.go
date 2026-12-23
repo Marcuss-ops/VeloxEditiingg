@@ -25,8 +25,10 @@ package spool
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -36,16 +38,36 @@ import (
 // ────────────────────────────────────────────────────────────────────────
 
 // MarkReady transitions RENDERING → OUTPUT_READY, stamping the
-// SHA-256 (mandatory) and SizeBytes. Idempotent if the row is already
-// OUTPUT_READY (returns nil ErrCASConflict).
+// SHA-256 (mandatory) and SizeBytes. A replay after a concurrent uploader
+// advanced the same row is successful only when the persisted content
+// identity matches; a different identity remains a hard conflict.
 func (s *Store) MarkReady(ctx context.Context, spoolID, sha256Hex string, sizeBytes int64) error {
 	if len(sha256Hex) != 64 {
 		return fmt.Errorf("spool.MarkReady: sha256 must be 64 hex chars (got %d)", len(sha256Hex))
 	}
-	return s.transition(ctx, spoolID, StatusRendering, StatusOutputReady, map[string]any{
+	err := s.transition(ctx, spoolID, StatusRendering, StatusOutputReady, map[string]any{
 		"sha256":     sha256Hex,
 		"size_bytes": sizeBytes,
 	})
+	if !errors.Is(err, ErrCASConflict) {
+		return err
+	}
+	current, readErr := s.Get(ctx, spoolID)
+	if readErr != nil {
+		return errors.Join(err, fmt.Errorf("spool.MarkReady: read replay state: %w", readErr))
+	}
+	if current == nil {
+		return err
+	}
+	switch current.Status {
+	case StatusOutputReady, StatusUploadPending, StatusUploading, StatusUploaded, StatusCommitted:
+		if strings.EqualFold(current.SHA256, sha256Hex) && current.SizeBytes == sizeBytes {
+			return nil
+		}
+		return fmt.Errorf("%w: spool=%s ready replay content identity differs", ErrIncompatibleSpool, spoolID)
+	default:
+		return err
+	}
 }
 
 // MarkUploadPending transitions OUTPUT_READY → UPLOAD_PENDING,
