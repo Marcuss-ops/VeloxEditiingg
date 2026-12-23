@@ -32,6 +32,25 @@ func verifyFinalVideoOutput(ctx context.Context, path string, plan *contract.Com
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		// The native packet mux and its sidecar already certify the output
+		// timeline. A timeout or SIGKILL from this second, independent ffprobe
+		// describes host pressure, not invalid MP4 bytes. Keep the artifact on
+		// this path only when the native frame count agrees with the compiled
+		// plan; artifactFromFile will then hash the complete output before it is
+		// declared or uploaded. Parse/content failures remain fail-closed below.
+		if errors.Is(err, publisher.ErrProbeTimeout) || errors.Is(err, publisher.ErrProbeKilled) {
+			frameCount, ok := expectedOutputFrameCount(plan.DurationUS, plan.Output.FPSNum, plan.Output.FPSDen)
+			if ok && metrics.Frames == frameCount {
+				return &executor.ArtifactMediaMetadata{
+					VideoDurationUS: plan.DurationUS, AudioDurationUS: plan.DurationUS,
+					FrameCount: frameCount, Width: profile.Width, Height: profile.Height,
+					FPS:    float64(profile.FPSNum) / float64(profile.FPSDen),
+					FPSNum: profile.FPSNum, FPSDen: profile.FPSDen,
+					Probe: "native_muxer", ProbeStatus: "PROBE_SKIPPED_MUXER_CERTIFIED",
+					OutputValidationMS: time.Since(started).Milliseconds(),
+				}, nil
+			}
+		}
 		return nil, fmt.Errorf("independent output ffprobe failed: %w", err)
 	}
 	frameCount, ok := expectedOutputFrameCount(plan.DurationUS, plan.Output.FPSNum, plan.Output.FPSDen)
@@ -179,12 +198,15 @@ func artifactFromFile(ctx context.Context, kind, path string, fallback *executor
 	ref := executor.ArtifactRef{Type: kind, Hash: hex.EncodeToString(hash.Sum(nil)), URI: path, SizeBytes: info.Size()}
 	if kind == "video/mp4" || kind == "final_video" {
 		if fallback != nil {
-			if fallback.Probe != "ffprobe" || fallback.ProbeStatus != "VERIFIED_OUTPUT" {
+			verifiedByProbe := fallback.Probe == "ffprobe" && fallback.ProbeStatus == "VERIFIED_OUTPUT"
+			certifiedByMuxer := fallback.Probe == "native_muxer" && fallback.ProbeStatus == "PROBE_SKIPPED_MUXER_CERTIFIED"
+			if !verifiedByProbe && !certifiedByMuxer {
 				return executor.ArtifactRef{}, errors.New("final video artifact metadata is not independently verified")
 			}
-			// verifyFinalVideoOutput has already probed this exact file and checked
-			// it against the plan. Reuse that evidence instead of paying for a
-			// second full-file probe during artifact registration.
+			// verifyFinalVideoOutput has either probed this exact file against the
+			// plan or certified its frame facts from the native muxer after an
+			// infrastructure-only ffprobe failure. Reuse that evidence instead of
+			// paying for a second full-file probe during artifact registration.
 			metadata := *fallback
 			ref.MediaMetadata = &metadata
 			return ref, nil

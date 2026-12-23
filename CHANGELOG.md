@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-22
 
+## [1.4.96] - 2026-12-23
+
+### Fixed
+
+- Preserve native muxer-certified output metadata when the independent final ffprobe is killed or times out under host pressure, provided the muxed frame count matches the compiled render plan. Deterministic probe failures remain rejected.
+
 ## [1.4.95] - 2026-12-22
 
 ### Fixed

@@ -84,6 +84,44 @@ func TestVerifyFinalVideoOutputRejectsWrongDecodedFrameCount(t *testing.T) {
 	}
 }
 
+func TestVerifyFinalVideoOutputKeepsMuxerFactsWhenProbeIsKilled(t *testing.T) {
+	previousProbe := probeMediaDetails
+	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
+		return publisher.MediaProbe{}, publisher.ErrProbeKilled
+	}
+	t.Cleanup(func() { probeMediaDetails = previousProbe })
+
+	plan := copyOnlyPlan(strings.Repeat("a", 64), strings.Repeat("b", 64), 100, 100)
+	profile, err := validateCopyOnlyProfile(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := verifyFinalVideoOutput(context.Background(), "output.mp4", plan, profile, pipeline.RenderMetrics{Frames: 24})
+	if err != nil {
+		t.Fatalf("infrastructure probe failure rejected native mux facts: %v", err)
+	}
+	if metadata.Probe != "native_muxer" || metadata.ProbeStatus != "PROBE_SKIPPED_MUXER_CERTIFIED" || metadata.FrameCount != 24 || metadata.VideoDurationUS != plan.DurationUS {
+		t.Fatalf("fallback metadata = %+v", metadata)
+	}
+}
+
+func TestVerifyFinalVideoOutputDoesNotSkipDeterministicProbeFailure(t *testing.T) {
+	previousProbe := probeMediaDetails
+	probeMediaDetails = func(context.Context, string) (publisher.MediaProbe, error) {
+		return publisher.MediaProbe{}, errors.New("invalid MP4 stream")
+	}
+	t.Cleanup(func() { probeMediaDetails = previousProbe })
+
+	plan := copyOnlyPlan(strings.Repeat("a", 64), strings.Repeat("b", 64), 100, 100)
+	profile, err := validateCopyOnlyProfile(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyFinalVideoOutput(context.Background(), "output.mp4", plan, profile, pipeline.RenderMetrics{Frames: 24}); err == nil || !strings.Contains(err.Error(), "independent output ffprobe failed") {
+		t.Fatalf("deterministic probe failure = %v, want fail-closed output validation", err)
+	}
+}
+
 func TestWorkerReceiptVerifierRejectsTamperingAndExpiry(t *testing.T) {
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
