@@ -56,6 +56,7 @@ func TestLastRuntimePrepareActivityReadsDurableJobProgress(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO job_events(timestamp,job_id,event,raw_json) VALUES
 		('2026-12-23T09:00:00Z','job-1','prefetch.asset_ready','{}'),
 		('2026-12-23T09:03:00Z','job-1','prefetch.download_started','{}'),
+		('2026-12-23T09:03:00.500Z','job-1','prefetch.asset_ready','{}'),
 		('2026-12-23T09:02:00Z','job-1','lease.offered','{}')`); err != nil {
 		t.Fatal(err)
 	}
@@ -63,9 +64,9 @@ func TestLastRuntimePrepareActivityReadsDurableJobProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "2026-12-23T09:03:00Z"
-	if activity.Format(time.RFC3339) != want {
-		t.Fatalf("activity=%s want=%s", activity.Format(time.RFC3339), want)
+	want := time.Date(2026, 12, 23, 9, 3, 0, 500_000_000, time.UTC)
+	if !activity.Equal(want) {
+		t.Fatalf("activity=%s want=%s", activity.Format(time.RFC3339Nano), want.Format(time.RFC3339Nano))
 	}
 }
 

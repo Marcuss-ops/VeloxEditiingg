@@ -37,20 +37,23 @@ func (r *SQLiteTaskRepository) LastRuntimePrepareActivity(ctx context.Context, t
 	if r == nil || r.store == nil || r.store.db == nil {
 		return time.Time{}, fmt.Errorf("task repository: store is not initialized")
 	}
-	var timestamp sql.NullString
+	var timestamp string
 	err := r.store.db.QueryRowContext(ctx, `
-		SELECT MAX(e.timestamp)
+		SELECT e.timestamp
 		FROM tasks t
-		LEFT JOIN job_events e ON e.job_id=t.job_id
-		  AND (e.event LIKE 'prefetch.%' OR e.event LIKE 'lease.%')
-		WHERE t.task_id=?`, taskID).Scan(&timestamp)
+		JOIN job_events e ON e.job_id=t.job_id
+		WHERE t.task_id=? AND (e.event LIKE 'prefetch.%' OR e.event LIKE 'lease.%')
+		ORDER BY julianday(e.timestamp) DESC, e.rowid DESC LIMIT 1`, taskID).Scan(&timestamp)
 	if err != nil {
+		if err == sql.ErrNoRows {
+			return time.Time{}, nil
+		}
 		return time.Time{}, fmt.Errorf("task repository: read runtime prepare activity %s: %w", taskID, err)
 	}
-	if !timestamp.Valid || timestamp.String == "" {
+	if timestamp == "" {
 		return time.Time{}, nil
 	}
-	parsed, err := parsePersistedWorkerTimestamp(timestamp.String, "job_events.timestamp")
+	parsed, err := parsePersistedWorkerTimestamp(timestamp, "job_events.timestamp")
 	if err != nil {
 		return time.Time{}, fmt.Errorf("task repository: parse runtime prepare activity %s: %w", taskID, err)
 	}
