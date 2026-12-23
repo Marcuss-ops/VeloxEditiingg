@@ -412,7 +412,32 @@ func (p *RuntimeFinalizationProcessor) validateFinalizedAdmission(ctx context.Co
 	}
 	checker, _ := p.assets.(voiceoverassets.AssetAdmissionChecker)
 	certReader, _ := p.assets.(videoSourceCertificateReader)
-	return validateFinalizedPlanAdmission(ctx, checker, certReader, planJSON)
+	bindings, err := runtimeBindingsFromPayload(patch)
+	if err != nil {
+		return fmt.Errorf("runtime finalizer: read patch runtime bindings: %w", err)
+	}
+	merged, err := appendRuntimeAssetBindings(bindings, current["runtime_assets"])
+	if err != nil {
+		return fmt.Errorf("runtime finalizer: merge runtime asset bindings: %w", err)
+	}
+	return validateFinalizedPlanAdmission(ctx, checker, certReader, planJSON, merged)
+}
+
+func runtimeBindingsFromPayload(payload map[string]interface{}) ([]map[string]interface{}, error) {
+	if payload == nil {
+		return nil, nil
+	}
+	bindings, err := appendRuntimeAssetBindings(nil, payload["runtime_assets"])
+	if err != nil {
+		return nil, err
+	}
+	if runtimePayload, ok := payload["runtime_payload"].(map[string]interface{}); ok {
+		bindings, err = appendRuntimeAssetBindings(bindings, runtimePayload["runtime_assets"])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return bindings, nil
 }
 
 func (p *RuntimeFinalizationProcessor) commitFinalization(ctx context.Context, candidate taskgraph.RuntimeFinalizationCandidate, patch map[string]interface{}) error {

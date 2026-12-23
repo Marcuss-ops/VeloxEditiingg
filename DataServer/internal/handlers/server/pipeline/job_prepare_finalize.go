@@ -274,14 +274,19 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "invalid_runtime_assets", "message": bindingErr.Error()})
 			return
 		}
+		if errs := ValidateRuntimeAssetSourceURLs(bindings, h.cfg); len(errs) > 0 {
+			status, body := ssrfValidationErrorEnvelope(errs)
+			c.JSON(status, body)
+			return
+		}
 		asyncFinalize := requiresAsyncStockPreparation(planJSON, bindings)
 		if !asyncFinalize {
-			if admissionErr := validateFinalizedPlanAdmission(c.Request.Context(), h.assetAdmissionChecker, h.assetService, planJSON); admissionErr != nil {
+			if admissionErr := validateFinalizedPlanAdmission(c.Request.Context(), h.assetAdmissionChecker, h.assetService, planJSON, bindings); admissionErr != nil {
 				var pending *pendingAssetAdmissionError
 				if errors.As(admissionErr, &pending) {
 					asyncFinalize = true
 				} else {
-					c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "invalid_assets", "message": "finalized assets failed admission or verified range validation"})
+					c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "invalid_assets", "message": admissionErr.Error()})
 					return
 				}
 			}

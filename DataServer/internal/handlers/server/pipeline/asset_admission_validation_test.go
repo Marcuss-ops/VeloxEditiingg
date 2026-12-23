@@ -2,9 +2,12 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	voiceoverassets "velox-server/internal/assets"
 	"velox-shared/contract"
 )
 
@@ -56,5 +59,73 @@ func TestPreparedAssemblyVideoDoesNotRequireSourceCertificate(t *testing.T) {
 	}
 	if plan.Assets[0].SourceCertificate != certificate {
 		t.Fatal("registered source certificate was not attached to the plan copy")
+	}
+}
+
+func TestFinalAudioRuntimeBindingRequiresExactContentIdentityAndLocator(t *testing.T) {
+	sha := strings.Repeat("d", 64)
+	audio := contract.FinalAudioV2{AssetID: sha, SHA256: sha, SizeBytes: 45310103}
+	binding := map[string]interface{}{
+		"asset_id": sha, "sha256": sha, "size_bytes": int64(45310103),
+		"role": "final_audio", "source_uri": "https://objects.example/audio.m4a?sig=opaque",
+	}
+	if !hasExactRuntimeFinalAudioBinding(audio, []map[string]interface{}{binding}) {
+		t.Fatal("exact external final_audio runtime binding should satisfy the plan identity")
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(map[string]interface{})
+	}{
+		{name: "different hash", mutate: func(value map[string]interface{}) { value["sha256"] = strings.Repeat("e", 64) }},
+		{name: "different size", mutate: func(value map[string]interface{}) { value["size_bytes"] = int64(45310104) }},
+		{name: "wrong role", mutate: func(value map[string]interface{}) { value["role"] = "stock" }},
+		{name: "no remote locator", mutate: func(value map[string]interface{}) { delete(value, "source_uri") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := make(map[string]interface{}, len(binding))
+			for key, value := range binding {
+				candidate[key] = value
+			}
+			tc.mutate(candidate)
+			if hasExactRuntimeFinalAudioBinding(audio, []map[string]interface{}{candidate}) {
+				t.Fatal("non-matching runtime asset binding must not bypass catalog admission")
+			}
+		})
+	}
+}
+
+type unregisteredAudioAdmission struct{}
+
+func (unregisteredAudioAdmission) AdmissionPreflight(_ context.Context, requirements []voiceoverassets.AssetAdmissionRequirement) (*voiceoverassets.AssetAdmissionReport, error) {
+	items := make([]voiceoverassets.AssetAdmissionItem, 0, len(requirements))
+	for _, requirement := range requirements {
+		items = append(items, voiceoverassets.AssetAdmissionItem{AssetID: requirement.AssetID, State: "REJECTED", Issue: "asset_not_registered"})
+	}
+	return &voiceoverassets.AssetAdmissionReport{Items: items}, nil
+}
+
+func TestFinalAudioRuntimeBindingWaitsForWorkerEvidence(t *testing.T) {
+	sha := strings.Repeat("d", 64)
+	plan := contract.CompiledRenderPlanV2{
+		FinalAudio: contract.FinalAudioV2{AssetID: sha, SHA256: sha, SizeBytes: 45310103},
+		Assets:     []contract.AssetRefV2{{AssetID: sha, Kind: "final_audio", SHA256: sha, SizeBytes: 45310103}},
+	}
+	rawPlan, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := map[string]interface{}{
+		"asset_id": sha, "sha256": sha, "size_bytes": int64(45310103),
+		"role": "final_audio", "source_uri": "https://objects.example/audio.m4a?sig=opaque",
+	}
+	err = validateFinalizedPlanAdmission(context.Background(), unregisteredAudioAdmission{}, nil, string(rawPlan), []map[string]interface{}{binding})
+	var pending *pendingAssetAdmissionError
+	if !errors.As(err, &pending) || pending.Reason != "worker_final_audio_evidence_missing" || len(pending.Missing) != 1 || pending.Missing[0].AssetID != sha {
+		t.Fatalf("exact but unverified runtime audio should wait for worker evidence, got %v", err)
+	}
+	if err := validateFinalizedPlanAdmission(context.Background(), unregisteredAudioAdmission{}, nil, string(rawPlan)); err == nil {
+		t.Fatal("unbound final audio must not be accepted or deferred")
 	}
 }

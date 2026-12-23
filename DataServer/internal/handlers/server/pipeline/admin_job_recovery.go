@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/store"
+	"velox-server/internal/taskgraph"
 	"velox-shared/contract"
 )
 
@@ -43,7 +44,34 @@ func (h *Handlers) AdminJobRecovery() gin.HandlerFunc {
 			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_not_eligible_for_assembly_recovery", "job_id": jobID})
 			return
 		}
-		if err := validateFinalizedPlanAdmission(c.Request.Context(), h.assetAdmissionChecker, h.assetService, planJSON); err != nil {
+		var runtimeAssets []map[string]interface{}
+		if h.jobs.TaskReader != nil {
+			if task, taskErr := h.jobs.TaskReader.GetByJobID(c.Request.Context(), jobID); taskErr == nil && task != nil {
+				if specs, ok := h.jobs.TaskReader.(taskgraph.TaskSpecStore); ok {
+					if payload, payloadErr := specs.GetTaskSpecPayload(c.Request.Context(), task.ID); payloadErr == nil {
+						var bindingErr error
+						runtimeAssets, bindingErr = runtimeBindingsFromPayload(payload)
+						if bindingErr != nil {
+							c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
+							return
+						}
+						if finalizeRequest, ok := payload[runtimeFinalizeRequestKey].(map[string]interface{}); ok {
+							requestAssets, requestErr := runtimeBindingsFromPayload(finalizeRequest)
+							if requestErr != nil {
+								c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
+								return
+							}
+							runtimeAssets = append(runtimeAssets, requestAssets...)
+						}
+					}
+				}
+			}
+		}
+		if errs := ValidateRuntimeAssetSourceURLs(runtimeAssets, h.cfg); len(errs) > 0 {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
+			return
+		}
+		if err := validateFinalizedPlanAdmission(c.Request.Context(), h.assetAdmissionChecker, h.assetService, planJSON, runtimeAssets); err != nil {
 			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
 			return
 		}

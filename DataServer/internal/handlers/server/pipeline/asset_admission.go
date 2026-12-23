@@ -254,7 +254,7 @@ func (e *pendingAssetAdmissionError) Error() string {
 	return "asset admission pending verification: " + e.Reason
 }
 
-func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets.AssetAdmissionChecker, certReader videoSourceCertificateReader, planJSON string) error {
+func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets.AssetAdmissionChecker, certReader videoSourceCertificateReader, planJSON string, runtimeAssets ...[]map[string]interface{}) error {
 	if strings.TrimSpace(planJSON) == "" {
 		return nil
 	}
@@ -272,6 +272,15 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 	if len(requirements) == 0 {
 		return nil
 	}
+	// Producer-owned final_audio may not yet be in the Master catalog when the
+	// HTTP FINALIZE arrives. Its exact runtime binding allows the durable
+	// finalizer to wait for worker byte/media evidence; it never substitutes for
+	// that evidence or lets an unverified plan reach the task graph.
+	var bindings []map[string]interface{}
+	if len(runtimeAssets) > 0 {
+		bindings = runtimeAssets[0]
+	}
+	finalAudioRuntimeBound := hasExactRuntimeFinalAudioBinding(plan.FinalAudio, bindings)
 	// Certified video sources are intentionally stored as immutable evidence,
 	// not as Master-owned blobs in `assets` (see PutVideoSourceCertificate).
 	// validatePlanSourceCertificates above binds each plan SHA to the exact
@@ -326,6 +335,12 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 			}
 			seen[item.AssetID] = struct{}{}
 			if item.State != "READY_LOCAL" && item.State != "READY_EXTERNAL" && item.State != "READY_WORKER" {
+				if finalAudioRuntimeBound && strings.EqualFold(item.AssetID, strings.TrimSpace(plan.FinalAudio.AssetID)) && item.Issue == "asset_not_registered" {
+					return &pendingAssetAdmissionError{
+						Missing: []taskgraph.RuntimeMissingAsset{{AssetID: item.AssetID, Role: "final_audio", Status: "VERIFYING"}},
+						Reason:  "worker_final_audio_evidence_missing",
+					}
+				}
 				if item.State == "PENDING_VERIFICATION" {
 					role := kindByID[item.AssetID]
 					if len(item.Paths) > 0 && strings.Contains(item.Paths[0], "final_audio") {
@@ -359,6 +374,30 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 		return fmt.Errorf("finalized plan exceeds verified media bounds: %w", err)
 	}
 	return nil
+}
+
+func hasExactRuntimeFinalAudioBinding(audio contract.FinalAudioV2, bindings []map[string]interface{}) bool {
+	assetID := strings.TrimSpace(audio.AssetID)
+	sha := strings.ToLower(strings.TrimSpace(audio.SHA256))
+	if assetID == "" || len(sha) != 64 || audio.SizeBytes <= 0 {
+		return false
+	}
+	for _, binding := range bindings {
+		if binding == nil || !strings.EqualFold(strings.TrimSpace(runtimeBindingString(binding, "role")), "final_audio") {
+			continue
+		}
+		id := strings.TrimSpace(runtimeBindingString(binding, "asset_id"))
+		if id == "" {
+			id = strings.TrimSpace(runtimeBindingString(binding, "asset_key"))
+		}
+		if id != assetID || !strings.EqualFold(strings.TrimSpace(runtimeBindingString(binding, "sha256")), sha) || runtimeBindingInt64(binding, "size_bytes") != audio.SizeBytes {
+			continue
+		}
+		if strings.TrimSpace(runtimeBindingString(binding, "source_uri")) != "" || strings.TrimSpace(runtimeBindingString(binding, "url")) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // applySourceCertificateMediaMetadata fills the media projection required by
