@@ -86,7 +86,9 @@ func (w *Worker) markOutputSpoolReady(ctx context.Context, entries []spool.Spool
 		ref := report.Outputs[i]
 		if entries[i].Status == spool.StatusRendering {
 			if err := w.outputSpool.MarkReady(ctx, entries[i].SpoolID, ref.Hash, ref.SizeBytes); err != nil {
-				return err
+				if !errors.Is(err, spool.ErrCASConflict) || !spoolEntryAlreadyReady(ctx, w.outputSpool, entries[i].SpoolID, ref.Hash, ref.SizeBytes) {
+					return err
+				}
 			}
 			entries[i].Status = spool.StatusOutputReady
 		} else {
@@ -98,6 +100,23 @@ func (w *Worker) markOutputSpoolReady(ctx context.Context, entries []spool.Spool
 		entries[i].SizeBytes = ref.SizeBytes
 	}
 	return nil
+}
+
+// An early upload can advance the spool row after registerOutputSpoolRendering
+// returns but before this normal publication path marks it ready. In that case
+// the CAS conflict is benign only when the persisted content identity matches
+// this task output and the lifecycle has already reached a publishable state.
+func spoolEntryAlreadyReady(ctx context.Context, store *spool.Store, spoolID, sha256 string, sizeBytes int64) bool {
+	entry, err := store.Get(ctx, spoolID)
+	if err != nil || entry == nil || entry.SHA256 != sha256 || entry.SizeBytes != sizeBytes {
+		return false
+	}
+	switch entry.Status {
+	case spool.StatusOutputReady, spool.StatusUploadPending, spool.StatusUploading, spool.StatusUploaded, spool.StatusCommitted:
+		return true
+	default:
+		return false
+	}
 }
 
 func (w *Worker) stashUploadPlan(ctx context.Context, entry spool.SpoolEntry, plan *pb.ArtifactUploadPlan, targetPB *pb.UploadTarget) error {
