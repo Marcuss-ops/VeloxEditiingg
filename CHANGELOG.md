@@ -1,5 +1,17 @@
 ## [Unreleased] - 2026-12-23
 
+### Added
+
+- Worker task receipts now include a distinct `output_validation` phase with measured duration and failure details; the Master M2M status response exposes the latest 100 worker phases under `worker_timing.phases`.
+
+### Fixed
+
+- FINALIZE now waits for Worker media evidence when a Producer-bound final audio asset is not yet in the Master catalog; the plan binding alone never satisfies admission, and invalid or missing asset bindings are reported before task graph commit.
+- Runtime asset PREPARE expires after 45 minutes without durable prefetch or lease activity, so long but progressing preparation is not failed by its total age.
+- Worker spool readiness replays are idempotent only when the persisted SHA-256 and size match, avoiding false CAS failures while rejecting changed output identity.
+
+## [1.4.99] - 2026-12-23
+
 ### Fixed
 
 - FINALIZE now waits for Worker media evidence when a Producer-bound final audio asset is not yet in the Master catalog; the plan binding alone never satisfies admission, and invalid or missing asset bindings are reported before task graph commit.

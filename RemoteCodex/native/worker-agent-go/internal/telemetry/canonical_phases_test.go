@@ -205,7 +205,7 @@ func TestPhaseTimer_NilReceiverSafe(t *testing.T) {
 
 // TestMapLegacyPhase_KnownPhases: every legacy 5-phase name maps to a
 // non-empty slice of canonical phases whose union covers the documented
-// 12-phase shape.
+// canonical phase shape.
 func TestMapLegacyPhase_KnownPhases(t *testing.T) {
 	cases := []struct {
 		legacy string
@@ -275,7 +275,7 @@ func TestCanonicalPhaseOrder_Stable(t *testing.T) {
 	want := []string{
 		"queue", "asset_wait", "cache_lookup", "download",
 		"decode", "compile", "simulate", "render", "composite",
-		"encode", "upload", "finalize",
+		"encode", "output_validation", "upload", "finalize",
 	}
 	if len(CanonicalPhaseOrder) != len(want) {
 		t.Fatalf("CanonicalPhaseOrder length = %d, want %d", len(CanonicalPhaseOrder), len(want))

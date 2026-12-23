@@ -244,6 +244,7 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 					workerTiming["wall_clock_ms"] = snap.Telemetry.WallClockMS
 					workerTiming["waterfall"] = snap.Telemetry.Waterfall
 					workerTiming["asset_preparation"] = snap.Telemetry.AssetPreparation
+					workerTiming["phases"] = snap.Telemetry.Phases
 				}
 				if snap.WorkerSnapshotID != "" || snap.WorkerGitSHA != "" || snap.WorkerVersion != "" || snap.EngineVersion != "" || snap.DockerImageDigest != "" {
 					workerRuntime = gin.H{

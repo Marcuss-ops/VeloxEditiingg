@@ -22,6 +22,7 @@ import (
 	"velox-worker-agent/internal/executor"
 	"velox-worker-agent/internal/publisher"
 	"velox-worker-agent/internal/runtimeassets"
+	"velox-worker-agent/internal/telemetry"
 	"velox-worker-agent/pkg/logger"
 	"velox-worker-agent/pkg/storage"
 	"velox-worker-agent/pkg/video/pipeline"
@@ -225,6 +226,37 @@ type storageExecutionContext struct {
 }
 
 func (c *storageExecutionContext) StorageResolver() *storage.Resolver { return c.resolver }
+
+type recordingExecutionContext struct {
+	executor.ExecutionContext
+	recorder *telemetry.EventRecorder
+}
+
+func (c *recordingExecutionContext) Recorder() *telemetry.EventRecorder { return c.recorder }
+
+func TestRecordOutputValidationPreservesSuccessAndFailure(t *testing.T) {
+	started := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "success", want: telemetry.StatusOK},
+		{name: "failure", err: errors.New("ffprobe deadline exceeded"), want: telemetry.StatusFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := telemetry.NewEventRecorder()
+			recordOutputValidation(&recordingExecutionContext{recorder: recorder}, started, started.Add(2*time.Second), tc.err)
+			got := recorder.Snapshot()
+			if len(got) != 1 || got[0].Phase != "output_validation" || got[0].DurationMS != 2000 || got[0].Status != tc.want {
+				t.Fatalf("recorded validation = %+v, want one %s output_validation event lasting 2000ms", got, tc.want)
+			}
+			if tc.err != nil && got[0].ErrorMessage != tc.err.Error() {
+				t.Fatalf("error message = %q, want %q", got[0].ErrorMessage, tc.err.Error())
+			}
+		})
+	}
+}
 
 // keyframeUnsafeRenderClient always fails the native render with the exact
 // keyframe-safety rejection emitted by the C++ packet mux. It records whether

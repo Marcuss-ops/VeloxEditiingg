@@ -1,11 +1,11 @@
 // canonical_phases.go — Scorecard v1 canonical phase model.
 //
-// PR-3.3 ships a 5-phase runner; Scorecard v1 (F3+) collapses the 5
-// legacy phases into 12 canonical, finer-grained phases that survive
+// PR-3.3 ships a 5-phase runner; Scorecard v1 (F3+) projects the 5
+// legacy phases onto 13 canonical, finer-grained phases that survive
 // independently on the wire and in Prometheus graphs:
 //
 //	queue, asset_wait, cache_lookup, download,
-//	decode, compile, simulate, render, composite, encode,
+//	decode, compile, simulate, render, composite, encode, output_validation,
 //	upload, finalize.
 //
 // The TaskRunner today emits only the 5 legacy boundary phases
@@ -29,7 +29,7 @@ import (
 	sharedtelemetry "velox-shared/telemetry"
 )
 
-// Canonical 12 phase names. Lower-case, snake_case, with stable
+// Canonical phase names. Lower-case, snake_case, with stable
 // ordering. SCORECARD-CANONICAL-PHASES-V1 — do NOT rename without
 // updating Scorecard dashboards, audit rollups, and the master-side
 // 5→12 mapper.
@@ -42,27 +42,28 @@ import (
 // instead of drifting silently. String constants rather than typed enum so
 // wire shape stays a plain string (already true on PhaseMarker.Name).
 const (
-	PhaseQueue       = sharedtelemetry.PhaseQueue
-	PhaseAssetWait   = sharedtelemetry.PhaseAssetWait
-	PhaseCacheLookup = sharedtelemetry.PhaseCacheLookup
-	PhaseDownload    = sharedtelemetry.PhaseDownload
-	PhaseDecode      = sharedtelemetry.PhaseDecode
-	PhaseCompile     = sharedtelemetry.PhaseCompile
-	PhaseSimulate    = sharedtelemetry.PhaseSimulate
-	PhaseRender      = sharedtelemetry.PhaseRender
-	PhaseComposite   = sharedtelemetry.PhaseComposite
-	PhaseEncode      = sharedtelemetry.PhaseEncode
-	PhaseUpload      = sharedtelemetry.PhaseUpload
-	PhaseFinalize    = sharedtelemetry.PhaseFinalize
+	PhaseQueue            = sharedtelemetry.PhaseQueue
+	PhaseAssetWait        = sharedtelemetry.PhaseAssetWait
+	PhaseCacheLookup      = sharedtelemetry.PhaseCacheLookup
+	PhaseDownload         = sharedtelemetry.PhaseDownload
+	PhaseDecode           = sharedtelemetry.PhaseDecode
+	PhaseCompile          = sharedtelemetry.PhaseCompile
+	PhaseSimulate         = sharedtelemetry.PhaseSimulate
+	PhaseRender           = sharedtelemetry.PhaseRender
+	PhaseComposite        = sharedtelemetry.PhaseComposite
+	PhaseEncode           = sharedtelemetry.PhaseEncode
+	PhaseOutputValidation = sharedtelemetry.PhaseOutputValidation
+	PhaseUpload           = sharedtelemetry.PhaseUpload
+	PhaseFinalize         = sharedtelemetry.PhaseFinalize
 )
 
-// CanonicalPhaseOrder is the stable ordering for the 12 canonical
+// CanonicalPhaseOrder is the stable ordering for the canonical
 // phases. Exposed so tests, dashboards, and rollups can rely on a
 // deterministic iteration order without resorting to map-print
 // randomness.
 var CanonicalPhaseOrder = sharedtelemetry.CanonicalPhaseOrder()
 
-// IsCanonical reports whether name is one of the 12 canonical phases.
+// IsCanonical reports whether name is one of the canonical phases.
 // Implemented with a tiny internal set so the PhaseTimer hot path
 // (StartPhase) is O(1) without a per-call slice scan.
 func IsCanonical(name string) bool {
@@ -81,7 +82,7 @@ var canonicalSet = func() map[string]struct{} {
 }()
 
 // legacyToCanonical maps the 5 legacy PR-3.3 runner phase names onto
-// the canonical 12-phase vocabulary. A legacy phase maps to a SMALLER
+// the canonical phase vocabulary. A legacy phase maps to a SMALLER
 // or EQUAL SET of canonical phases; the executor depends on the
 // coarse boundary the runner provides and fills sub-phase timings
 // inside Executor.Execute.
@@ -99,7 +100,7 @@ var canonicalSet = func() map[string]struct{} {
 //     the meta-phase that produced the typed proto;
 //     in v1 it collapses into finalize)
 //
-// IMPORTANT: consumers SHOULD prefer the canonical 12-phase vocabulary
+// IMPORTANT: consumers SHOULD prefer the canonical phase vocabulary
 // for new graphs; legacy 5-phase names MUST still parse in dashboards
 // for the F3 transition window.
 //
@@ -216,7 +217,7 @@ func (p *PhaseTimer) EndPhase(name string) {
 // iteration. Phases with zero duration are still present (zero-valued
 // entries) so callers can rely on a complete 12-key shape.
 //
-// Nil-receiver safe: returns a fresh map with all 12 canonical keys
+// Nil-receiver safe: returns a fresh map with all canonical keys
 // at zero rather than nil. Dashboards depend on a stable shape even
 // when a timer was not constructed.
 func (p *PhaseTimer) PhaseDurations() map[string]time.Duration {

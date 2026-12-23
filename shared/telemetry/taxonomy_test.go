@@ -42,14 +42,14 @@ func TestCanonicalPhaseOrderProjectsSharedSchema(t *testing.T) {
 	}
 }
 
-// TestPhaseTaxonomyModelsAllTwelvePhases pins the canonical 12-phase model:
+// TestPhaseTaxonomyModelsAllThirteenPhases pins the canonical 13-phase model:
 // every phase in the flat vocabulary is modeled exactly once, and the roles
 // match the accounted_ratio rule (exclusive = top-level and summed;
 // span_parent = nested under a top-level phase, never summed).
-func TestPhaseTaxonomyModelsAllTwelvePhases(t *testing.T) {
+func TestPhaseTaxonomyModelsAllThirteenPhases(t *testing.T) {
 	taxa := AllPhaseTaxa()
-	if len(taxa) != 12 {
-		t.Fatalf("taxonomy phases = %d, want the 12 canonical phases", len(taxa))
+	if len(taxa) != 13 {
+		t.Fatalf("taxonomy phases = %d, want the 13 canonical phases", len(taxa))
 	}
 	roles := make(map[string]TimingMode, len(taxa))
 	for _, taxon := range taxa {
@@ -58,7 +58,7 @@ func TestPhaseTaxonomyModelsAllTwelvePhases(t *testing.T) {
 		}
 		roles[taxon.Name] = taxon.Role
 	}
-	wantExclusive := []string{"queue", "asset_wait", "cache_lookup", "download", "compile", "simulate", "render", "upload", "finalize"}
+	wantExclusive := []string{"queue", "asset_wait", "cache_lookup", "download", "compile", "simulate", "render", "output_validation", "upload", "finalize"}
 	for _, phase := range wantExclusive {
 		if roles[phase] != TimingExclusive {
 			t.Errorf("phase %q role = %q, want exclusive", phase, roles[phase])

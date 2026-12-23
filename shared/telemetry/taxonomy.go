@@ -1,6 +1,6 @@
 package telemetry
 
-// taxonomy.go binds the canonical 12-phase model declared in the
+// taxonomy.go binds the canonical 13-phase model declared in the
 // language-neutral schema/catalog.json (schema.phase_taxonomy).
 //
 // The taxonomy is the phase-level view of the accounted_ratio rule:
@@ -20,25 +20,26 @@ import "sort"
 
 // ── Canonical phase name constants ─────────────────────────────────────────
 //
-// These are the stable labels of the 12-phase model declared in
+// These are the stable labels of the 13-phase model declared in
 // schema/catalog.json (schema.phases / schema.phase_order). The literals live
 // here ONCE so worker/master consumers can reference compile-time constants
 // instead of re-declaring the vocabulary; validateCanonicalPhaseConstants
 // (init) pins them to the catalog-loaded order so a catalog edit that renames
 // a phase fails startup rather than silently drifting consumers.
 const (
-	PhaseQueue       = "queue"
-	PhaseAssetWait   = "asset_wait"
-	PhaseCacheLookup = "cache_lookup"
-	PhaseDownload    = "download"
-	PhaseDecode      = "decode"
-	PhaseCompile     = "compile"
-	PhaseSimulate    = "simulate"
-	PhaseRender      = "render"
-	PhaseComposite   = "composite"
-	PhaseEncode      = "encode"
-	PhaseUpload      = "upload"
-	PhaseFinalize    = "finalize"
+	PhaseQueue            = "queue"
+	PhaseAssetWait        = "asset_wait"
+	PhaseCacheLookup      = "cache_lookup"
+	PhaseDownload         = "download"
+	PhaseDecode           = "decode"
+	PhaseCompile          = "compile"
+	PhaseSimulate         = "simulate"
+	PhaseRender           = "render"
+	PhaseComposite        = "composite"
+	PhaseEncode           = "encode"
+	PhaseOutputValidation = "output_validation"
+	PhaseUpload           = "upload"
+	PhaseFinalize         = "finalize"
 )
 
 // canonicalPhaseConstants mirrors CanonicalPhaseOrder() in the exact catalog
@@ -46,7 +47,7 @@ const (
 var canonicalPhaseConstants = [...]string{
 	PhaseQueue, PhaseAssetWait, PhaseCacheLookup, PhaseDownload,
 	PhaseDecode, PhaseCompile, PhaseSimulate, PhaseRender,
-	PhaseComposite, PhaseEncode, PhaseUpload, PhaseFinalize,
+	PhaseComposite, PhaseEncode, PhaseOutputValidation, PhaseUpload, PhaseFinalize,
 }
 
 func validateCanonicalPhaseConstants() {

@@ -218,7 +218,9 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 			return fail("FMP4_OUTPUT_INVALID", err)
 		}
 	}
+	validationStarted := time.Now()
 	verifiedMetadata, err := verifyFinalVideoOutput(ctx, outputPath, plan, profile, metrics)
+	recordOutputValidation(execCtx, validationStarted, time.Now(), err)
 	if err != nil {
 		return fail("OUTPUT_VALIDATION_FAILED", err)
 	}
@@ -249,6 +251,23 @@ func (e *videoAssembleCopyExecutor) Execute(ctx context.Context, execCtx executo
 		DetailedPhases: detailedPhases,
 		StartedAt:      started, CompletedAt: time.Now().UTC(),
 	}, nil
+}
+
+func recordOutputValidation(execCtx executor.ExecutionContext, startedAt, completedAt time.Time, validationErr error) {
+	provider, ok := execCtx.(interface {
+		Recorder() *telemetry.EventRecorder
+	})
+	if !ok || provider == nil || provider.Recorder() == nil {
+		return
+	}
+	status, code, message := telemetry.StatusOK, "", ""
+	if validationErr != nil {
+		status, code, message = telemetry.StatusFailed, "OUTPUT_VALIDATION_FAILED", validationErr.Error()
+	}
+	provider.Recorder().Record(telemetry.EventSpec{
+		Origin: telemetry.OriginWorker, Scope: telemetry.ScopeArtifact,
+		Component: "worker.output", Action: "validate", Phase: "output_validation",
+	}, startedAt, completedAt, completedAt.Sub(startedAt).Milliseconds(), status, code, message)
 }
 
 func countPreparedOverlaySegments(plan *contract.CompiledRenderPlanV2) int64 {

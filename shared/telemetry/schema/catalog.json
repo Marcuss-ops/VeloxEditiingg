@@ -113,6 +113,7 @@
       "queue",
       "render",
       "simulate",
+      "output_validation",
       "upload"
     ],
     "phase_order": [
@@ -126,6 +127,7 @@
       "render",
       "composite",
       "encode",
+      "output_validation",
       "upload",
       "finalize"
     ],
@@ -140,6 +142,7 @@
       "decode":       { "role": "span_parent", "parent": "render" },
       "composite":    { "role": "span_parent", "parent": "render" },
       "encode":       { "role": "span_parent", "parent": "render" },
+      "output_validation": { "role": "exclusive" },
       "upload":       { "role": "exclusive" },
       "finalize":     { "role": "exclusive" }
     }
@@ -2407,6 +2410,21 @@
       "aggregation": "sum",
       "cardinality": "per_artifact",
       "owner": "publisher"
+    },
+    {
+      "key": "worker.output.validate",
+      "component": "worker.output",
+      "action": "validate",
+      "origin": "worker",
+      "scope": "artifact",
+      "phase": "output_validation",
+      "event_type": "",
+      "kind": "duration",
+      "unit": "milliseconds",
+      "timing_mode": "exclusive",
+      "aggregation": "sum",
+      "cardinality": "per_attempt",
+      "owner": "worker"
     },
     {
       "key": "worker.parallel.queue_wait",

@@ -42,7 +42,7 @@ type languageNeutralSchema struct {
 	Scopes     []string `json:"scopes"`
 	Phases     []string `json:"phases"`
 	PhaseOrder []string `json:"phase_order"`
-	// PhaseTaxonomy models the 12 canonical lifecycle phases as a tree:
+	// PhaseTaxonomy models the canonical lifecycle phases as a tree:
 	// each phase declares its accounted role (exclusive | span_parent |
 	// span_child) and, when nested, its parent phase. Only phases with
 	// role=exclusive are summed into accounted_ratio — span parents and
@@ -221,7 +221,7 @@ func validateSchemaVocabularies(schema languageNeutralSchema) error {
 	return nil
 }
 
-// validatePhaseTaxonomy enforces the canonical 12-phase model declared in
+// validatePhaseTaxonomy enforces the canonical phase model declared in
 // catalog.json:
 //
 //   - the taxonomy keys are EXACTLY the schema.phases vocabulary (every

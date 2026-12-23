@@ -44,7 +44,7 @@ struct EventDescriptor {
     std::string_view owner;
 };
 
-inline constexpr std::array<EventDescriptor, 162> kEvents = {{
+inline constexpr std::array<EventDescriptor, 163> kEvents = {{
     { "attempt.failure", "attempt", "failure", "worker", "attempt", "finalize", "", "counter", "count", "none", "sum", "per_attempt", "worker" },
     { "attempt.retry", "attempt", "retry", "worker", "attempt", "finalize", "", "counter", "count", "none", "sum", "per_attempt", "worker" },
     { "audio.summary", "audio", "summary", "validation", "attempt", "finalize", "", "duration", "milliseconds", "exclusive", "sum", "per_attempt", "validation" },
@@ -192,6 +192,7 @@ inline constexpr std::array<EventDescriptor, 162> kEvents = {{
     { "worker.output.cleanup", "worker.output", "cleanup", "worker", "artifact", "finalize", "", "duration", "milliseconds", "span_child", "sum", "per_artifact", "worker" },
     { "worker.output.declare", "worker.output", "declare", "upload", "artifact", "upload", "", "duration", "milliseconds", "span_child", "sum", "per_artifact", "uploader" },
     { "worker.output.hash", "worker.output", "hash", "upload", "artifact", "upload", "", "duration", "milliseconds", "span_child", "sum", "per_artifact", "publisher" },
+    { "worker.output.validate", "worker.output", "validate", "worker", "artifact", "output_validation", "", "duration", "milliseconds", "exclusive", "sum", "per_attempt", "worker" },
     { "worker.parallel.queue_wait", "worker.parallel", "queue_wait", "worker", "segment", "queue", "", "duration", "milliseconds", "span_child", "sum", "per_segment", "worker" },
     { "worker.parallel.segment_finish", "worker.parallel", "segment_finish", "worker", "segment", "finalize", "", "counter", "count", "none", "sum", "per_segment", "worker" },
     { "worker.parallel.segment_start", "worker.parallel", "segment_start", "worker", "segment", "render", "", "counter", "count", "none", "sum", "per_segment", "worker" },
@@ -237,7 +238,7 @@ struct PhaseTaxon {
     std::string_view parent;
 };
 
-inline constexpr std::array<PhaseTaxon, 12> kPhases = {{
+inline constexpr std::array<PhaseTaxon, 13> kPhases = {{
     { "asset_wait", "exclusive", "" },
     { "cache_lookup", "exclusive", "" },
     { "compile", "exclusive", "" },
@@ -246,6 +247,7 @@ inline constexpr std::array<PhaseTaxon, 12> kPhases = {{
     { "download", "exclusive", "" },
     { "encode", "span_parent", "render" },
     { "finalize", "exclusive", "" },
+    { "output_validation", "exclusive", "" },
     { "queue", "exclusive", "" },
     { "render", "exclusive", "" },
     { "simulate", "exclusive", "" },

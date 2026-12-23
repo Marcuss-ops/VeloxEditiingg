@@ -13,6 +13,22 @@ type TaskAttemptTelemetry struct {
 	WallClockMS      *float64                     `json:"wall_clock_ms"`
 	Waterfall        []TaskAttemptWaterfallPhase  `json:"waterfall"`
 	AssetPreparation *TaskAttemptAssetPreparation `json:"asset_preparation"`
+	Phases           []TaskAttemptPhase           `json:"phases,omitempty"`
+}
+
+// TaskAttemptPhase is the bounded, safe projection of one worker phase event.
+// Detailed reports can contain thousands of events, so the read model keeps
+// only the newest 100 while retaining failures and their diagnostic message.
+type TaskAttemptPhase struct {
+	PhaseOrder   int    `json:"phase_order"`
+	Component    string `json:"component"`
+	Action       string `json:"action"`
+	DurationMS   int64  `json:"duration_ms"`
+	Status       string `json:"status"`
+	ErrorCode    string `json:"error_code,omitempty"`
+	ErrorMessage string `json:"error_message,omitempty"`
+	StartedAt    string `json:"started_at,omitempty"`
+	CompletedAt  string `json:"completed_at,omitempty"`
 }
 
 type TaskAttemptWaterfallPhase struct {
@@ -43,7 +59,18 @@ type TaskAttemptAssetPreparation struct {
 
 type attemptReportTelemetry struct {
 	ExecutionMetrics map[string]json.RawMessage `json:"executionMetrics"`
-	Waterfall        []struct {
+	Phases           []struct {
+		PhaseOrder   int             `json:"phaseOrder"`
+		Component    string          `json:"component"`
+		Action       string          `json:"action"`
+		DurationMS   json.RawMessage `json:"durationMs"`
+		Status       string          `json:"status"`
+		ErrorCode    string          `json:"errorCode"`
+		ErrorMessage string          `json:"errorMessage"`
+		StartedAt    string          `json:"startedAt"`
+		CompletedAt  string          `json:"completedAt"`
+	} `json:"phaseTimings"`
+	Waterfall []struct {
 		Name        string          `json:"name"`
 		DurationMS  json.RawMessage `json:"durationMs"`
 		StartedAt   string          `json:"startedAt"`
@@ -61,6 +88,20 @@ func parseTaskAttemptTelemetry(raw string) *TaskAttemptTelemetry {
 		return nil
 	}
 	telemetry := &TaskAttemptTelemetry{}
+	phaseStart := len(report.Phases) - 100
+	if phaseStart < 0 {
+		phaseStart = 0
+	}
+	for _, phase := range report.Phases[phaseStart:] {
+		if phase.Component == "" || phase.Action == "" {
+			continue
+		}
+		telemetry.Phases = append(telemetry.Phases, TaskAttemptPhase{
+			PhaseOrder: phase.PhaseOrder, Component: phase.Component, Action: phase.Action,
+			DurationMS: valueOrZero(rawInt(phase.DurationMS)), Status: phase.Status, ErrorCode: phase.ErrorCode,
+			ErrorMessage: phase.ErrorMessage, StartedAt: phase.StartedAt, CompletedAt: phase.CompletedAt,
+		})
+	}
 	if seconds := rawFloat(report.ExecutionMetrics["wallClockSeconds"]); seconds != nil {
 		ms := *seconds * 1000
 		telemetry.WallClockMS = &ms
@@ -103,7 +144,7 @@ func parseTaskAttemptTelemetry(raw string) *TaskAttemptTelemetry {
 			RequiredAssetBytes:   rawInt(p["requiredAssetBytes"]),
 		}
 	}
-	if telemetry.Waterfall == nil && telemetry.AssetPreparation == nil && telemetry.WallClockMS == nil {
+	if telemetry.Waterfall == nil && telemetry.AssetPreparation == nil && telemetry.WallClockMS == nil && telemetry.Phases == nil {
 		return nil
 	}
 	return telemetry
@@ -135,4 +176,11 @@ func rawInt(raw json.RawMessage) *int64 {
 	}
 	integer := int64(*value)
 	return &integer
+}
+
+func valueOrZero(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
