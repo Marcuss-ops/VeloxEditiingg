@@ -1,8 +1,10 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"velox-server/internal/taskgraph"
 )
@@ -25,6 +27,34 @@ var _ taskgraph.Repository = (*SQLiteTaskRepository)(nil)
 // NewSQLiteTaskRepository wraps a SQLiteStore as a taskgraph.Repository.
 func NewSQLiteTaskRepository(store *SQLiteStore) *SQLiteTaskRepository {
 	return &SQLiteTaskRepository{store: store}
+}
+
+// LastRuntimePrepareActivity returns the latest durable progress event for the
+// parent job of a runtime-asset preparation task. The watchdog uses this to
+// distinguish an abandoned PREPARE from one whose worker is still certifying
+// or prefetching assets.
+func (r *SQLiteTaskRepository) LastRuntimePrepareActivity(ctx context.Context, taskID string) (time.Time, error) {
+	if r == nil || r.store == nil || r.store.db == nil {
+		return time.Time{}, fmt.Errorf("task repository: store is not initialized")
+	}
+	var timestamp sql.NullString
+	err := r.store.db.QueryRowContext(ctx, `
+		SELECT MAX(e.timestamp)
+		FROM tasks t
+		LEFT JOIN job_events e ON e.job_id=t.job_id
+		  AND (e.event LIKE 'prefetch.%' OR e.event LIKE 'lease.%')
+		WHERE t.task_id=?`, taskID).Scan(&timestamp)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("task repository: read runtime prepare activity %s: %w", taskID, err)
+	}
+	if !timestamp.Valid || timestamp.String == "" {
+		return time.Time{}, nil
+	}
+	parsed, err := parsePersistedWorkerTimestamp(timestamp.String, "job_events.timestamp")
+	if err != nil {
+		return time.Time{}, fmt.Errorf("task repository: parse runtime prepare activity %s: %w", taskID, err)
+	}
+	return parsed, nil
 }
 
 // taskColumns is the SELECT projection used by every Task read. Order

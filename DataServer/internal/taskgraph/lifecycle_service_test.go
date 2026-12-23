@@ -608,6 +608,7 @@ type stalePrepareRepo struct {
 	*stubRepo
 	tasks         []Task
 	payloads      map[string]map[string]interface{}
+	activity      map[string]time.Time
 	failedTaskID  string
 	failureReason string
 }
@@ -626,17 +627,23 @@ func (s *stalePrepareRepo) FailStaleRuntimePrepare(_ context.Context, taskID, re
 	return true, nil
 }
 
-func TestFailStaleRuntimeAssetPrepareUsesFortyFiveMinuteBound(t *testing.T) {
+func (s *stalePrepareRepo) LastRuntimePrepareActivity(_ context.Context, taskID string) (time.Time, error) {
+	return s.activity[taskID], nil
+}
+
+func TestFailStaleRuntimeAssetPrepareUsesFortyFiveMinuteInactivityBound(t *testing.T) {
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	if DefaultRuntimeAssetsPrepareTTL != 45*time.Minute {
 		t.Fatalf("prepare TTL=%s, want 45m", DefaultRuntimeAssetsPrepareTTL)
 	}
 	repo := &stalePrepareRepo{stubRepo: &stubRepo{}, tasks: []Task{
-		{ID: "task-expired", JobID: "job-expired", Status: StatusReady, CreatedAt: now.Add(-46 * time.Minute)},
-		{ID: "task-fresh", JobID: "job-fresh", Status: StatusPending, CreatedAt: now.Add(-44 * time.Minute)},
+		{ID: "task-expired", JobID: "job-expired", Status: StatusReady, CreatedAt: now.Add(-60 * time.Minute)},
+		{ID: "task-active", JobID: "job-active", Status: StatusPending, CreatedAt: now.Add(-90 * time.Minute)},
 	}, payloads: map[string]map[string]interface{}{
 		"task-expired": {"runtime_assets_pending": true},
-		"task-fresh":   {"runtime_assets_pending": true},
+		"task-active":  {"runtime_assets_pending": true},
+	}, activity: map[string]time.Time{
+		"task-active": now.Add(-3 * time.Minute),
 	}}
 	lifecycle, err := NewLifecycleService(repo)
 	if err != nil {

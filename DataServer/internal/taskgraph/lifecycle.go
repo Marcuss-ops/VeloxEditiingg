@@ -56,10 +56,14 @@ type staleRuntimePrepareFailer interface {
 	FailStaleRuntimePrepare(ctx context.Context, taskID, reason string) (bool, error)
 }
 
-// DefaultRuntimeAssetsPrepareTTL bounds a Master PREPARE that never receives
-// FINALIZE. A worker-preparation DAG can contain many certified stock windows;
-// allow that DAG to finish on a single healthy worker while still reclaiming
-// abandoned PENDING renders within a bounded interval.
+type runtimePrepareActivityReader interface {
+	LastRuntimePrepareActivity(ctx context.Context, taskID string) (time.Time, error)
+}
+
+// DefaultRuntimeAssetsPrepareTTL is the inactivity window for a Master PREPARE
+// that never receives FINALIZE. Worker prefetch and certification can exceed
+// this duration in total; durable prefetch/lease activity moves the watchdog
+// forward so it does not kill a progressing preparation.
 const DefaultRuntimeAssetsPrepareTTL = 45 * time.Minute
 
 // DefaultTaskStartTimeout bounds how long a claimed task may remain LEASED
@@ -132,9 +136,10 @@ func (l *LifecycleService) FailStaleRuntimeAssetPrepares(ctx context.Context, no
 		return 0, fmt.Errorf("taskgraph: list pending runtime prepares: %w", err)
 	}
 	cutoff := now.Add(-DefaultRuntimeAssetsPrepareTTL)
+	activityReader, tracksActivity := l.repo.(runtimePrepareActivityReader)
 	failed := 0
 	for _, task := range tasks {
-		if task.JobID == "" || task.CreatedAt.IsZero() || task.CreatedAt.After(cutoff) {
+		if task.JobID == "" || task.CreatedAt.IsZero() {
 			continue
 		}
 		payload, err := specs.GetTaskSpecPayload(ctx, task.ID)
@@ -143,6 +148,22 @@ func (l *LifecycleService) FailStaleRuntimeAssetPrepares(ctx context.Context, no
 		}
 		pending, _ := payload["runtime_assets_pending"].(bool)
 		if !pending {
+			continue
+		}
+		lastActivity := task.CreatedAt
+		if task.UpdatedAt.After(lastActivity) {
+			lastActivity = task.UpdatedAt
+		}
+		if tracksActivity {
+			observed, activityErr := activityReader.LastRuntimePrepareActivity(ctx, task.ID)
+			if activityErr != nil {
+				return failed, fmt.Errorf("taskgraph: read runtime prepare activity %s: %w", task.ID, activityErr)
+			}
+			if observed.After(lastActivity) {
+				lastActivity = observed
+			}
+		}
+		if lastActivity.After(cutoff) {
 			continue
 		}
 		changed, err := failer.FailStaleRuntimePrepare(ctx, task.ID, "runtime assets were not finalized before the prepare TTL expired")
