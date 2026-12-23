@@ -1,4 +1,10 @@
-## [Unreleased] - 2026-12-22
+## [Unreleased] - 2026-12-23
+
+### Fixed
+
+- FINALIZE now waits for Worker media evidence when a Producer-bound final audio asset is not yet in the Master catalog; the plan binding alone never satisfies admission, and invalid or missing asset bindings are reported before task graph commit.
+- Runtime asset PREPARE expires after 45 minutes without durable prefetch or lease activity, so long but progressing preparation is not failed by its total age.
+- Worker spool readiness replays are idempotent only when the persisted SHA-256 and size match, avoiding false CAS failures while rejecting changed output identity.
 
 ## [1.4.97] - 2026-12-23
 
