@@ -16,6 +16,26 @@ func retiredCatalogHandler(c *gin.Context) {
 	c.JSON(http.StatusGone, gin.H{"ok": false, "error": "editor_catalog_removed", "owner": "instaedit"})
 }
 
+// routeProbeFinalize is a deliberately non-mutating endpoint used by remote
+// producers to verify that this Master implements the FINALIZE surface. The
+// actual operation remains POST /api/v1/jobs/:id/finalize.
+func routeProbeFinalize(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusBadRequest, gin.H{
+		"ok":    false,
+		"error": "route_probe_only",
+		"route": "/api/v1/jobs/:id/finalize",
+	})
+}
+
+func routeOptions(allow string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Allow", allow)
+		c.Header("Cache-Control", "no-store")
+		c.Status(http.StatusNoContent)
+	}
+}
+
 func listJobTypes(c *gin.Context) {
 	types := make([]gin.H, 0, len(recipeRegistry))
 	jobTypes := make([]string, 0, len(recipeRegistry))
@@ -78,6 +98,9 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	jobs.GET("/capabilities", h.Capabilities())
 	jobs.POST("", h.SubmitJob())
 	jobs.POST("/pre", h.PrepareJob())
+	jobs.OPTIONS("/pre", routeOptions("POST, OPTIONS"))
+	jobs.POST("/route-probe/finalize", routeProbeFinalize)
+	jobs.OPTIONS("/route-probe/finalize", routeOptions("POST, OPTIONS"))
 	jobs.POST("/batch", h.SubmitJobBatch())
 	jobs.POST("/validate", h.ValidateJob())
 	jobs.POST("/estimate", h.EstimateJob())
@@ -147,5 +170,6 @@ func RegisterAssetPrewarmRoute(r *gin.Engine, dispatcher AssetPrewarmDispatcher,
 		h.assetPrewarmCertifier = assetService
 	}
 	r.POST("/api/v1/assets/prewarm", auth, h.AssetPrewarm())
+	r.OPTIONS("/api/v1/assets/prewarm", auth, routeOptions("POST, OPTIONS"))
 	r.GET("/api/v1/assets/prewarm/:request_id", auth, h.AssetPrewarmStatus())
 }

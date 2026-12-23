@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -33,6 +35,10 @@ func TestRegisterRoutesRetiresLegacyPipelineSurfaces(t *testing.T) {
 
 	for _, canonical := range []string{
 		http.MethodPost + " /api/v1/jobs",
+		http.MethodPost + " /api/v1/jobs/pre",
+		http.MethodOptions + " /api/v1/jobs/pre",
+		http.MethodPost + " /api/v1/jobs/route-probe/finalize",
+		http.MethodOptions + " /api/v1/jobs/route-probe/finalize",
 		http.MethodPost + " /api/v1/jobs/batch",
 		http.MethodGet + " /api/v1/jobs/:id/artifact",
 		http.MethodHead + " /api/v1/jobs/:id/artifact",
@@ -40,6 +46,19 @@ func TestRegisterRoutesRetiresLegacyPipelineSurfaces(t *testing.T) {
 		if !registered[canonical] {
 			t.Errorf("canonical route is not registered: %s", canonical)
 		}
+	}
+
+	for _, path := range []string{"/api/v1/jobs/pre", "/api/v1/jobs/route-probe/finalize"} {
+		response := httptest.NewRecorder()
+		r.ServeHTTP(response, httptest.NewRequest(http.MethodOptions, path, nil))
+		if response.Code != http.StatusNoContent || response.Header().Get("Allow") != "POST, OPTIONS" {
+			t.Errorf("OPTIONS %s status=%d Allow=%q body=%s", path, response.Code, response.Header().Get("Allow"), response.Body.String())
+		}
+	}
+	probe := httptest.NewRecorder()
+	r.ServeHTTP(probe, httptest.NewRequest(http.MethodPost, "/api/v1/jobs/route-probe/finalize", nil))
+	if probe.Code != http.StatusBadRequest || !strings.Contains(probe.Body.String(), `"error":"route_probe_only"`) {
+		t.Errorf("FINALIZE route probe status=%d body=%s", probe.Code, probe.Body.String())
 	}
 
 	for _, retired := range []string{

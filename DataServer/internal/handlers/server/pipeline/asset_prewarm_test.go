@@ -38,6 +38,11 @@ func TestAssetPrewarmPersistsRequestAndScopesReadbackToOwner(t *testing.T) {
 	}
 	router := gin.New()
 	RegisterAssetPrewarmRoute(router, dispatcher, auth, nil, db)
+	options := httptest.NewRecorder()
+	router.ServeHTTP(options, httptest.NewRequest(http.MethodOptions, "/api/v1/assets/prewarm", nil))
+	if options.Code != http.StatusNoContent || options.Header().Get("Allow") != "POST, OPTIONS" {
+		t.Fatalf("OPTIONS status=%d Allow=%q body=%s", options.Code, options.Header().Get("Allow"), options.Body.String())
+	}
 	body := `{"request_id":"warm-persist-1","worker_id":"worker-1","assets":[{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","drive_file_id":"drive-1","size_bytes":12,"kind":"image"}]}`
 	post := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/assets/prewarm", strings.NewReader(body))
