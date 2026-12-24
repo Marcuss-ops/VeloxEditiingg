@@ -1,11 +1,11 @@
 {
-  "version": "v1.4.101",
-  "git_commit": "00c7802e",
-  "source_hash": "9971463c9d091b46f6d26ce84f35a2904abfce80afe4983ce16b31008608bc63",
+  "version": "v1.4.102",
+  "git_commit": "46d76a90",
+  "source_hash": "95cbb06651e08c514f6ec84d80b0c2f620ef4a984e27f6ffe50aa129eee5c3d0",
   "protocol_version": "v3",
   "capability_schema": 1,
-  "engine_version": "v1.4.101",
+  "engine_version": "v1.4.102",
   "platform": "linux",
   "arch": "x86_64",
-  "built_at": "2026-12-24T08:02:50Z"
+  "built_at": "2026-12-24T11:36:54Z"
 }
