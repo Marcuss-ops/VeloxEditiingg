@@ -79,8 +79,19 @@ func (h *Handlers) AssetPrewarm() gin.HandlerFunc {
 				return
 			}
 			if item.SourceURI != "" {
-				if validateAssetPrewarmSourceURI(item.SourceURI, h.cfg) != nil {
-					c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "source_uri_rejected", "index": i})
+				if sourceErr := validateAssetPrewarmSourceURI(item.SourceURI, h.cfg); sourceErr != nil {
+					rejection := gin.H{"ok": false, "error": "source_uri_rejected", "index": i}
+					if parsed, parseErr := url.Parse(item.SourceURI); parseErr == nil && parsed.Hostname() != "" {
+						rejection["host"] = parsed.Hostname()
+					}
+					var ssrfErr *SSRFValidationError
+					if errors.As(sourceErr, &ssrfErr) {
+						rejection["reason"] = ssrfErr.Reason
+					} else {
+						rejection["reason"] = "invalid_source_uri"
+					}
+					rejection["message"] = sourceErr.Error()
+					c.JSON(http.StatusBadRequest, rejection)
 					return
 				}
 			}

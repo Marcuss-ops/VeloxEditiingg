@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -221,5 +222,22 @@ func TestAssetPrewarmRejectsInvalidHashBeforeDispatch(t *testing.T) {
 	}
 	if dispatcher.request != "" {
 		t.Fatalf("invalid prewarm request was dispatched: %+v", dispatcher)
+	}
+}
+
+func TestValidateAssetPrewarmSourceURIExplainsAllowlistMiss(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.AllowedExternalDomains = []string{"cdn.example.com"}
+	err := validateAssetPrewarmSourceURI("https://77.93.152.122/asset?sig=redacted", cfg)
+	if err == nil {
+		t.Fatal("IP literal outside the allowlist must be rejected")
+	}
+	var ssrfErr *SSRFValidationError
+	if !errors.As(err, &ssrfErr) || ssrfErr.Reason != "allowlist_miss" {
+		t.Fatalf("error = %v, want SSRF allowlist_miss", err)
+	}
+	cfg.AllowedExternalDomains = []string{"77.93.152.122"}
+	if err := validateAssetPrewarmSourceURI("https://77.93.152.122/asset?sig=redacted", cfg); err != nil {
+		t.Fatalf("allow-listed objectstore host rejected: %v", err)
 	}
 }
