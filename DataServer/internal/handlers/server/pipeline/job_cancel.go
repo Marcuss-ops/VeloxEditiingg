@@ -89,6 +89,17 @@ func (h *Handlers) CancelSubmittedJob() gin.HandlerFunc {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "remote_cancel_propagation_pending", "job_id": jobID, "status": "CANCELLED"})
 			return
 		}
+		if h.store != nil {
+			// One terminal event per cancellation: this branch only runs after
+			// the durable CANCELLED transition succeeded, so owner retries on
+			// the already-cancelled path cannot duplicate it.
+			_ = h.store.LogJobEvent(jobID, "REMOTE_JOB_CANCELLED", map[string]interface{}{
+				"cancel_reason": "cancelled by job owner",
+				"cancel_source": "m2m_api",
+				"cancelled_by":  "job_owner",
+				"job_id":        jobID,
+			})
+		}
 		c.JSON(http.StatusOK, gin.H{"ok": true, "job_id": jobID, "status": "CANCELLED", "terminal": true, "status_url": "/api/v1/jobs/" + jobID})
 	}
 }

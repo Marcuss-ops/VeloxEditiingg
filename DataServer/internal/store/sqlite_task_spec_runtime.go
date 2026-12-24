@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"velox-server/internal/renderfingerprint"
 	"velox-server/internal/taskgraph"
 	"velox-shared/taskcontract"
 )
@@ -17,6 +18,22 @@ var _ taskgraph.TaskSpecStore = (*SQLiteTaskRepository)(nil)
 var _ taskgraph.RuntimeTaskFinalizer = (*SQLiteTaskRepository)(nil)
 
 var ErrFinalizeKeyReused = errors.New("task spec store: finalize idempotency key reused for a different job or plan")
+
+// stableFinalizePlanHash prefers the canonical hash of the compiled plan
+// JSON over the producer-supplied compiled_render_plan_sha256. The producer
+// hash changes across release upgrades even for an identical plan; the
+// canonical hash is stable for the same input (same key order/whitespace
+// independence) and keeps the finalize idempotency key from conflicting
+// after an upgrade.
+func stableFinalizePlanHash(payload map[string]interface{}) string {
+	if raw, ok := payload["compiled_render_plan_json"].(string); ok && strings.TrimSpace(raw) != "" {
+		if hash, err := renderfingerprint.CanonicalSHA256(raw); err == nil {
+			return hash
+		}
+	}
+	planSHA, _ := payload["compiled_render_plan_sha256"].(string)
+	return planSHA
+}
 
 func (r *SQLiteTaskRepository) GetTaskSpecPayload(ctx context.Context, taskID string) (map[string]interface{}, error) {
 	if r == nil || r.store == nil || r.store.db == nil {
@@ -169,7 +186,7 @@ func (r *SQLiteTaskRepository) mergeTaskSpecPayload(ctx context.Context, taskID,
 	}
 	if finalizeKey, _ := payload["runtime_finalize_idempotency_key"].(string); strings.TrimSpace(finalizeKey) != "" {
 		finalizeKey = strings.TrimSpace(finalizeKey)
-		planSHA, _ := payload["compiled_render_plan_sha256"].(string)
+		planSHA := stableFinalizePlanHash(payload)
 		var existingJob, existingTask, existingPlan string
 		lookupErr := conn.QueryRowContext(ctx, `SELECT job_id,task_id,plan_sha256 FROM job_finalize_keys WHERE idempotency_key=?`, finalizeKey).Scan(&existingJob, &existingTask, &existingPlan)
 		if lookupErr == nil {

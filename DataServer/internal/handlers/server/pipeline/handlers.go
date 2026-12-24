@@ -13,6 +13,7 @@ import (
 	targetpublishing "velox-server/internal/publishing"
 	"velox-server/internal/remoteengine"
 	"velox-server/internal/repository"
+	"velox-server/internal/routesurface"
 	"velox-server/internal/socialclient"
 	"velox-server/internal/store"
 	"velox-server/internal/taskgraph"
@@ -49,6 +50,7 @@ type Handlers struct {
 	planReceiptSigner       *planReceiptSigner
 	planReceiptSignerErr    error
 	jobPhaseTimingRecorder  JobPhaseTimingRecorder
+	routeSurface            func() routesurface.Surface
 }
 
 // JobsDeps bundles the optional jobs-layer dependencies used by

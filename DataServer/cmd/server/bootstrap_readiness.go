@@ -17,6 +17,7 @@ import (
 	"velox-server/internal/fleet/opsalerts"
 	"velox-server/internal/logging"
 	"velox-server/internal/registry"
+	"velox-server/internal/routesurface"
 	"velox-server/internal/telemetry"
 )
 
@@ -28,11 +29,18 @@ import (
 // so the gRPC handler's SetCapabilityRegistry call (startTransports)
 // has a non-nil value; here we just populate the registry.
 func registerReadinessChecks(c *appComponents, t *transportBundle) {
+	var surface routesurface.Surface
+	if t != nil && t.router != nil {
+		surface = routesurface.Of(t.router)
+	}
 	if c.modules != nil && c.modules.Health != nil {
 		c.modules.Health.SetRuntimeInfo(app.RuntimeInfo{
-			Version:   Version,
-			BuildTime: BuildTime,
-			Commit:    BuildCommit,
+			Version:           Version,
+			BuildTime:         BuildTime,
+			Commit:            BuildCommit,
+			Service:           app.DefaultServiceName,
+			RoutesHash:        surface.Hash,
+			RouteCapabilities: surface.Capabilities,
 			GRPC: app.GRPCInfo{
 				Configured: c.cfg.Server.GRPCPushMode || c.cfg.Server.GRPCPort > 0,
 				Port:       c.cfg.Server.GRPCPort,
@@ -110,6 +118,28 @@ func registerReadinessChecks(c *appComponents, t *transportBundle) {
 
 	if c.modules == nil || c.modules.Health == nil {
 		return
+	}
+
+	// Boot self-check: the Master must never report itself ready while a
+	// required Producer<->Master contract route (PREPARE / FINALIZE /
+	// prewarm) is missing from the mounted router. A missing route is a
+	// composition bug and surfaces as a 503 from /ready.
+	if t != nil && t.router != nil {
+		if len(surface.Missing) > 0 {
+			logServerf(context.Background(), logging.LevelError, logging.CodeServerRoutesError,
+				"[BOOTSTRAP] ROUTE SELF-CHECK FAILED: required contract routes not mounted: %v (routes_hash=%s)",
+				surface.Missing, surface.Hash)
+		} else {
+			logServerf(context.Background(), logging.LevelInfo, logging.CodeServerRoutes,
+				"[BOOTSTRAP] route self-check OK: %d routes mounted, routes_hash=%s, capabilities=%v",
+				len(surface.Routes), surface.Hash, surface.Capabilities)
+		}
+		c.modules.Health.AddReadinessCheck("route-surface", func() error {
+			if missing := routesurface.MissingRoutes(t.router); len(missing) > 0 {
+				return fmt.Errorf("required contract routes not mounted: %v", missing)
+			}
+			return nil
+		})
 	}
 
 	c.modules.Health.AddReadinessCheck("db-ping", func() error {

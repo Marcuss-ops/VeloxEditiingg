@@ -15,7 +15,6 @@ package pipeline
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -121,7 +120,7 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 		// deliberately no unscoped fallback path.
 		status := string(forwarding.Status)
 		var createdAt, completedAt, jobErrorMessage string
-		var jobErrorCode, cancelReason, cancelSource string
+		var jobErrorCode, cancelReason, cancelSource, cancelledAt string
 		if h.store != nil {
 			job, gErr := h.store.GetJobForClient(ctx, jobID, clientID)
 			if gErr == nil && job == nil {
@@ -156,6 +155,9 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 				}
 				if s, ok := job["cancel_source"].(string); ok {
 					cancelSource = s
+				}
+				if s, ok := job["cancelled_at"].(string); ok {
+					cancelledAt = s
 				}
 			}
 		}
@@ -283,6 +285,8 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 			"error_code":    jobErrorCode,
 			"cancel_reason": cancelReason,
 			"cancel_source": cancelSource,
+			"cancelled_by":  cancelledByFromSource(cancelSource),
+			"cancelled_at":  nullableJobTimestamp(cancelledAt),
 			"created_at":    nullableJobTimestamp(createdAt),
 			// Public job.started_at is the lease acquisition time. The worker's
 			// own execution start is separately reported in worker_timing.
@@ -421,8 +425,22 @@ func (h *Handlers) GetSubmittedJob() gin.HandlerFunc {
 				resp["queue_telemetry"] = buildQueueTelemetry(status, runtimeAssetsPending, runtimeTaskPayload, prefetchEvents, assetProgress, attemptSnapshot)
 			}
 		}
-		blockingReason := submittedJobBlockingReason(status, runtimeAssetsPending, runtimeTaskPayload, prefetchDispatchStatus)
+		stateSnapshot := ProjectStateSnapshot(status, runtimeAssetsPending, runtimeTaskPayload, prefetchDispatchStatus, prefetchEvents, time.Now().UTC())
+		blockingReason := stateSnapshot.BlockingReason
 		resp["blocking_reason"] = blockingReason
+		resp["state_snapshot"] = stateSnapshot
+		if stateSnapshot.PrimaryBlock != nil {
+			resp["primary_block"] = stateSnapshot.PrimaryBlock
+		}
+		if stateSnapshot.FinalizerCause != nil {
+			resp["finalizer_cause"] = stateSnapshot.FinalizerCause
+			resp["finalize_cause"] = stateSnapshot.FinalizerCause
+		}
+		resp["prepared_assets"] = stateSnapshot.PreparedAssets
+		resp["required_assets"] = stateSnapshot.RequiredAssets
+		if stateSnapshot.PrefetchIssue != nil {
+			resp["prefetch_issue"] = stateSnapshot.PrefetchIssue
+		}
 		if h.store != nil {
 			if timings, timingErr := h.store.ListJobPhaseTimings(ctx, jobID, 100); timingErr == nil {
 				resp["phase_timings"] = timings
@@ -550,6 +568,22 @@ func driveDeliveryReceipt(ctx context.Context, db *store.SQLiteStore, jobID, cli
 	return selected
 }
 
+// cancelledByFromSource maps the persisted cancel_source onto the typed
+// cancelled_by identity exposed to Producers. An unknown source passes
+// through verbatim rather than disappearing.
+func cancelledByFromSource(source string) string {
+	switch strings.ToLower(strings.TrimSpace(source)) {
+	case "":
+		return ""
+	case "m2m_api":
+		return "job_owner"
+	case "admin", "operator":
+		return "operator"
+	default:
+		return strings.TrimSpace(source)
+	}
+}
+
 func nullableJobTimestamp(raw string) any {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -649,40 +683,71 @@ func prefetchStateFromEvents(events []store.JobEvent) (dispatchStatus, futureAss
 // owning M2M client. The event list is already ownership-scoped and newest
 // first, so this returns the first actionable prefetch event without exposing
 // unrelated jobs or unbounded event history.
+// prefetchIssueFromEvents accepts the newest-first journal slice returned by
+// the store and projects it chronologically.
 func prefetchIssueFromEvents(events []store.JobEvent) map[string]interface{} {
+	chronological := make([]store.JobEvent, len(events))
+	for i := range events {
+		chronological[len(events)-1-i] = events[i]
+	}
+	return prefetchIssueFromEventsAt(chronological, time.Now().UTC(), PrefetchIssueTTL)
+}
+
+// prefetchIssueFromEventsAt exposes the latest worker-reported blocker to
+// the owning M2M client with its observation time and an automatic stale
+// expiry. The journal is immutable; a resolved issue carries the id of the
+// resolving event and disappears from the active projection.
+func prefetchIssueFromEventsAt(events []store.JobEvent, now time.Time, ttl time.Duration) map[string]interface{} {
 	var issue map[string]interface{}
-	for i := len(events) - 1; i >= 0; i-- {
+	var issueAt time.Time
+	for i := range events {
 		event := events[i]
-		if !strings.HasPrefix(event.Event, "prefetch.") {
+		if !strings.HasPrefix(event.Event, "prefetch.") && event.Event != "task.result" && event.Event != "task_result" && event.Event != "task_result_ingested" {
 			continue
 		}
-		var raw map[string]interface{}
-		if err := json.Unmarshal([]byte(event.RawJSON), &raw); err != nil {
-			continue
-		}
+		raw := eventRaw(event)
 		if event.Event == "prefetch.prefetch_prepared" {
 			issue = nil
 			continue
 		}
+		if event.Event == "task.result" || event.Event == "task_result" || event.Event == "task_result_ingested" {
+			if taskResultCertified(raw) {
+				// A certifying task result resolves any earlier prefetch blocker.
+				issue = nil
+			}
+			continue
+		}
 		reason, _ := raw["error_reason"].(string)
 		if reason == "" {
-			// Successful asset resolution clears a prior per-asset failure;
-			// preparation_waiting remains useful progress until PREPARED.
 			if event.Event == "prefetch.asset_ready" && issue != nil && issue["event"] != "prefetch.prefetch_preparation_waiting" {
 				issue = nil
 			}
 			continue
 		}
+		observedAt := event.Timestamp
+		if ts, err := time.Parse(time.RFC3339Nano, event.Timestamp); err == nil {
+			issueAt = ts.UTC()
+		} else if ts, err := time.Parse(time.RFC3339, event.Timestamp); err == nil {
+			issueAt = ts.UTC()
+		} else {
+			issueAt = now
+		}
 		issue = map[string]interface{}{
 			"event":       event.Event,
+			"event_id":    eventID(event),
 			"message":     reason,
-			"occurred_at": event.Timestamp,
+			"occurred_at": observedAt,
+			"observed_at": observedAt,
 		}
 		for _, key := range []string{"worker_id", "task_id", "asset_key"} {
 			if value, ok := raw[key].(string); ok && value != "" {
 				issue[key] = value
 			}
 		}
+	}
+	if issue != nil && ttl > 0 && !issueAt.IsZero() && now.Sub(issueAt) > ttl {
+		issue["stale"] = true
+		issue["stale_after"] = issueAt.Add(ttl).UTC().Format(time.RFC3339Nano)
 	}
 	return issue
 }

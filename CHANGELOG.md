@@ -4,8 +4,18 @@
 
 - Worker task receipts now include a distinct `output_validation` phase with measured duration and failure details; the Master M2M status response exposes the latest 100 worker phases under `worker_timing.phases`.
 
+### Added
+
+- TP-09 Master observability: `/health` and `/ready` now expose `service` (`dataserver`), `routes_hash` (deterministic hash of the mounted Gin route table) and route-derived `capabilities`; the new `internal/routesurface` package is the single source of truth and is covered by router↔capabilities consistency tests.
+- Boot self-check: the Master refuses to report `/ready` 200 and logs an explicit error when a required contract route (`POST /api/v1/jobs/pre`, `POST /api/v1/jobs/:id/finalize`, `POST /api/v1/assets/prewarm`) is not mounted.
+- Producer↔Master contract version handshake: `X-Velox-Contract-Version` is echoed on every response and an unsupported version is rejected with a typed `unsupported_contract_version` (412) instead of a generic 404. `OPTIONS /api/v1/jobs/:id/finalize` is now mounted for deploy probes.
+- Post-deploy verification script `scripts/operator/verify-master-deploy.sh` (wired into `deploy-production.sh`): checks `/health` version+commit and OPTIONS on prewarm/PREPARE/FINALIZE/capabilities, failing the deploy on any 404.
+- TP-10 derived state: `state_snapshot` projected from the immutable job event journal (last valid event per phase wins), single `primary_block` with `since`/`source_event`, explicit `finalize_commit_rejected` cause with `plan_hash`/`idempotency_key`/`master_version`, SHA-based `prepared_assets`/`required_assets`, and `prefetch_issue` with `observed_at` plus stale expiry after 15 minutes.
+- JF-03: Master polling now exposes `cancelled_by` and `cancelled_at` alongside `cancel_reason`/`cancel_source`, and a successful owner cancellation records a single `REMOTE_JOB_CANCELLED` event.
+
 ### Fixed
 
+- FINALIZE finalize-key plan comparison now uses a canonical (key-order/whitespace independent) plan hash, so an upgrade that re-serializes an unchanged plan no longer fails with `idempotency_key_reused` (regression test in `renderfingerprint`).
 - FINALIZE now waits for Worker media evidence when a Producer-bound final audio asset is not yet in the Master catalog; the plan binding alone never satisfies admission, and invalid or missing asset bindings are reported before task graph commit.
 - Runtime asset PREPARE expires after 45 minutes without durable prefetch or lease activity, so long but progressing preparation is not failed by its total age.
 - Worker spool readiness replays are idempotent only when the persisted SHA-256 and size match, avoiding false CAS failures while rejecting changed output identity.

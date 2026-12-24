@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	voiceoverassets "velox-server/internal/assets"
+	"velox-server/internal/routesurface"
 )
 
 func retiredCatalogHandler(c *gin.Context) {
@@ -93,7 +94,7 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 
 	// Simplified job submission for external M2M automation.
 	jobs := r.Group("/api/v1/jobs")
-	jobs.Use(m2mJobsAuth)
+	jobs.Use(m2mJobsAuth, h.ContractVersionMiddleware())
 	jobs.GET("/types", listJobTypes)
 	jobs.GET("/capabilities", h.Capabilities())
 	jobs.POST("", h.SubmitJob())
@@ -116,6 +117,7 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	jobs.DELETE("/:id", h.CancelSubmittedJob())
 	jobs.POST("/:id/cancel", h.CancelSubmittedJob())
 	jobs.POST("/:id/finalize", h.FinalizeJob())
+	jobs.OPTIONS("/:id/finalize", routeOptions("POST, OPTIONS"))
 	jobs.GET("/:id/asset-progress", h.AssetDownloadProgress())
 	jobs.GET("/:id/prefetch", h.PrefetchDiagnostic())
 	// Artifact reads are also used by the trusted Producer with its operator
@@ -154,6 +156,13 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 	publications.Use(m2mJobsAuth)
 	publications.POST("/preview", h.PreviewPublication())
 
+	// The capability list is additive: worker-backed runtime features plus
+	// the contract routes actually mounted on this engine. The route surface
+	// is read live so routes mounted after this call (e.g. asset prewarm) are
+	// reflected without a second registration.
+	engine := r
+	h.routeSurface = func() routesurface.Surface { return routesurface.Of(engine) }
+
 	// The former /api/v1/pipeline-runs surface is retired. Job submission and
 	// polling use the canonical /api/v1/jobs endpoints above.
 }
@@ -169,7 +178,7 @@ func RegisterAssetPrewarmRoute(r *gin.Engine, dispatcher AssetPrewarmDispatcher,
 		h.assetService = assetService
 		h.assetPrewarmCertifier = assetService
 	}
-	r.POST("/api/v1/assets/prewarm", auth, h.AssetPrewarm())
-	r.OPTIONS("/api/v1/assets/prewarm", auth, routeOptions("POST, OPTIONS"))
+	r.POST("/api/v1/assets/prewarm", auth, h.ContractVersionMiddleware(), h.AssetPrewarm())
+	r.OPTIONS("/api/v1/assets/prewarm", auth, h.ContractVersionMiddleware(), routeOptions("POST, OPTIONS"))
 	r.GET("/api/v1/assets/prewarm/:request_id", auth, h.AssetPrewarmStatus())
 }

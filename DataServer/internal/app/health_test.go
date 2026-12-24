@@ -117,3 +117,38 @@ func TestHealth_RuntimeInfoIsExposed(t *testing.T) {
 		t.Fatalf("runtime info = %+v, want build identity and active gRPC transport", body)
 	}
 }
+
+func TestHealth_ServiceRoutesHashAndCapabilitiesExposed(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	m := NewHealthModule()
+	m.SetRuntimeInfo(RuntimeInfo{
+		Version:           "1.4.100",
+		Commit:            "abc123",
+		RoutesHash:        "routehash",
+		RouteCapabilities: []string{"route.jobs.prepare", "route.jobs.finalize"},
+	})
+	m.MarkReady()
+	r := gin.New()
+	m.RegisterRoutes(r)
+	for _, path := range []string{"/health", "/ready"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s status=%d body=%s", path, w.Code, w.Body.String())
+		}
+		var body struct {
+			Service      string            `json:"service"`
+			RoutesHash   string            `json:"routes_hash"`
+			Capabilities map[string]string `json:"capabilities"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s decode: %v", path, err)
+		}
+		if body.Service != "dataserver" || body.RoutesHash != "routehash" {
+			t.Fatalf("%s service=%q routes_hash=%q", path, body.Service, body.RoutesHash)
+		}
+		if body.Capabilities["route.jobs.prepare"] != "READY" || body.Capabilities["route.jobs.finalize"] != "READY" {
+			t.Fatalf("%s capabilities=%v", path, body.Capabilities)
+		}
+	}
+}

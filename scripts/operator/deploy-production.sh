@@ -202,6 +202,9 @@ if [[ "$LOCAL_MODE" == 1 ]]; then
         sleep 2
     done
     [[ "$READY" == 1 ]] || fail "local velox-server did not become healthy after restart"
+    EXPECTED_COMMIT="${VELOX_EXPECTED_COMMIT:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)}"
+    bash "$ROOT/scripts/operator/verify-master-deploy.sh" "http://127.0.0.1:${VELOX_MASTER_PORT:-8000}" "$VELOX_VERSION" "$EXPECTED_COMMIT" \
+        || fail "post-restart deploy verification failed"
     log "deploy production completed (mode=apply, target=local)"
     exit 0
 fi
@@ -222,8 +225,10 @@ REMOTE_DIR="$(ssh "${SSH_ARGS[@]}" "$TARGET" 'mktemp -d /tmp/velox-deploy.XXXXXX
 [[ -n "$REMOTE_DIR" ]] || fail "impossibile creare dir temporanea sul master"
 trap 'ssh "${SSH_ARGS[@]}" "$TARGET" "rm -rf \"$REMOTE_DIR\"" >/dev/null 2>&1 || true; rm -f "$ENV_TMP"' EXIT
 
+VERIFY_SCRIPT="$ROOT/scripts/operator/verify-master-deploy.sh"
+[[ -r "$VERIFY_SCRIPT" ]] || fail "verify script mancante: $VERIFY_SCRIPT"
 scp -q -i "$SSH_KEY" "$ENV_TMP" "$TARGET:$REMOTE_DIR/env"
-scp -q -i "$SSH_KEY" "$VALIDATOR" "$VALIDATOR_LIB" "$TARGET:$REMOTE_DIR/"
+scp -q -i "$SSH_KEY" "$VALIDATOR" "$VALIDATOR_LIB" "$VERIFY_SCRIPT" "$TARGET:$REMOTE_DIR/"
 
 ALLOW_DROP="${VELOX_ALLOW_DROP_EXTRA_KEYS:-0}"
 ssh "${SSH_ARGS[@]}" "$TARGET" "set -e
@@ -255,6 +260,8 @@ for _ in \$(seq 1 30); do
   sleep 2
 done
 [[ \"\$OK\" == \"1\" ]] || { echo '[deploy-production][remote] FATAL: velox-server non attivo dopo il restart' >&2; exit 1; }
+MASTER_PORT_RUNTIME=\$(sed -n 's/^VELOX_MASTER_PORT=//p' /etc/velox-server.env | tail -n 1)
+bash '$REMOTE_DIR/verify-master-deploy.sh' \"http://127.0.0.1:\${MASTER_PORT_RUNTIME:-8000}\" '$VELOX_VERSION' '${VELOX_EXPECTED_COMMIT:-}'
 rm -rf '$REMOTE_DIR'
 echo '[deploy-production][remote] velox-server attivo e validato'"
 

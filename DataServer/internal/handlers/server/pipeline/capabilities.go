@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"velox-server/internal/routesurface"
 	"velox-server/internal/workers"
 	"velox-shared/contract"
 	"velox-shared/controltransport"
@@ -74,8 +75,14 @@ func (h *Handlers) Capabilities() gin.HandlerFunc {
 			receiptStatus = "ready"
 			capabilities = append(capabilities, CertifiedPlanReceiptCapability)
 		}
+		var surface routesurface.Surface
+		if h.routeSurface != nil {
+			surface = h.routeSurface()
+			capabilities = append(capabilities, surface.Capabilities...)
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"protocol_version": capabilityDiscoverySchemaVersion,
+			"routes_hash":      surface.Hash,
 			"capabilities":     capabilities,
 			"capability_inventory": []capabilityStatus{
 				{Name: controltransport.CapabilityVideoSourceCertificationV1, Status: readyOrUnavailable(len(certificationWorkers)), Workers: certificationWorkers},

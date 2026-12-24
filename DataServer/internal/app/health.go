@@ -37,14 +37,20 @@ type namedCapability struct {
 	state func() string
 }
 
+// DefaultServiceName identifies this process in the health payloads.
+const DefaultServiceName = "dataserver"
+
 // RuntimeInfo is the build and transport identity exposed by the health
 // endpoints. It is supplied by the composition root so this module never
 // reads process environment or build metadata itself.
 type RuntimeInfo struct {
-	Version   string   `json:"version,omitempty"`
-	BuildTime string   `json:"build_time,omitempty"`
-	Commit    string   `json:"commit,omitempty"`
-	GRPC      GRPCInfo `json:"grpc"`
+	Version           string   `json:"version,omitempty"`
+	BuildTime         string   `json:"build_time,omitempty"`
+	Commit            string   `json:"commit,omitempty"`
+	Service           string   `json:"service,omitempty"`
+	RoutesHash        string   `json:"routes_hash,omitempty"`
+	RouteCapabilities []string `json:"-"`
+	GRPC              GRPCInfo `json:"grpc"`
 }
 
 // GRPCInfo makes the worker control transport observable independently from
@@ -141,7 +147,25 @@ func (m *HealthModule) MarkReady() {
 }
 
 func (m *HealthModule) health(c *gin.Context) {
-	c.JSON(http.StatusOK, m.withRuntime(gin.H{"status": "healthy"}))
+	payload := gin.H{"status": "healthy"}
+	m.mu.RLock()
+	capabilityStates := m.routeCapabilityStatesLocked()
+	m.mu.RUnlock()
+	payload["capabilities"] = capabilityStates
+	c.JSON(http.StatusOK, m.withRuntime(payload))
+}
+
+// routeCapabilityStatesLocked exposes route-derived capabilities as READY so
+// /health and /ready advertise the actually mounted contract surface. Caller
+// must hold m.mu.
+func (m *HealthModule) routeCapabilityStatesLocked() map[string]string {
+	states := make(map[string]string, len(m.capability)+4)
+	if m.runtime != nil {
+		for _, name := range m.runtime.RouteCapabilities {
+			states[name] = "READY"
+		}
+	}
+	return states
 }
 
 func (m *HealthModule) ready(c *gin.Context) {
@@ -178,7 +202,12 @@ func (m *HealthModule) ready(c *gin.Context) {
 		}
 	}
 
-	capabilityStates := make(map[string]string, len(capability))
+	capabilityStates := make(map[string]string, len(capability)+4)
+	if runtime != nil {
+		for _, name := range runtime.RouteCapabilities {
+			capabilityStates[name] = "READY"
+		}
+	}
 	for _, item := range capability {
 		capabilityStates[item.name] = item.state()
 	}
@@ -220,5 +249,11 @@ func addRuntime(payload gin.H, info RuntimeInfo) {
 	payload["version"] = info.Version
 	payload["build_time"] = info.BuildTime
 	payload["commit"] = info.Commit
+	service := info.Service
+	if service == "" {
+		service = DefaultServiceName
+	}
+	payload["service"] = service
+	payload["routes_hash"] = info.RoutesHash
 	payload["grpc"] = info.GRPC
 }

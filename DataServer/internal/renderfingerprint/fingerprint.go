@@ -138,3 +138,23 @@ func digest(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
+
+// CanonicalSHA256 hashes a JSON document independently of object key order
+// and whitespace. It is the stable plan hash used by the finalize
+// idempotency key so a release upgrade that re-serializes the same plan
+// (v1.4.94 -> v1.4.95) no longer looks like a different plan.
+func CanonicalSHA256(raw string) (string, error) {
+	trimmed := bytes.TrimSpace([]byte(raw))
+	if len(trimmed) == 0 {
+		return "", fmt.Errorf("render fingerprint: empty document")
+	}
+	var value any
+	if err := json.Unmarshal(trimmed, &value); err != nil {
+		return "", fmt.Errorf("render fingerprint: canonical json: %w", err)
+	}
+	canonical, err := json.Marshal(value)
+	if err != nil {
+		return "", fmt.Errorf("render fingerprint: canonical json: %w", err)
+	}
+	return digest(canonical), nil
+}
