@@ -58,32 +58,25 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 	if err != nil {
 		return AdminAssemblyRecoveryResult{}, err
 	}
-
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery connection", err)
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
-		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery begin", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
-		}
-	}()
-
 	requestHash := sha256.Sum256([]byte(request.RequestID))
 	eventID := "ar_" + hex.EncodeToString(requestHash[:])
-	prior, replayed, err := replayAdminAssemblyRecovery(ctx, conn, eventID, request.JobID)
-	if err != nil {
-		return AdminAssemblyRecoveryResult{}, err
-	}
-	if replayed {
-		committed = true
-		return prior, nil
-	}
+	var result AdminAssemblyRecoveryResult
+	err = withImmediateTx(ctx, s.db, func(conn *sql.Conn) error {
+		prior, replayed, err := replayAdminAssemblyRecovery(ctx, conn, eventID, request.JobID)
+		if err != nil {
+			return err
+		}
+		if replayed {
+			result = prior
+			return nil
+		}
+		result, err = reconcileFailedAssemblyJobTx(ctx, conn, request, eventID)
+		return err
+	})
+	return result, err
+}
+
+func reconcileFailedAssemblyJobTx(ctx context.Context, conn *sql.Conn, request AdminAssemblyRecoveryRequest, eventID string) (AdminAssemblyRecoveryResult, error) {
 
 	var jobStatus string
 	var jobRevision, maxRetries int
@@ -119,7 +112,7 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 
 	var taskID, taskStatus, specExecutorID, dependsOnJSON, payloadJSON string
 	var taskRevision, taskAttempts, specVersion int
-	err = conn.QueryRowContext(ctx, `
+	err := conn.QueryRowContext(ctx, `
 		SELECT t.task_id,t.status,t.revision,t.attempt_count,s.spec_version,s.executor_id,
 		       COALESCE(t.depends_on,'[]'),COALESCE(s.payload_json,'{}')
 		  FROM tasks t JOIN task_specs s ON s.task_id=t.task_id
@@ -287,10 +280,6 @@ func (s *SQLiteStore) ReconcileFailedAssemblyJob(ctx context.Context, request Ad
 		string(jobs.StatusPending)+"/"+string(taskgraph.StatusReady), audittrail.RedactMetadata(string(metadata))); err != nil {
 		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery audit insert", err)
 	}
-	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return AdminAssemblyRecoveryResult{}, wrapDBInfrastructure("admin assembly recovery commit", err)
-	}
-	committed = true
 	return result, nil
 }
 
@@ -326,9 +315,6 @@ func replayAdminAssemblyRecovery(ctx context.Context, conn *sql.Conn, eventID, j
 		return AdminAssemblyRecoveryResult{}, false, fmt.Errorf("admin assembly recovery: stored idempotency record is invalid")
 	}
 	prior.Replayed = true
-	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return AdminAssemblyRecoveryResult{}, false, wrapDBInfrastructure("admin assembly recovery replay commit", err)
-	}
 	return prior.AdminAssemblyRecoveryResult, true, nil
 }
 

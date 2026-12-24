@@ -38,7 +38,7 @@ func normalizeSceneVideoPayloadContext(ctx context.Context, payloadMap map[strin
 	if err := contract.ValidateCompiledRenderPlanV2Payload(payloadMap); err != nil {
 		return nil, deliveryplan.NewValidationErrorWrapped("compiled_render_plan_v2", "producer plan validation failed", err)
 	}
-	if !compiledRenderPlanV2Present(payloadMap) {
+	if !contract.CompiledRenderPlanV2Present(payloadMap) {
 		return nil, deliveryplan.NewValidationError("compiled_render_plan_v2", "producer-compiled plan and SHA are required")
 	}
 	base.VideoName = strings.TrimSpace(base.VideoName)
@@ -78,17 +78,8 @@ func normalizeSceneVideoPayloadContext(ctx context.Context, payloadMap map[strin
 	return out, nil
 }
 
-func compiledRenderPlanV2Present(payloadMap map[string]interface{}) bool {
-	if payloadMap == nil {
-		return false
-	}
-	_, hasJSON := payloadMap[contract.PayloadKeyCompiledRenderPlanJSON]
-	_, hasSHA := payloadMap[contract.PayloadKeyCompiledRenderPlanSHA]
-	return hasJSON || hasSHA
-}
-
 func resolveInternalExecutorID(payloadMap map[string]interface{}) string {
-	if !compiledRenderPlanV2Present(payloadMap) {
+	if !contract.CompiledRenderPlanV2Present(payloadMap) {
 		return ""
 	}
 	if executorID := contract.RequiredVideoAssemblyExecutor(payloadMap); executorID != "" {

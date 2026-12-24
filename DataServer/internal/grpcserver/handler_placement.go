@@ -9,7 +9,6 @@ package grpcserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,7 +22,6 @@ import (
 	"velox-shared/controltransport"
 	pb "velox-shared/controltransport/pb"
 
-	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -113,44 +111,8 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 	sess.claimMu.Lock()
 	defer sess.claimMu.Unlock()
 
-	// Reconcile an offer that can no longer receive an accept/reject. A job
-	// cancellation, lease reaper, or a lost worker message can change the
-	// durable task state without sending a worker response. Leaving the
-	// in-memory offer set forever would make this connected worker look idle
-	// while blocking every subsequent offer.
-	if sess.pendingTaskOffer != nil {
-		offer := sess.pendingTaskOffer
-		stale := !sess.pendingTaskOfferAt.IsZero() && time.Since(sess.pendingTaskOfferAt) >= pendingTaskOfferTimeout
-		// Always read the durable row, including after the offer timeout. A
-		// successful accept may have promoted the task to RUNNING just before
-		// this placement tick, and the timeout alone must not revoke it.
-		current, err := h.taskRepo.Get(ctx, offer.ID)
-		if err == nil && (current == nil || (current.Status != taskgraph.StatusLeased && current.Status != taskgraph.StatusRunning) || current.WorkerID != workerID || current.LeaseID != offer.LeaseID) {
-			stale = true
-		}
-		// TaskAccepted promotes the task to RUNNING before the handler clears
-		// pendingTaskOffer. A placement wake-up can arrive in that narrow
-		// interval. RUNNING with the same worker/lease is a valid in-flight
-		// offer, never a stale lease: releasing it here would requeue a task
-		// that the worker is already executing and allow a second attempt to
-		// be claimed concurrently.
-		if current != nil && current.Status == taskgraph.StatusRunning && current.WorkerID == workerID && current.LeaseID == offer.LeaseID {
-			sess.pendingTaskOffer = nil
-			sess.pendingTaskOfferAt = time.Time{}
-			return
-		}
-		if !stale {
-			return
-		}
-		if err := h.taskRepo.ReleaseLease(ctx, offer.ID, workerID, offer.LeaseID); err != nil {
-			// The lease may already have been released by cancellation/reaping.
-			// Clear the local gate anyway; the durable state is authoritative and
-			// the next tick will select a fresh READY task.
-			logGRPCf(ctx, logging.LevelDebug, logging.CodeGRPCPlacementFailed, "[PLACEMENT] stale pending offer cleanup worker=%s task=%s: %v", workerID, offer.ID, err)
-		}
-		h.logLeaseRelease(offer.JobID, offer.ID, workerID, offer.LeaseID, "offer_stale_or_cancelled")
-		sess.pendingTaskOffer = nil
-		sess.pendingTaskOfferAt = time.Time{}
+	if h.reconcilePendingOffer(ctx, sess, workerID) {
+		return
 	}
 
 	offerStartedAt := time.Now()
@@ -211,129 +173,11 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 		h.resolveAutoPlacementPin(ctx, workerID, &candidates[i])
 	}
 
-	// A READY task whose preparation gate is temporarily blocked must not
-	// starve a later READY task that is already prepared.  This is especially
-	// important after a restart, when an expired/orphaned reservation can sit
-	// ahead of a fresh PREPARE job in created-at order.  Try the next matcher
-	// candidate in the same placement pass; the blocked task remains READY and
-	// will be retried by the next wake-up/tick.
-	remaining := candidates
-	var candidate *placement.TaskCandidate
-	for len(remaining) > 0 {
-		result := h.placementMatcher.Select(snapshot, remaining)
-		if result.Candidate == nil {
-			h.recordPlacementRejections(snapshot, result.Rejections)
-			return
-		}
-		selected := *result.Candidate
-		candidate = &selected
-
-		canClaim, err := h.ensureFutureReservationOwnershipWithReservations(ctx, workerID, candidate, cachedReservations)
-		if err != nil {
-			logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] future reservation fallback check failed worker=%s task=%s: %v", workerID, candidate.TaskID, err)
-			return
-		}
-		if !canClaim {
-			logGRPCf(ctx, logging.LevelDebug, logging.CodeGRPCPlacementFailed, "[PLACEMENT] candidate skipped while another worker owns preparation worker=%s task=%s", workerID, candidate.TaskID)
-			remaining = withoutTaskCandidate(remaining, candidate.TaskID)
-			candidate = nil
-			continue
-		}
-
-		// Cache-aware worker scoring: when another eligible worker already
-		// holds a strictly larger fraction of this task's inputs in its CAS,
-		// leave the task READY for that worker instead of forcing a full
-		// download here. Preparation reservations are authoritative and are
-		// never deferred.
-		if h.deferToWarmAffinity(ctx, snapshot, *candidate, cachedReservations) {
-			remaining = withoutTaskCandidate(remaining, candidate.TaskID)
-			candidate = nil
-			continue
-		}
-
-		blocked := false
-		if gate := h.getPrepGate(); h.config.StrictPrefetchClaim && gate != nil {
-			decision, err := gate.EnsurePreparedWithReservations(ctx, workerID, candidate, cachedReservations)
-			if err != nil {
-				logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] preparation gate check failed worker=%s task=%s: %v", workerID, candidate.TaskID, err)
-				return
-			}
-			switch decision {
-			case PreparationReady, PreparationNotRequired:
-				// Proceed to claim this candidate.
-			case PreparationWaiting, PreparationExpired, PreparationRejected:
-				blocked = true
-			default:
-				logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPlacementFailed, "[PLACEMENT] preparation gate UNKNOWN decision=%s worker=%s task=%s", decision, workerID, candidate.TaskID)
-				return
-			}
-		} else if h.config.StrictPrefetchClaim {
-			// Fallback: gate not wired (test/legacy path).
-			prepared, err := h.ensurePreparedBeforeClaim(ctx, workerID, candidate)
-			if err != nil {
-				logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] preparation gate check failed worker=%s task=%s: %v", workerID, candidate.TaskID, err)
-				return
-			}
-			if !prepared {
-				h.refreshFutureAssetPlan(ctx, workerID, "")
-				blocked = true
-			}
-		}
-		if !blocked {
-			break
-		}
-		logGRPCf(ctx, logging.LevelDebug, logging.CodeGRPCPlacementFailed, "[PLACEMENT] candidate skipped while preparation is pending worker=%s task=%s", workerID, candidate.TaskID)
-		remaining = withoutTaskCandidate(remaining, candidate.TaskID)
-		candidate = nil
-	}
+	candidate := h.selectPlacementCandidate(ctx, workerID, snapshot, candidates, cachedReservations)
 	if candidate == nil {
 		return
 	}
-	leaseID := fmt.Sprintf("l-%s-%s", workerID, uuid.NewString()[:8])
-
-	tws, attempt, err := h.taskRepo.ClaimTaskForWorkerAtomic(ctx, taskgraph.ClaimTaskForWorkerCommand{
-		TaskID:               candidate.TaskID,
-		ExpectedTaskRevision: candidate.Revision,
-		WorkerID:             workerID,
-		SessionID:            snapshot.SessionID,
-		WorkerSnapshotID:     sess.workerSnapshotID,
-		LeaseID:              leaseID,
-		ExecutorID:           candidate.Executor.ID,
-		ExecutorVersion:      candidate.Executor.Version,
-		CapabilityRevision:   snapshot.CapabilityRevision,
-	})
-
-	if err != nil {
-		if errors.Is(err, taskgraph.ErrTransitionConflict) {
-			// The task was claimed by a concurrent dispatcher between
-			// ListReadyCandidates and our Claim — harmless, retry on
-			// the next tick.
-			return
-		}
-		logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] ClaimTaskForWorkerAtomic failed worker=%s task=%s: %v", workerID, candidate.TaskID, err)
-		return
-	}
-	if tws == nil || tws.ID == "" || attempt == nil {
-		return
-	}
-
-	// ── Fencing post-claim ───────────────────────────────────────────
-	// After the claim has been committed, verify the session is still
-	// the current one AND the capability revision hasn't changed. If
-	// the worker reconnected between the claim and this check, release
-	// the lease immediately so it can be re-dispatched.
-	current = h.getSession(workerID)
-	if current != sess ||
-		current.sessionID != snapshot.SessionID ||
-		current.capabilityRevision.Load() != snapshot.CapabilityRevision {
-
-		if releaseErr := h.taskRepo.ReleaseLease(ctx, tws.ID, workerID, leaseID); releaseErr != nil {
-			logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPlacementFailed, "[PLACEMENT] ReleaseLease after fencing failure worker=%s task=%s: %v", workerID, tws.ID, releaseErr)
-		}
-		return
-	}
-
-	h.deliverClaimedTask(ctx, workerID, sess, tws, attempt, leaseID, offerStartedAt)
+	h.claimAndOfferCandidate(ctx, workerID, sess, snapshot, *candidate, offerStartedAt)
 }
 
 // deliverClaimedTask queues the TaskOffer before refreshing the worker-scoped

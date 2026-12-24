@@ -21,10 +21,9 @@ import (
 	"velox-shared/contract"
 )
 
-// Reject audit is deliberately best-effort: a busy SQLite writer must not
-// hold an auth rejection response. The bounded semaphore caps background
-// writes under repeated invalid-token traffic.
-var m2mRejectAuditSlots = make(chan struct{}, 32)
+// auditM2MReject is deliberately best-effort: a busy SQLite writer must not
+// hold an auth rejection response. The per-middleware bounded semaphore caps
+// background writes under repeated invalid-token traffic (ARCH-08).
 
 // sqlNullString is a tiny helper used by the audit helpers below
 // to lift a string into sql.NullString without repeating the
@@ -63,7 +62,7 @@ func (w *m2mAuditWriter) WriteHeader(code int) {
 // Anonymous rejects have no key row to satisfy m2m_audit_log's foreign
 // key and are therefore not persisted. Queue saturation or DB contention
 // never delays the authentication response.
-func auditM2MReject(c *gin.Context, st *store.SQLiteStore, clientID, reason string) {
+func auditM2MReject(c *gin.Context, st *store.SQLiteStore, slots chan struct{}, clientID, reason string) {
 	if st == nil || strings.TrimSpace(clientID) == "" {
 		return
 	}
@@ -80,10 +79,14 @@ func auditM2MReject(c *gin.Context, st *store.SQLiteStore, clientID, reason stri
 		IPAddress:            c.ClientIP(),
 		RejectReason:         sqlNullString(reason),
 	}
+	if slots == nil {
+		pipelineLog("M2M_AUDIT reject audit limiter unavailable reason=%s", reason)
+		return
+	}
 	select {
-	case m2mRejectAuditSlots <- struct{}{}:
+	case slots <- struct{}{}:
 		go func() {
-			defer func() { <-m2mRejectAuditSlots }()
+			defer func() { <-slots }()
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			if err := m2mkeys.AppendM2MAuditLog(ctx, st.DB(), entry); err != nil {

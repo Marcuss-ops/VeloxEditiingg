@@ -1,5 +1,11 @@
 ## [Unreleased] - 2026-12-24
 
+### Changed
+
+- ARCH-01..08 architecture refactors: split `GetSubmittedJob` into projection/orchestration helpers; split placement into reconcile/select/claim-offer; split `buildModules` into asset/enqueuer/delivery/registration constructors; moved direct publication SQL behind `SQLiteStore` transactionally; centralized `CompiledRenderPlanV2Present` in `shared/contract`; split runtime finalization steps and preparation-gate evaluation; introduced `withImmediateTx` for admin assembly recovery; removed package-global semaphores in favor of per-Handlers/per-middleware gates.
+- Fixed `Fail` job transition placeholder/argument mismatch exposed by the outbox hardening test.
+- Regenerated golden route table for the admin asset unquarantine route.
+
 ### Added
 
 - LEAN-09 asset quarantine completion: `AssetQuarantineRepository` on the SQLite asset store (3 failures / 15 min trips a 15-minute quarantine, sliding window reset, TTL expiry, GC via `VELOX_QUARANTINE_GC_DAYS`, operator release). Admission returns `asset_quarantined` with the original reason; prefetch skips quarantined assets with `SkipAssetQuarantined`; admin endpoint `POST /api/v1/admin/assets/:asset_id/unquarantine` (adminAuth, audit logged).

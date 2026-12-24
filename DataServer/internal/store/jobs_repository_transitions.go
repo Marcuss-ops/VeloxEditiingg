@@ -94,14 +94,14 @@ func (b *baseJobRepository) Fail(ctx context.Context, id, reason string) error {
 		   SET status = 'FAILED',
 		       updated_at = `+p.Placeholder(1)+`,
 		       revision = COALESCE(revision, 0) + 1,
-		       completed_at = `+p.Placeholder(3)+`, error_code = 'JOB_FAILED_GENERIC',
-		       error_message = `+p.Placeholder(2)+`,
-		       last_error = `+p.Placeholder(2)+`,
-		       failed_at = `+p.Placeholder(3)+`,
+		       completed_at = `+p.Placeholder(2)+`, error_code = 'JOB_FAILED_GENERIC',
+		       error_message = `+p.Placeholder(3)+`,
+		       last_error = `+p.Placeholder(4)+`,
+		       failed_at = `+p.Placeholder(5)+`,
 		       failed_by = ''
-		 WHERE job_id = `+p.Placeholder(4)+`
+		 WHERE job_id = `+p.Placeholder(6)+`
 		   AND `+p.CoalesceStatus()+` NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')`,
-		now, now, reason, now, id)
+		now, now, reason, reason, now, id)
 	if err != nil {
 		return fmt.Errorf("fail update: %w", err)
 	}

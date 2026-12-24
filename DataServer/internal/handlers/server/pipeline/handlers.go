@@ -51,6 +51,14 @@ type Handlers struct {
 	planReceiptSignerErr    error
 	jobPhaseTimingRecorder  JobPhaseTimingRecorder
 	routeSurface            func() routesurface.Surface
+
+	// Process-instance concurrency gates. Each Handlers owns its own
+	// semaphore so tests and multiple routers do not contend on package
+	// globals (ARCH-08).
+	statusWaitersOnce sync.Once
+	statusWaiterSlots chan struct{}
+	rejectAuditOnce   sync.Once
+	rejectAuditSlots  chan struct{}
 }
 
 // JobsDeps bundles the optional jobs-layer dependencies used by

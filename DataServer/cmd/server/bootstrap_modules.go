@@ -4,27 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"time"
 
 	"velox-server/internal/app"
-	"velox-server/internal/artifactsstore"
 	voiceoverassets "velox-server/internal/assets"
 	"velox-server/internal/config"
 	"velox-server/internal/creatorflow"
-	"velox-server/internal/credentials"
 	"velox-server/internal/deliveries"
 	deliveryProviders "velox-server/internal/deliveries/providers"
-	"velox-server/internal/deliverystore"
 	"velox-server/internal/forwarding"
-	validationhandlers "velox-server/internal/handlers/remote/workers/validation"
 	"velox-server/internal/handlers/server/api"
 	"velox-server/internal/jobs/enqueue"
 	"velox-server/internal/logging"
 	"velox-server/internal/observability"
-	"velox-server/internal/platform/clock"
 	"velox-server/internal/remoteengine"
-	"velox-server/internal/socialclient"
 	"velox-server/internal/store"
 	"velox-server/internal/workers"
 )
@@ -383,197 +376,29 @@ func buildModules(cfg *config.Config, p *persistenceDeps, j *jobsDeps, w *worker
 	registry := app.NewRegistry()
 	auth := api.AdminAuthMiddleware(cfg)
 
-	// ── Drive module ─────────────────────────────────────────────────
 	driveMod, err := app.NewDriveModule(cfg, p.SQLite)
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: drive module: %w", err)
 	}
-
-	// ── Asset Service (needs the Drive service) ──────────────
-	voiceoverStore := voiceoverassets.NewStore(cfg.Runtime.DataDir, cfg.Runtime.MaxVoiceoverBytes, []string{cfg.Runtime.DataDir})
-	voiceoverStore.SetRewriteDevBypass(cfg.Runtime.AssetRewriteDevBypass)
-
-	// The drive module's Service() is already non-nil after NewDriveModule.
 	var driveSvc voiceoverassets.DriveDownloader
 	if driveMod != nil {
 		if svc := driveMod.Service(); svc != nil {
 			driveSvc = svc
 		}
 	}
-	typedResolvers := voiceoverassets.NewTypedResolversFromStore(voiceoverStore, driveSvc, nil)
-	assetRegistry := voiceoverassets.NewResolverRegistry(typedResolvers...)
-	assetRepo := store.NewSQLiteAssetRepository(p.SQLite)
-	assetSvc := voiceoverassets.NewAssetService(assetRepo, p.BlobStore, assetRegistry, clock.System{})
-
-	// ── Enqueuer (needs atomic creator + jobs repository + asset service) ──
-	// Delivery routing is explicit: there is no global destination fallback.
-	t.AtomicCreator.WithDeliveryPlanPolicy(true)
-
-	// PR-delivery-plan-precondition: wire the real DB-backed delivery plan
-	// resolver into the Enqueuer. ResolvePlan (NOT ResolveDestinations) is
-	// called before every enqueue so retry_budget can be validated and
-	// propagated to job.MaxRetries upfront, eliminating the late re-resolve
-	// in FinalizeVerified. The local adapter bridges the concrete deliveries
-	// resolver to the enqueue.PlanResolver interface (see type above).
-	planResolver := deliveries.NewSQLiteDeliveryPlanResolver(p.SQLite.DB())
-	planAdapter := &deliveryPlanResolverAdapter{inner: planResolver}
-	enqueuer := enqueue.NewEnqueuer(t.AtomicCreator, j.Repository, assetSvc, planAdapter)
-
-	// Warn at boot if any deprecated SOCIAL_GATEWAY_* alias is still set in
-	// the operator's environment. PR-15.10 retirement chain closed the
-	// deprecation cycle on `main`; the canonical contract honors ONLY
-	// SOCIAL_API_* env vars (see socialclient.ConfigFromEnv). Operators
-	// carrying the legacy aliases in /etc/velox-server.env will see
-	// ErrNotConfigured at DeliverArtifact time; this one-line WARN gives
-	// them a clear rename hint at every master boot so the rename
-	// surfaces BEFORE a silent delivery failure.
-	for _, alias := range cfg.Compatibility.RetiredSocialAliases {
-		logServerf(context.Background(), logging.LevelWarn, logging.CodeServerBootstrapWarn, "[BOOTSTRAP][SOCIALCLIENT] WARN legacy alias env detected: %s is RETIRED (PR-15.10) and NOT honored — rename to %s.", alias.Env, alias.Canonical)
+	assets := buildAssetComposition(cfg, p, driveSvc)
+	enqueuer, socialCfg, err := buildEnqueuer(cfg, p, j, t, assets)
+	if err != nil {
+		return nil, err
 	}
-
-	// Compute the socialclient.Config ONCE here so the Enqueuer validator
-	// wiring AND the socialGatewayProvider below share the same
-	// configuration source (no risk of two reads disagreeing on the env).
-	socialClientCfg := socialclient.ConfigFromRuntime(cfg.Runtime.Social)
-	if err := socialClientCfg.Validate(); err != nil {
-		logServerf(context.Background(), logging.LevelWarn, logging.CodeServerBootstrapWarn, "[BOOTSTRAP] socialclient config invalid: %v — provider will refuse deliveries until fixed", err)
+	healthMod, workersModule, err := registerServerModules(cfg, auth, p, j, w, t, registry, driveMod, assets, enqueuer)
+	if err != nil {
+		return nil, err
 	}
-
-	// Wire the Social API boundary as the per-entry destination validator.
-	// When SOCIAL_API_URL is unset, socialclient.Config{BaseURL=""} returns
-	// ErrNotConfigured from every ValidateDestination call; the enqueue
-	// pre-flight loop treats this as a HARD operational failure because
-	// DeliveryRunner classifies provider-not-configured as terminal (there
-	// is no retry path to consume retry_budget). Operators must configure
-	// the social_repo before submitting plans with social destinations.
-	// When SOCIAL_API_URL IS set, the validator hard-rejects entries with
-	// 4xx responses from the social_repo and lets 5xx / rate-limit fall
-	// through to the runner's retry_budget.
-	socialClient := socialclient.New(socialClientCfg)
-	enqueuer.WithSocialValidator(socialClient)
-	logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] Enqueuer wired with social destination validator (%s)", socialClientCfg)
-
-	// ── Register modules ────────────────────────────────────────────
-	healthMod := app.NewHealthModule()
-	registry.Register(healthMod)
-	workersModule := app.NewWorkersModule(cfg, w.Registry, w.Lifecycle, w.UpdateHandler, auth, assetSvc, p.BlobStore, driveMod.Service())
-	if p.SQLite != nil {
-		workersModule.SetValidationHandler(validationhandlers.NewHandler(validationhandlers.NewValidationStore(p.SQLite)))
-		logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] Worker validation repository and canonical routes wired")
-		reader := api.NewSQLDBReader(p.SQLite.DB())
-		if reader != nil {
-			workersModule.SetMetricsHandler(api.NewMetricsHandler(reader.Metrics))
-			workersModule.SetSessionsHandler(api.NewSessionsHandler(reader.Sessions))
-			workersModule.SetEventsHandler(api.NewEventsHandler(reader.Events))
-			logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] Worker metrics/sessions/events read endpoints registered")
-		}
+	delivery, err := buildDeliveryComposition(cfg, p, driveMod, socialCfg)
+	if err != nil {
+		return nil, err
 	}
-	registry.Register(workersModule)
-	registry.Register(driveMod)
-
-	ansibleMod := app.NewAnsibleModule(cfg, cfg.Runtime.DataDir, auth, p.SQLite)
-	registry.Register(ansibleMod)
-
-	// ── Observability REST API ─────────────────────────────────────
-	if t.Observability != nil {
-		workerReader := &workerRegistryAdapter{reg: w.Registry, store: p.SQLite}
-		obsSvc := t.Observability.WithJobs(j.Repository).WithJobWriter(j.Repository).WithWorkers(workerReader).
-			WithJobInspection(&sqliteJobInspectionAdapter{store: p.SQLite}).
-			WithLiveAttempts(&sqliteLiveAttemptAdapter{store: p.SQLite}).
-			WithAssetProgress(&sqliteAssetProgressAdapter{store: p.SQLite}).
-			// Durable twin of velox_prefetch_failures_total: the runtime
-			// PrefetchFailureSpike rule reads the event journal, not the
-			// metrics registry.
-			WithPrefetchFailures(p.SQLite)
-		registry.Register(observability.NewModule(obsSvc, api.AdminAuthMiddleware(cfg)))
-		logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] Observability REST API registered")
-	}
-
-	// ── Delivery runner ─────────────────────────────────────────────
-	deliveryReg := deliveries.NewRegistry()
-	var driveProvider *deliveryProviders.DriveProvider
-	if driveMod != nil {
-		driveProvider = deliveryProviders.NewDriveProvider(driveMod.Service(), p.BlobStore)
-		deliveryReg.Register(driveProvider)
-		logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] Delivery provider registered: drive")
-	}
-	// Explicitly opted-in jobs can fall back to a verified local artifact when
-	// Drive is not provisioned. Keep the row in the runtime registry rather
-	// than a migration so test/legacy databases are not mutated merely by
-	// upgrading; this provider is a real filesystem export, never a noop.
-	// Seed through the canonical deliverystore API (the same idempotent
-	// INSERT OR IGNORE used everywhere else) instead of raw SQL:
-	// check-db-access forbids .DB()-chain repository bypasses in this file.
-	if err := p.SQLite.Delivery().InsertDeliveryDestination(&deliverystore.DeliveryDestination{
-		DestinationID: "local-fallback",
-		Provider:      "local_export",
-		Name:          "Local fallback export",
-		Enabled:       true,
-	}); err != nil {
-		return nil, fmt.Errorf("bootstrap: ensure local fallback destination: %w", err)
-	}
-	localExportRoot := filepath.Join(cfg.Runtime.StorageDir, "local-deliveries")
-	deliveryReg.Register(deliveryProviders.NewLocalExportProvider(localExportRoot, p.BlobStore))
-	logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] Delivery provider registered: local_export root=%s", localExportRoot)
-
-	// The social_gateway provider is platform-agnostic — it talks to the
-	// external Social API through socialclient (HTTP). Registration is
-	// always attempted; the provider itself returns ErrProviderNotConfigured
-	// at DeliverArtifact time when SOCIAL_API_URL is unset, so the dev
-	// experience remains a clean "destination FAILED, not silently
-	// skipped" without nil-pointer risk. (The legacy SOCIAL_GATEWAY_URL
-	// alias was dropped on the close-out of the deprecation cycle — see
-	// CHANGELOG for the migration window.)
-	// socialClientCfg is computed earlier (above the Enqueuer wiring) so
-	// the validator and the provider share a single Config source.
-	socialGatewayProvider := deliveryProviders.NewSocialGatewayProvider(socialClientCfg)
-	deliveryReg.Register(socialGatewayProvider)
-	deliveryReg.RegisterLegacyPhaseProvider(socialGatewayProvider)
-	logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] Delivery provider registered: %s (%s)", socialGatewayProvider.Name(), socialClientCfg)
-	if err := deliveryReg.ValidateCredentialContracts(); err != nil {
-		return nil, fmt.Errorf("delivery provider credential contract: %w", err)
-	}
-
-	var deliveryRunner *deliveries.DeliveryRunner
-	var driveRelay *deliveryProviders.DriveStreamRelay
-	if driveMod != nil && driveMod.Service() != nil {
-		driveRelay, err = deliveryProviders.NewDriveStreamRelay(store.NewDeliveryRelaySessionStore(p.SQLite.DB()), artifactsstore.NewSQLiteUploadRepository(p.SQLite.DB()), p.BlobStore, driveMod.Service(), 8*1024*1024)
-		if err != nil {
-			logServerf(context.Background(), logging.LevelWarn, logging.CodeServerBootstrapWarn, "[BOOTSTRAP] Drive stream relay unavailable; delivery runner will use verified artifact uploads: %v", err)
-			driveRelay = nil
-		} else if driveProvider != nil {
-			driveProvider.WithRelayEvidenceReader(driveRelay)
-			logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] Drive stream relay enabled (master-side resumable upload)")
-		}
-	}
-	if cfg.Runtime.DeliveryDisabled {
-		logServerf(context.Background(), logging.LevelWarn, logging.CodeServerBootstrapWarn, "[BOOTSTRAP] DeliveryRunner disabled by VELOX_DELIVERY_DISABLED")
-	} else {
-		deliveryConfig := deliveries.DefaultRunnerConfig()
-		if cfg.Runtime.DeliveryConcurrency > 0 {
-			deliveryConfig.Concurrency = cfg.Runtime.DeliveryConcurrency
-			if deliveryConfig.ClaimBatch < deliveryConfig.Concurrency {
-				deliveryConfig.ClaimBatch = deliveryConfig.Concurrency
-			}
-		}
-		deliveryRunner = deliveries.NewDeliveryRunner(
-			deliveryConfig,
-			deliveryReg,
-			p.SQLite.Delivery(),
-			p.SQLite,
-			fmt.Sprintf("delivery-runner-%d", time.Now().UnixNano()),
-		)
-		if keys, keyErr := credentials.LoadKeyring(cfg.Runtime.Credentials); keyErr == nil {
-			if vault, vaultErr := credentials.NewVault(p.SQLite, keys); vaultErr == nil {
-				deliveryRunner.WithCredentialVault(vault)
-				logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] Delivery credential vault enabled")
-			}
-		} else {
-			logServerf(context.Background(), logging.LevelWarn, logging.CodeServerBootstrapWarn, "[BOOTSTRAP] Delivery credential vault unavailable: %v", keyErr)
-		}
-	}
-
-	// ── Creator Forwarding runner ───────────────────────────────────
 	var fwdRunner *forwarding.CreatorForwardingRunner
 	var reClient *remoteengine.Client
 	if cfg.Render.RemoteEngineURL != "" {
@@ -592,20 +417,20 @@ func buildModules(cfg *config.Config, p *persistenceDeps, j *jobsDeps, w *worker
 		)
 		logServerf(context.Background(), logging.LevelInfo, logging.CodeServerBootstrap, "[BOOTSTRAP] CreatorForwardingRunner initialized (remote_engine=%s)", cfg.Render.RemoteEngineURL)
 	}
-
 	return &moduleDeps{
 		Registry:           registry,
 		Health:             healthMod,
 		Drive:              driveMod,
 		Workers:            workersModule,
-		AssetService:       assetSvc,
+		AssetService:       assets.Service,
 		Enqueuer:           enqueuer,
-		DeliveryRunner:     deliveryRunner,
-		DriveRelay:         driveRelay,
+		DeliveryRunner:     delivery.Runner,
+		DriveRelay:         delivery.DriveRelay,
 		ForwardingRunner:   fwdRunner,
 		RemoteEngineClient: reClient,
 	}, nil
-} // Compile-time references that FORCE the compiler to keep the imports below.
+}
+
 // The static anchor complements the live runtime wiring of
 // moduleDeps.CreatorFlowPlanWriter above so the creator-flow payload path
 // surface area is reachable both at compile time (these symbols) and at

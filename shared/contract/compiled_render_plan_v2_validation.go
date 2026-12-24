@@ -212,6 +212,19 @@ func ValidateCompiledRenderPlanV2JSON(data []byte) (*CompiledRenderPlanV2, error
 	return DecodeCompiledRenderPlanV2(data)
 }
 
+// CompiledRenderPlanV2Present reports whether the raw payload declares the
+// canonical compiled plan envelope (JSON or SHA key present). It is the single
+// source of truth for every package deciding whether a payload carries a V2
+// compiled plan.
+func CompiledRenderPlanV2Present(raw map[string]interface{}) bool {
+	if raw == nil {
+		return false
+	}
+	_, hasJSON := raw[PayloadKeyCompiledRenderPlanJSON]
+	_, hasSHA := raw[PayloadKeyCompiledRenderPlanSHA]
+	return hasJSON || hasSHA
+}
+
 // DecodeCompiledRenderPlanV2Payload is the single TaskOffer-envelope boundary
 // for a V2 compiled plan. It verifies the exact wire SHA and delegates the
 // document checks to DecodeCompiledRenderPlanV2. A payload without either V2

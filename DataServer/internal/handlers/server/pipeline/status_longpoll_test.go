@@ -42,7 +42,26 @@ func TestWaitForSubmittedJobStatusChangeReleasesWaiter(t *testing.T) {
 	if err := h.waitForSubmittedJobStatusChange(ctx, "job-long-poll", "client-long-poll", time.Second); err != nil {
 		t.Fatalf("waitForSubmittedJobStatusChange: %v", err)
 	}
-	if got := len(statusWaiters); got != 0 {
+	if got := len(h.statusWaiterSlots); got != 0 {
 		t.Fatalf("active waiter count=%d, want 0 after return", got)
 	}
+}
+
+func TestStatusWaitersAreInstanceScoped(t *testing.T) {
+	h1 := &Handlers{}
+	h2 := &Handlers{}
+	if !h1.acquireStatusWaiter() {
+		t.Fatal("first handler should acquire")
+	}
+	defer h1.releaseStatusWaiter()
+	if len(h1.statusWaiterSlots) != 1 {
+		t.Fatalf("h1 slots=%d, want 1", len(h1.statusWaiterSlots))
+	}
+	if len(h2.statusWaiterSlots) != 0 {
+		t.Fatal("second handler must not share the limiter")
+	}
+	if !h2.acquireStatusWaiter() {
+		t.Fatal("second handler should acquire independently")
+	}
+	h2.releaseStatusWaiter()
 }

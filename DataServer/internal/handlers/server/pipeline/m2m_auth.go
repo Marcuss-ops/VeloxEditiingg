@@ -225,6 +225,7 @@ func NewM2MJwScopeAuthMiddleware(cfg *config.Config, st *store.SQLiteStore, limi
 		requiredScope = "jobs.submit"
 	}
 
+	rejectAuditSlots := make(chan struct{}, 32)
 	return func(c *gin.Context) {
 		c.Set(m2mCtxKeyScope, requiredScope)
 		// Dev-mode loopback bypass: SSH forwards / curl from the
@@ -237,7 +238,7 @@ func NewM2MJwScopeAuthMiddleware(cfg *config.Config, st *store.SQLiteStore, limi
 		// deployment doesn't accidentally leak.
 		token := workersreg.ExtractBearerToken(c.GetHeader("Authorization"), "", "")
 		if token == "" {
-			auditM2MReject(c, st, "", "missing_token")
+			auditM2MReject(c, st, rejectAuditSlots, "", "missing_token")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"ok":      false,
 				"error":   "m2m_token_required",
@@ -255,7 +256,7 @@ func NewM2MJwScopeAuthMiddleware(cfg *config.Config, st *store.SQLiteStore, limi
 		cancel()
 		if err != nil {
 			log.Printf("[M2M_AUTH] active key lookup failed: %v", err)
-			auditM2MReject(c, st, "", "db_error")
+			auditM2MReject(c, st, rejectAuditSlots, "", "db_error")
 			// The credential itself was not rejected: the authoritative lookup
 			// could not complete (typically transient SQLite contention). Tell
 			// M2M clients to retry instead of turning infrastructure pressure
@@ -269,7 +270,7 @@ func NewM2MJwScopeAuthMiddleware(cfg *config.Config, st *store.SQLiteStore, limi
 			return
 		}
 		if key == nil {
-			auditM2MReject(c, st, "", "unknown_or_revoked_token")
+			auditM2MReject(c, st, rejectAuditSlots, "", "unknown_or_revoked_token")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"ok":      false,
 				"error":   "m2m_token_rejected",
@@ -280,7 +281,7 @@ func NewM2MJwScopeAuthMiddleware(cfg *config.Config, st *store.SQLiteStore, limi
 
 		// Scope check (single-scope v1).
 		if !key.HasScope(requiredScope) {
-			auditM2MReject(c, st, key.ClientID, "scope_missing:"+requiredScope)
+			auditM2MReject(c, st, rejectAuditSlots, key.ClientID, "scope_missing:"+requiredScope)
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"ok":      false,
 				"error":   "m2m_scope_rejected",
@@ -293,7 +294,7 @@ func NewM2MJwScopeAuthMiddleware(cfg *config.Config, st *store.SQLiteStore, limi
 		burst := float64(key.EffectiveBurst(cfg.M2M.DefaultBurst))
 		rps := float64(key.EffectiveRateLimitRPS(cfg.M2M.DefaultRPS))
 		if !limiter.take(key.ClientID, burst, rps) {
-			auditM2MReject(c, st, key.ClientID, "rate_limited")
+			auditM2MReject(c, st, rejectAuditSlots, key.ClientID, "rate_limited")
 			c.Header("Retry-After", "1")
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"ok":      false,

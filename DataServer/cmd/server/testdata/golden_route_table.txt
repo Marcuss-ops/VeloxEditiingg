@@ -39,6 +39,7 @@ GET ready
 GET revoked
 GET ssh-check
 GET validations
+POST :asset_id/unquarantine
 POST :worker_id/config
 POST :worker_id/drain
 POST :worker_id/quarantine

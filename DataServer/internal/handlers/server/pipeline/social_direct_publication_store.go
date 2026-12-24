@@ -3,7 +3,6 @@ package pipeline
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"velox-server/internal/socialclient"
+	"velox-server/internal/store"
 )
 
 var errDirectPublicationConflict = errors.New("direct publication idempotency conflict")
@@ -39,64 +39,50 @@ func directPublicationRequestHash(sha256Hex, privacy string, deliveries []social
 }
 
 func (h *Handlers) persistDirectPublication(ctx context.Context, workspaceID int64, idempotencyKey, requestHash string, response directPublishResponse) error {
-	if h == nil || h.store == nil || h.store.DB() == nil {
+	if h == nil || h.store == nil {
 		return errors.New("direct publication store unavailable")
 	}
 	body, err := json.Marshal(response)
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = h.store.DB().ExecContext(ctx, `INSERT INTO direct_social_publications
-		(publication_id, workspace_id, idempotency_key, request_hash, response_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(workspace_id, idempotency_key) DO NOTHING`,
-		response.PublicationID, workspaceID, idempotencyKey, requestHash, string(body), now, now)
-	if err != nil {
-		return fmt.Errorf("insert direct publication: %w", err)
-	}
-	var existingHash string
-	err = h.store.DB().QueryRowContext(ctx, `SELECT request_hash FROM direct_social_publications WHERE workspace_id=? AND idempotency_key=?`, workspaceID, idempotencyKey).Scan(&existingHash)
-	if err != nil {
-		return fmt.Errorf("read direct publication idempotency record: %w", err)
-	}
-	if existingHash != requestHash {
+	_, err = h.store.InsertDirectPublicationIdempotent(ctx, store.DirectPublicationRecord{
+		PublicationID:  response.PublicationID,
+		WorkspaceID:    workspaceID,
+		IdempotencyKey: idempotencyKey,
+		RequestHash:    requestHash,
+		ResponseJSON:   body,
+	}, time.Now().UTC())
+	if errors.Is(err, store.ErrDirectPublicationConflict) {
 		return errDirectPublicationConflict
 	}
-	return nil
+	return err
 }
 
 func (h *Handlers) updateDirectPublication(ctx context.Context, response directPublishResponse) error {
-	if h == nil || h.store == nil || h.store.DB() == nil {
+	if h == nil || h.store == nil {
 		return errors.New("direct publication store unavailable")
 	}
 	body, err := json.Marshal(response)
 	if err != nil {
 		return err
 	}
-	result, err := h.store.DB().ExecContext(ctx, `UPDATE direct_social_publications SET response_json=?, updated_at=? WHERE publication_id=?`, string(body), time.Now().UTC().Format(time.RFC3339Nano), response.PublicationID)
-	if err != nil {
-		return fmt.Errorf("update direct publication: %w", err)
-	}
-	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
-		return fmt.Errorf("direct publication update affected %d rows: %w", affected, err)
-	}
-	return nil
+	return h.store.UpdateDirectPublicationResponse(ctx, response.PublicationID, body, time.Now().UTC())
 }
 
 func (h *Handlers) getDirectPublication(ctx context.Context, workspaceID int64, publicationID string) (*directPublishResponse, error) {
-	if h == nil || h.store == nil || h.store.DB() == nil {
+	if h == nil || h.store == nil {
 		return nil, errors.New("direct publication store unavailable")
 	}
-	var body string
-	err := h.store.DB().QueryRowContext(ctx, `SELECT response_json FROM direct_social_publications WHERE workspace_id=? AND publication_id=?`, workspaceID, publicationID).Scan(&body)
-	if errors.Is(err, sql.ErrNoRows) {
+	rec, err := h.store.GetDirectPublication(ctx, workspaceID, publicationID)
+	if errors.Is(err, store.ErrDirectPublicationNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	var response directPublishResponse
-	if err := json.Unmarshal([]byte(body), &response); err != nil {
+	if err := json.Unmarshal(rec.ResponseJSON, &response); err != nil {
 		return nil, fmt.Errorf("decode direct publication: %w", err)
 	}
 	return &response, nil

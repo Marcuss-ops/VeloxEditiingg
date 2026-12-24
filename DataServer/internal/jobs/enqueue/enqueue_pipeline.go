@@ -20,7 +20,7 @@ func BuildPipelinePayload(result map[string]interface{}) (map[string]interface{}
 		return nil, fmt.Errorf("pipeline result is empty")
 	}
 	flat := FlattenPipelineResult(result)
-	if !compiledRenderPlanV2Present(flat) {
+	if !contract.CompiledRenderPlanV2Present(flat) {
 		return nil, fmt.Errorf("compiled_render_plan_v2: producer plan and SHA are required")
 	}
 	if err := contract.ValidateCompiledRenderPlanV2Payload(flat); err != nil {

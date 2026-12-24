@@ -34,7 +34,7 @@ func TestAuditM2MRejectDoesNotWaitForSQLiteWriter(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("GET", "/api/v1/jobs/x", nil)
 	started := time.Now()
-	auditM2MReject(c, db, "writer-lock", "scope_missing:jobs.submit")
+	auditM2MReject(c, db, make(chan struct{}, 1), "writer-lock", "scope_missing:jobs.submit")
 	if elapsed := time.Since(started); elapsed >= 500*time.Millisecond {
 		t.Fatalf("rejection audit blocked response for %s while SQLite writer was held", elapsed)
 	}

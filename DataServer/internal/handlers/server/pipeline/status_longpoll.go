@@ -15,9 +15,26 @@ const (
 	statusPollInterval  = 500 * time.Millisecond
 )
 
-// statusWaiters bounds concurrent long polls process-wide. Each poll performs
-// short, ownership-scoped reads and releases the connection between queries.
-var statusWaiters = make(chan struct{}, 64)
+const maxStatusWaiterSlots = 64
+
+// acquireStatusWaiter reserves one long-poll slot owned by this Handlers
+// instance. The semaphore is lazily initialized so zero-value handlers in
+// tests remain safe (ARCH-08).
+func (h *Handlers) acquireStatusWaiter() bool {
+	h.statusWaitersOnce.Do(func() {
+		h.statusWaiterSlots = make(chan struct{}, maxStatusWaiterSlots)
+	})
+	select {
+	case h.statusWaiterSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *Handlers) releaseStatusWaiter() {
+	<-h.statusWaiterSlots
+}
 
 func parseSubmittedJobWait(raw string) (time.Duration, error) {
 	if strings.TrimSpace(raw) == "" {
@@ -37,12 +54,10 @@ func (h *Handlers) waitForSubmittedJobStatusChange(ctx context.Context, jobID, c
 	if h == nil || h.store == nil {
 		return errors.New("job status store unavailable")
 	}
-	select {
-	case statusWaiters <- struct{}{}:
-		defer func() { <-statusWaiters }()
-	default:
+	if !h.acquireStatusWaiter() {
 		return errors.New("too many concurrent status waiters")
 	}
+	defer h.releaseStatusWaiter()
 
 	readStatus := func() (string, error) {
 		queryCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
