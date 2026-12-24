@@ -267,6 +267,9 @@ func validateAssetPrewarmSourceURI(raw string, cfg *config.Config) error {
 	if cfg == nil {
 		return fmt.Errorf("source policy is not configured")
 	}
+	if _, err := assetref.ParseCanonicalWire(strings.TrimSpace(raw)); err == nil {
+		return nil
+	}
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.User != nil || parsed.Scheme != "https" || parsed.Hostname() == "" {
 		return fmt.Errorf("source URI is malformed or contains credentials")

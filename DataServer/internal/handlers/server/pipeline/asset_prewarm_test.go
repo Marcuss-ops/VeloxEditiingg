@@ -65,6 +65,12 @@ func TestAssetPrewarmPersistsRequestAndScopesReadbackToOwner(t *testing.T) {
 	}
 }
 
+func TestValidateAssetPrewarmSourceURIAcceptsCanonicalVeloxAsset(t *testing.T) {
+	if err := validateAssetPrewarmSourceURI("velox-asset://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &config.Config{}); err != nil {
+		t.Fatalf("canonical velox-asset locator must be accepted: %v", err)
+	}
+}
+
 func TestAssetPrewarmRejectsUnsafeSourceURIsBeforeDispatch(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cases := []struct {
