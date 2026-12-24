@@ -229,9 +229,21 @@ CREATE TABLE jobs (
   status     TEXT,
   completed_at TEXT,
   created_at TEXT,
-  updated_at TEXT
+  updated_at TEXT,
+  error_code TEXT,
+  error_message TEXT,
+  last_error TEXT
 );
 -- Migration 180 indexes the durable runtime-finalization state in task_specs.
+-- Migration 204 backfills jobs.error_code from the immutable job journal.
+CREATE TABLE job_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  timestamp TEXT NOT NULL DEFAULT '',
+  job_id TEXT NOT NULL DEFAULT '',
+  event TEXT NOT NULL DEFAULT '',
+  raw_json TEXT NOT NULL DEFAULT '{}'
+);
+
 -- This sparse legacy fixture records migrations through 136 without replaying
 -- migration 129, so provide the minimal pre-180 table shape here.
 CREATE TABLE task_specs (
