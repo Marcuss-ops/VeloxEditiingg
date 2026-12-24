@@ -32,7 +32,9 @@ if [[ "${VELOX_VERIFY_JSON_PARSER:-}" == "python3" ]] || command -v python3 >/de
     read -r health_status health_version health_commit <<<"$(printf '%s' "$health_body" | python3 -c 'import json,sys; b=json.load(sys.stdin); print(b.get("status",""), b.get("version",""), b.get("commit",""))')" \
         || fail "GET /health returned invalid JSON: $health_body"
     [[ "$health_status" == "healthy" ]] || fail "/health status=$health_status body=$health_body"
-    if [[ -n "$EXPECTED_VERSION" && "$health_version" != "$EXPECTED_VERSION" ]]; then
+    expected_norm="${EXPECTED_VERSION#v}"
+    health_norm="${health_version#v}"
+    if [[ -n "$EXPECTED_VERSION" && "$health_norm" != "$expected_norm" ]]; then
         fail "/health version=$health_version, expected=$EXPECTED_VERSION"
     fi
     if [[ -n "$EXPECTED_COMMIT" && "$health_commit" != "$EXPECTED_COMMIT" ]]; then
@@ -42,7 +44,8 @@ if [[ "${VELOX_VERIFY_JSON_PARSER:-}" == "python3" ]] || command -v python3 >/de
 else
     [[ "$health_body" == *'"status":"healthy"'* ]] || fail "/health body not healthy: $health_body"
     if [[ -n "$EXPECTED_VERSION" ]]; then
-        [[ "$health_body" == *"\"version\":\"$EXPECTED_VERSION\""* ]] || fail "/health version mismatch, expected $EXPECTED_VERSION: $health_body"
+        expected_norm="${EXPECTED_VERSION#v}"
+        [[ "$health_body" == *"\"version\":\"$EXPECTED_VERSION\""* || "$health_body" == *"\"version\":\"$expected_norm\""* ]] || fail "/health version mismatch, expected $EXPECTED_VERSION: $health_body"
     fi
     if [[ -n "$EXPECTED_COMMIT" ]]; then
         [[ "$health_body" == *"\"commit\":\"$EXPECTED_COMMIT\""* ]] || fail "/health commit mismatch, expected $EXPECTED_COMMIT: $health_body"
