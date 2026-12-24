@@ -132,6 +132,11 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 			report.Items = append(report.Items, item)
 			continue
 		}
+		if rec.Status == AssetStatusQuarantined {
+			item.State, item.Issue = "REJECTED", "asset_quarantined"
+			report.Items = append(report.Items, item)
+			continue
+		}
 		if rec.Status != AssetStatusReady {
 			item.State, item.Issue = "REJECTED", "asset_not_ready"
 			report.Items = append(report.Items, item)

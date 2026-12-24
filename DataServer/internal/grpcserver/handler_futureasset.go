@@ -11,6 +11,9 @@ package grpcserver
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -261,15 +264,48 @@ func (h *Handler) refreshFutureAssetPlan(ctx context.Context, workerID, currentJ
 		"[PREFETCH] plan_decision worker=%s ready_candidates=%d reserved=%d skipped=%d skip_reasons=%s",
 		workerID, len(candidates), len(desired), skipCounts.total(), skipCounts.summary())
 
-	// ── Stage 6: Send plan ──────────────────────────────────────────────
+	// ── Stage 6: Send plan (content-addressed dedupe) ───────────────────
+	// A placement tick must not re-send an identical plan: the plan carries
+	// volatile metadata (GeneratedAt/ExpiresAt/Version/PlanID) that changes
+	// every refresh, so the dedupe key is the canonical content digest.
+	planHash := futurePlanContentHash(plan)
+	sess.claimMu.Lock()
+	unchanged := sess.lastFuturePlanHash == planHash
+	sess.claimMu.Unlock()
+	if unchanged {
+		logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPrefetch,
+			"[PREFETCH] unchanged plan suppressed worker=%s jobs=%d", workerID, len(jobs))
+		h.updateReservationStates(ctx, store, desired)
+		return
+	}
 	if err := h.SendFutureAssetPlan(ctx, plan); err != nil {
 		logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPrefetchFailed,
 			"[PREFETCH] send worker=%s: %v", workerID, err)
 		return
 	}
+	sess.claimMu.Lock()
+	sess.lastFuturePlanHash = planHash
+	sess.claimMu.Unlock()
 	planSentAt = time.Now().UTC()
 
 	// ── Stage 7: Post-send state transitions ────────────────────────────
 	h.updateReservationStates(ctx, store, desired)
 	h.persistPlanSent(ctx, workerID, plan.PlanID, plan.Version, jobs)
+}
+
+// futurePlanContentHash hashes the stable content of a future-asset plan.
+// Volatile envelope fields (version, plan ID, generated/expires timestamps)
+// are excluded so a no-op placement refresh is detected deterministically.
+func futurePlanContentHash(plan futureasset.Plan) string {
+	canonical := plan
+	canonical.Version = 0
+	canonical.PlanID = ""
+	canonical.GeneratedAt = time.Time{}
+	canonical.ExpiresAt = time.Time{}
+	raw, err := json.Marshal(canonical)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }

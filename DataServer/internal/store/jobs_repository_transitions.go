@@ -96,6 +96,7 @@ func (b *baseJobRepository) Fail(ctx context.Context, id, reason string) error {
 		       revision = COALESCE(revision, 0) + 1,
 		       completed_at = `+p.Placeholder(3)+`, error_code = 'JOB_FAILED_GENERIC',
 		       error_message = `+p.Placeholder(2)+`,
+		       last_error = `+p.Placeholder(2)+`,
 		       failed_at = `+p.Placeholder(3)+`,
 		       failed_by = ''
 		 WHERE job_id = `+p.Placeholder(4)+`
@@ -116,7 +117,8 @@ func (b *baseJobRepository) Fail(ctx context.Context, id, reason string) error {
 		return fmt.Errorf("fail history: %w", err)
 	}
 	if err := p.InsertEventTx(ctx, tx, id, "job_failed", map[string]interface{}{
-		"error": reason,
+		"error_code": "JOB_FAILED_GENERIC",
+		"error":      reason,
 	}); err != nil {
 		return fmt.Errorf("fail event: %w", err)
 	}
@@ -192,6 +194,7 @@ func (b *baseJobRepository) FailWithCode(ctx context.Context, id, errorCode, rea
 		       revision = COALESCE(revision, 0) + 1,
 		       completed_at = `+p.Placeholder(3)+`, error_code = `+p.Placeholder(4)+`,
 		       error_message = `+p.Placeholder(2)+`,
+		       last_error = `+p.Placeholder(2)+`,
 		       failed_at = `+p.Placeholder(3)+`,
 		       failed_by = ''
 		 WHERE job_id = `+p.Placeholder(5)+`

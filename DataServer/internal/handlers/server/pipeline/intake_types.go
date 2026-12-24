@@ -37,6 +37,9 @@ type SubmitJobRequest struct {
 	ScriptText string `json:"script_text,omitempty"`
 	// RenderOnly marks a completed worker render with no external delivery target.
 	RenderOnly bool `json:"render_only,omitempty"`
+	// Lane places the job on a workload lane (default|longform). Empty is
+	// normalized to "default"; unknown values are rejected at intake (LEAN-08).
+	Lane string `json:"lane,omitempty"`
 	// CompiledRenderPlanJSON/SHA256 are producer-owned V2 bytes. When present,
 	// the Master passes them through byte-for-byte and routes the task to the
 	// canonical packet-copy executor; it never recompiles or infers the plan.

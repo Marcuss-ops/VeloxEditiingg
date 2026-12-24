@@ -165,6 +165,15 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 	if err != nil {
 		return reject(http.StatusUnprocessableEntity, "invalid_v2_plan", err.Error())
 	}
+	// LEAN-02: reject out-of-bounds source windows at intake, before the job
+	// row, the prefetch planner or a worker lease exists.
+	if boundsErr := validateSubmitPlanBounds(ctx, h.assetAdmissionChecker, plan); boundsErr != nil {
+		return intakeResponse{Status: http.StatusUnprocessableEntity, Body: gin.H{
+			"ok": false, "error_code": boundsErr.Code, "retryable": false,
+			"asset_id": boundsErr.AssetID, "segment_id": boundsErr.SegmentID,
+			"message": boundsErr.Message, "details": boundsErr.Details,
+		}}
+	}
 	stockPoolStarted := time.Now()
 	if err := h.resolveStockPoolRuntimeAssets(ctx, &req, plan); err != nil {
 		logPrepareStage(ctx, identity, req.IdempotencyKey, "stock_pool_resolution", stockPoolStarted, false)

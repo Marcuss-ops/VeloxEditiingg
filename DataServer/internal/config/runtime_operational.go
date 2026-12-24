@@ -38,6 +38,10 @@ type SchedulerConfig struct {
 	// StaleExecutionLimit bounds one automatic stale-execution pass so a
 	// historical backlog cannot monopolize a scheduler tick.
 	StaleExecutionLimit int
+	// LongformMaxConcurrent caps concurrent jobs on the longform workload
+	// lane (LEAN-08 / TP-12). Default 2; override with
+	// VELOX_MAX_CONCURRENT_LONGFORM.
+	LongformMaxConcurrent int
 }
 
 // PreparationConfig bounds how long a worker may spend acquiring and
@@ -85,6 +89,7 @@ func loadOperationalRuntimeConfig(raw RawConfig) (SupervisorConfig, CacheConfig,
 		// multi-second scheduler tick before placement can see it. Deployments
 		// may still tune this explicitly with VELOX_TASKGRAPH_TICK.
 		TaskGraphTick:             raw.Duration("VELOX_TASKGRAPH_TICK", 100*time.Millisecond),
+		LongformMaxConcurrent:     raw.Int("VELOX_MAX_CONCURRENT_LONGFORM", 2, 1),
 		ArtifactReconcileInterval: raw.Duration("VELOX_ARTIFACT_RECONCILE_INTERVAL", 15*time.Minute),
 		MetricsSnapshotInterval:   raw.Duration("VELOX_METRICS_SNAPSHOT_INTERVAL", 5*time.Minute),
 		CalendarInterval:          time.Duration(raw.Int("VELOX_CALENDAR_SCHEDULER_INTERVAL_SECONDS", 30, 1)) * time.Second,

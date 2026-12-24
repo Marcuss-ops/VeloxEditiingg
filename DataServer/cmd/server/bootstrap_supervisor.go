@@ -447,6 +447,9 @@ func buildSupervisor(cfg *config.Config, a *assetDeps, m *moduleDeps, j *jobsDep
 					if err := p.SQLite.PruneJobEvents(ctx, cfg.Retention.JobEventsDays, 5000); err != nil {
 						return fmt.Errorf("job event retention failed: %w", err)
 					}
+					if err := p.SQLite.PrunePrefetchEvents(ctx, 7, 10000); err != nil {
+						return fmt.Errorf("prefetch event retention failed: %w", err)
+					}
 					return nil
 				}
 				if err := maintain(); err != nil {

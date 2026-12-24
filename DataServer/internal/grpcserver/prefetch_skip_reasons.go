@@ -32,6 +32,11 @@ const (
 	// SkipReservationConflict — TryReserveFutureTask() failed to
 	// acquire the reservation (CAS conflict or transient error).
 	SkipReservationConflict PrefetchSkipReason = "reservation_conflict"
+
+	// SkipAssetNotAdmitted — at least one asset of the candidate is not
+	// admitted (not registered, missing blob, not ready). Advertising it
+	// would guarantee an asset_bridge 404 on the worker (LEAN-06).
+	SkipAssetNotAdmitted PrefetchSkipReason = "asset_not_admitted"
 )
 
 // prefetchSkipCounter accumulates skip-reason counts during a single

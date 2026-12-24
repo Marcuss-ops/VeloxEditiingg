@@ -101,6 +101,45 @@ func deleteJobEventsBatch(ctx context.Context, tx *sql.Tx, cutoff string, limit 
 
 // PruneJobEvents deletes old events in bounded transactions so heartbeats and
 // job polling can make progress between batches during the initial cleanup.
+// PrunePrefetchEvents removes prefetch.* journal rows older than days. Prefetch
+// chatter has no operational value after a short window and dominates the
+// event table (LEAN-07). It keeps the longer job_events retention untouched.
+func (s *SQLiteStore) PrunePrefetchEvents(ctx context.Context, days, batchSize int) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	if days <= 0 {
+		days = 7
+	}
+	if batchSize <= 0 {
+		batchSize = 10000
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339Nano)
+	deleted := int64(0)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		result, err := s.db.ExecContext(ctx, `DELETE FROM job_events WHERE rowid IN (
+			SELECT rowid FROM job_events WHERE event LIKE 'prefetch.%' AND timestamp < ? LIMIT ?)`, cutoff, batchSize)
+		if err != nil {
+			return fmt.Errorf("prune prefetch events: %w", err)
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("prune prefetch events rows affected: %w", err)
+		}
+		deleted += n
+		if n < int64(batchSize) {
+			break
+		}
+	}
+	if deleted > 0 {
+		log.Printf("[RETENTION] prefetch_events pruned=%d retention_days=%d", deleted, days)
+	}
+	return nil
+}
+
 func (s *SQLiteStore) PruneJobEvents(ctx context.Context, days, batchSize int) error {
 	if s == nil {
 		return nil

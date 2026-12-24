@@ -1,0 +1,9 @@
+[Unit]
+Description=Velox prune stale SQLite backups
+After=velox-server.service
+
+[Service]
+Type=oneshot
+Environment=VELOX_DB_BACKUP_KEEP_LAST=3
+Environment=VELOX_DB_BACKUP_RETENTION_DAYS=14
+ExecStart=/opt/velox/current/scripts/ops/prune-db-backups.sh /opt/velox/current/.velox/data --apply

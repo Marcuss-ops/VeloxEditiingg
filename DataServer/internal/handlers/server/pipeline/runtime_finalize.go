@@ -503,7 +503,11 @@ func (p *RuntimeFinalizationProcessor) fail(ctx context.Context, candidate taskg
 			return nil
 		}
 	}
-	if failErr := p.failures.FailRuntimeFinalization(ctx, candidate.TaskID, "RUNTIME_FINALIZE_FAILED", message); failErr != nil {
+	failureCode := "RUNTIME_FINALIZE_FAILED"
+	if errors.Is(err, ErrFinalizeAdmissionTerminal) {
+		failureCode = "FINALIZE_ADMISSION_REJECTED"
+	}
+	if failErr := p.failures.FailRuntimeFinalization(ctx, candidate.TaskID, failureCode, message); failErr != nil {
 		return fmt.Errorf("runtime finalizer: persist failure for task %s: %w", candidate.TaskID, errors.Join(err, failErr))
 	}
 	log.Printf("[PIPELINE] runtime FINALIZE failed job_id=%s task_id=%s error=%q", candidate.JobID, candidate.TaskID, message)

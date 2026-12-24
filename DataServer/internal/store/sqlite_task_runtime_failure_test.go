@@ -123,7 +123,7 @@ func runtimeFailureFixture(t *testing.T, parentStatus, childStatus, finalizeStat
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	_, err = db.Exec(`
-		CREATE TABLE jobs(job_id TEXT PRIMARY KEY,status TEXT,revision INTEGER,updated_at TEXT,error_message TEXT,failed_at TEXT,failed_by TEXT,max_retries INTEGER DEFAULT 3);
+		CREATE TABLE jobs(job_id TEXT PRIMARY KEY,status TEXT,revision INTEGER,updated_at TEXT,error_code TEXT DEFAULT '',error_message TEXT,last_error TEXT,completed_at TEXT,failed_at TEXT,failed_by TEXT,max_retries INTEGER DEFAULT 3);
 		CREATE TABLE tasks(task_id TEXT PRIMARY KEY,job_id TEXT,executor_id TEXT,status TEXT,worker_id TEXT,lease_id TEXT,attempt_id TEXT,attempt_number INTEGER,ready_at TEXT,started_at TEXT,completed_at TEXT,lease_expires_at TEXT,revision INTEGER,updated_at TEXT,depends_on TEXT,winning_attempt_terminal_pending INTEGER DEFAULT 0,winning_attempt_id TEXT,winning_attempt_committed_at TEXT);
 		CREATE TABLE task_specs(task_id TEXT PRIMARY KEY,spec_version INTEGER,spec_hash TEXT,payload_json TEXT,executor_id TEXT);
 		CREATE TABLE task_attempts(id TEXT PRIMARY KEY,task_id TEXT,attempt_number INTEGER,error_code TEXT,error_message TEXT,worker_id TEXT,lease_id TEXT,completed_at TEXT,created_at TEXT);

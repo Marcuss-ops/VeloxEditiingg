@@ -63,7 +63,10 @@ type workerSession struct {
 	// PR #4: replaced pendingOffer (job-based) with pendingTaskOffer (task-based).
 	pendingTaskOffer   *taskgraph.TaskWithSpec // TaskOffer sent, awaiting TaskAccepted/TaskRejected
 	pendingTaskOfferAt time.Time               // when the offer was put on the wire
-	claimMu            sync.Mutex              // serializes the claim+send+set flow; also guards pendingTaskOffer r/w
+	// lastFuturePlanHash deduplicates future-asset prefetch plans by content.
+	// It is guarded by claimMu like pendingTaskOffer.
+	lastFuturePlanHash string
+	claimMu            sync.Mutex // serializes the claim+send+set flow; also guards pendingTaskOffer r/w
 
 	// Worker capacity limit from the canonical capability report. Current
 	// occupancy is never stored on the session: placement reads active leases

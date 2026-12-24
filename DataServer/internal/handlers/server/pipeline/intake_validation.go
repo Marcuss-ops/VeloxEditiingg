@@ -40,6 +40,10 @@ import (
 func ValidateSubmitJobRequest(req SubmitJobRequest) (*SubmitJobValidationError, bool) {
 	var details []gin.H
 
+	// Workload lane (LEAN-08): default|longform. Empty defaults to default.
+	if lane := strings.ToLower(strings.TrimSpace(req.Lane)); lane != "" && lane != "default" && lane != "longform" {
+		details = append(details, gin.H{"path": "lane", "issue": "unsupported_value", "supported": []string{"default", "longform"}})
+	}
 	// VideoName byte-length cap. Trimmed to match canonical identity-
 	// field trim policy in submitRequestToRawPayload (TrimSpace).
 	if v := strings.TrimSpace(req.VideoName); len(v) > MaxVideoNameBytes {

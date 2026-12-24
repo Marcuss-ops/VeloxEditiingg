@@ -195,8 +195,8 @@ func (r *SQLiteTaskRepository) failRuntimeFinalization(ctx context.Context, task
 		return false, fmt.Errorf("runtime finalization failure cancel unleased tasks: %w", err)
 	}
 	res, err = tx.ExecContext(ctx, `UPDATE jobs SET status='FAILED',updated_at=?,revision=COALESCE(revision,0)+1,
-		error_message=?,failed_at=?,failed_by='' WHERE job_id=?
-		AND UPPER(status) NOT IN ('SUCCEEDED','FAILED','CANCELLED','CANCELED')`, now, message, now, jobID)
+		error_code=?,error_message=?,last_error=?,completed_at=?,failed_at=?,failed_by='' WHERE job_id=?
+		AND UPPER(status) NOT IN ('SUCCEEDED','FAILED','CANCELLED','CANCELED')`, now, code, message, message, now, now, jobID)
 	if err != nil {
 		return false, fmt.Errorf("runtime finalization failure job: %w", err)
 	}

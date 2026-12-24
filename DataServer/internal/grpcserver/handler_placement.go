@@ -61,6 +61,21 @@ func (h *Handler) notifyTasksAvailable(ctx context.Context, workerID string, tri
 // matcher, atomically claim that specific task, and send a TaskOffer.
 // Fencing is applied before and after the claim so a stale session or
 // capability bump tears the offer down cleanly.
+// logLeaseRelease records a structured offer-release event with the reason so
+// lease churn is diagnosable (LEAN-05). Best-effort: never blocks placement.
+func (h *Handler) logLeaseRelease(jobID, taskID, workerID, leaseID, reason string) {
+	if h == nil || h.dbStore == nil || jobID == "" {
+		return
+	}
+	if err := h.dbStore.LogJobEvent(jobID, "lease.offer_released", map[string]interface{}{
+		"task_id": taskID, "lease_id": leaseID, "worker_id": workerID,
+		"reason": reason, "released_at": time.Now().UTC(),
+	}); err != nil {
+		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPlacementFailed,
+			"[PLACEMENT] persist lease.offer_released failed job=%s task=%s reason=%s: %v", jobID, taskID, reason, err)
+	}
+}
+
 func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 	sess := h.getSession(workerID)
 	if sess == nil {
@@ -109,6 +124,7 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 			// the next tick will select a fresh READY task.
 			logGRPCf(ctx, logging.LevelDebug, logging.CodeGRPCPlacementFailed, "[PLACEMENT] stale pending offer cleanup worker=%s task=%s: %v", workerID, offer.ID, err)
 		}
+		h.logLeaseRelease(offer.JobID, offer.ID, workerID, offer.LeaseID, "offer_stale_or_cancelled")
 		sess.pendingTaskOffer = nil
 		sess.pendingTaskOfferAt = time.Time{}
 	}
@@ -515,6 +531,7 @@ func (h *Handler) sendClaimedTaskOffer(
 			if releaseErr := h.taskRepo.ReleaseLease(ctx, tws.ID, sess.workerID, leaseID); releaseErr != nil {
 				logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPlacementFailed, "[PLACEMENT] failed to release compiled-plan claim task=%s: %v", tws.ID, releaseErr)
 			}
+			h.logLeaseRelease(tws.JobID, tws.ID, sess.workerID, leaseID, "compiled_plan_invalid")
 			return
 		}
 	}
@@ -528,6 +545,7 @@ func (h *Handler) sendClaimedTaskOffer(
 			if releaseErr := h.taskRepo.ReleaseLease(ctx, tws.ID, sess.workerID, leaseID); releaseErr != nil {
 				logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPlacementFailed, "[PLACEMENT] Failed to release claim for task %s after TaskOffer payload encoding failure: %v", tws.ID, releaseErr)
 			}
+			h.logLeaseRelease(tws.JobID, tws.ID, sess.workerID, leaseID, "payload_encode_failed")
 			return
 		}
 	}
@@ -571,6 +589,7 @@ func (h *Handler) sendClaimedTaskOffer(
 		if releaseErr := h.taskRepo.ReleaseLease(ctx, tws.ID, sess.workerID, leaseID); releaseErr != nil {
 			logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPlacementFailed, "[PLACEMENT] Failed to release claim for task %s after send failure: %v", tws.ID, releaseErr)
 		}
+		h.logLeaseRelease(tws.JobID, tws.ID, sess.workerID, leaseID, "send_backpressure")
 		return
 	}
 

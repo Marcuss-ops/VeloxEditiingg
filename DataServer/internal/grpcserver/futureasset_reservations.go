@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	voiceoverassets "velox-server/internal/assets"
 	"velox-server/internal/logging"
 	"velox-server/internal/placement"
 	"velox-server/internal/taskgraph"
@@ -84,6 +85,9 @@ func (h *Handler) buildDesiredReservations(
 			continue
 		}
 		assets := h.futureAssetManifestsWithCatalog(ctx, payload)
+		if !h.prefetchAssetsAdmitted(ctx, assets, skipCounts) {
+			continue
+		}
 		candidateWarmSnapshots := warmSnapshots
 		if candidate.Executor.Valid() {
 			candidateWarmSnapshots = h.warmPlacementSnapshotsForExecutor(candidate.Executor)
@@ -213,4 +217,42 @@ func latestFutureTaskPayload(ctx context.Context, store taskgraph.FutureReservat
 		return latest
 	}
 	return fallback
+}
+
+// prefetchAssetsAdmitted filters candidates whose assets are known to be
+// unavailable at the Master asset bridge. Only terminal admission rejections
+// skip the candidate; missing checker data fails open so prefetch keeps
+// working when admission evidence is not wired (LEAN-06).
+func (h *Handler) prefetchAssetsAdmitted(ctx context.Context, assets []futureasset.AssetManifest, skipCounts *prefetchSkipCounter) bool {
+	if h == nil || h.assetService == nil || len(assets) == 0 {
+		return true
+	}
+	requirements := make([]voiceoverassets.AssetAdmissionRequirement, 0, len(assets))
+	for _, asset := range assets {
+		if strings.TrimSpace(asset.AssetID) == "" {
+			continue
+		}
+		requirements = append(requirements, voiceoverassets.AssetAdmissionRequirement{
+			AssetID: asset.AssetID, SHA256: asset.SHA256, SizeBytes: asset.SizeBytes,
+			Kind: asset.Role,
+		})
+	}
+	if len(requirements) == 0 {
+		return true
+	}
+	report, err := h.assetService.AdmissionPreflight(ctx, requirements)
+	if err != nil || report == nil {
+		return true
+	}
+	for _, item := range report.Items {
+		if item.State != "REJECTED" {
+			continue
+		}
+		switch item.Issue {
+		case "asset_not_registered", "asset_blob_missing", "asset_not_ready":
+			skipCounts.add(SkipAssetNotAdmitted)
+			return false
+		}
+	}
+	return true
 }

@@ -1,5 +1,17 @@
 ## [Unreleased] - 2026-12-24
 
+### Fixed
+
+- LEAN-03: runtime finalization failure now persists `error_code`, `last_error` and `completed_at` on the job row; `Fail` emits `error_code` in its `job_failed` event; migration 204 backfills historical FAILED jobs and indexes `(job_id, event)`.
+- LEAN-01: a finalized asset not yet registered but referenced by the finalize runtime bindings now enters the bounded pending-asset wait instead of failing the job; terminal admission rejection maps to `FINALIZE_ADMISSION_REJECTED` and `finalize_commit_rejected`.
+- LEAN-02: compiled plan source-window bounds are validated at submit (`PLAN_SOURCE_RANGE_OUT_OF_BOUNDS` / `PLAN_BOUNDS_REJECTED`) before a job row, prefetch reservation or worker lease exists.
+- LEAN-04: future-asset prefetch plans are content-addressed and identical refreshes no longer re-send or re-journal `prefetch.future_plan_sent`.
+- LEAN-05: every released task offer now records `lease.offer_released` with a reason (backpressure, invalid plan, payload encode, stale/cancelled, session replaced, worker rejected).
+- LEAN-06: the prefetch planner skips candidates whose assets are terminally unadmitted (`asset_not_registered`, `asset_blob_missing`, `asset_not_ready`), preventing guaranteed asset-bridge 404 downloads.
+- LEAN-07: `prefetch.*` journal rows are pruned after 7 days (`PrunePrefetchEvents`) alongside the existing job-event retention; daily backup prune systemd units added.
+- LEAN-08: `lane` accepted and validated at intake (`default|longform`), `VELOX_MAX_CONCURRENT_LONGFORM` config (default 2), migration 205 adds `jobs.lane` + index, benchmark plan added.
+- LEAN-09: quarantined assets surface a distinct `asset_quarantined` admission issue; migration 205 adds the `asset_quarantine` ledger table.
+
 ## [1.4.101] - 2026-12-24
 
 ### Added

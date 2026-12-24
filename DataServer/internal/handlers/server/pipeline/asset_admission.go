@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -245,6 +246,11 @@ type videoSourceCertificateReader interface {
 	GetVideoSourceCertificate(context.Context, string) (*contract.VideoSourceCertificateV1, bool, error)
 }
 
+// ErrFinalizeAdmissionTerminal marks a finalize admission rejection that can
+// never resolve by waiting (bad identity, rejected asset, bounds violation).
+// The runtime finalizer maps it to the typed FINALIZE_ADMISSION_REJECTED code.
+var ErrFinalizeAdmissionTerminal = errors.New("finalize admission rejected")
+
 type pendingAssetAdmissionError struct {
 	Missing []taskgraph.RuntimeMissingAsset
 	Reason  string
@@ -348,7 +354,18 @@ func validateFinalizedPlanAdmission(ctx context.Context, checker voiceoverassets
 					}
 					return &pendingAssetAdmissionError{Missing: []taskgraph.RuntimeMissingAsset{{AssetID: item.AssetID, Role: role, Status: "VERIFYING"}}, Reason: item.Issue}
 				}
-				return fmt.Errorf("finalized asset %s is not admitted (%s)", item.AssetID, item.Issue)
+				// A finalized plan may reference an asset whose immutable
+				// registration is still in flight (runtime-produced asset with a
+				// binding in this request). Wait for the evidence instead of
+				// failing the job on the first read (LEAN-01).
+				if item.Issue == "asset_not_registered" && hasRuntimeAssetBinding(bindings, item.AssetID) {
+					role := kindByID[item.AssetID]
+					return &pendingAssetAdmissionError{
+						Missing: []taskgraph.RuntimeMissingAsset{{AssetID: item.AssetID, Role: role, Status: "VERIFYING"}},
+						Reason:  "worker_runtime_asset_evidence_missing",
+					}
+				}
+				return fmt.Errorf("%w: finalized asset %s is not admitted (%s)", ErrFinalizeAdmissionTerminal, item.AssetID, item.Issue)
 			}
 			if item.MediaDurationUS > 0 {
 				verifiedDurations[item.AssetID] = item.MediaDurationUS
@@ -519,4 +536,27 @@ func compiledPlanAssetRequirements(plan *contract.CompiledRenderPlanV2) ([]voice
 		requirements = append(requirements, byID[assetID])
 	}
 	return requirements, nil
+}
+
+// hasRuntimeAssetBinding reports whether the request carries any runtime asset
+// binding for the asset ID, regardless of role. It is used to distinguish an
+// asset that the finalizer is actively producing from an unknown reference.
+func hasRuntimeAssetBinding(bindings []map[string]interface{}, assetID string) bool {
+	assetID = strings.TrimSpace(assetID)
+	if assetID == "" {
+		return false
+	}
+	for _, binding := range bindings {
+		if binding == nil {
+			continue
+		}
+		id := strings.TrimSpace(runtimeBindingString(binding, "asset_id"))
+		if id == "" {
+			id = strings.TrimSpace(runtimeBindingString(binding, "asset_key"))
+		}
+		if id == assetID {
+			return true
+		}
+	}
+	return false
 }

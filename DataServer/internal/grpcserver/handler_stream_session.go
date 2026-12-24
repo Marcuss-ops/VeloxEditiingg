@@ -61,9 +61,11 @@ func (h *Handler) closeOldSessionLocked(workerID string) {
 		// so the claim is returned promptly on reconnect.
 		oldSess.claimMu.Lock()
 		if oldSess.pendingTaskOffer != nil {
-			if releaseErr := h.taskRepo.ReleaseLease(context.Background(), oldSess.pendingTaskOffer.ID, oldSess.workerID, oldSess.pendingTaskOffer.LeaseID); releaseErr != nil {
-				logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCSessionCleanupFailed, "[GRPC] Failed to release old pendingTaskOffer for task %s during reconnect: %v", oldSess.pendingTaskOffer.ID, releaseErr)
+			pending := oldSess.pendingTaskOffer
+			if releaseErr := h.taskRepo.ReleaseLease(context.Background(), pending.ID, oldSess.workerID, pending.LeaseID); releaseErr != nil {
+				logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCSessionCleanupFailed, "[GRPC] Failed to release old pendingTaskOffer for task %s during reconnect: %v", pending.ID, releaseErr)
 			}
+			h.logLeaseRelease(pending.JobID, pending.ID, oldSess.workerID, pending.LeaseID, "session_replaced")
 			oldSess.pendingTaskOffer = nil
 		}
 		oldSess.claimMu.Unlock()

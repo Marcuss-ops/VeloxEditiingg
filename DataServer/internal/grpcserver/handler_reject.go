@@ -98,6 +98,7 @@ func (h *Handler) handleTaskRejected(workerID string, tr *pb.TaskRejected, sess 
 	}
 
 	// Clear pending offer only after the lease release committed.
+	h.logLeaseRelease(t.JobID, taskID, workerID, leaseID, "worker_rejected:"+reason)
 	h.clearPendingOfferForTask(sess, taskID)
 	if reason == "capacity_full" {
 		sess.setCapacityCooldown(time.Now().UTC().Add(capacityFullCooldown))
@@ -135,6 +136,7 @@ func (h *Handler) handleUnsupportedExecutorRejection(
 		logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] ReleaseLease for unsupported_executor task %s failed: %v", t.ID, err)
 		return false
 	}
+	h.logLeaseRelease(t.JobID, t.ID, workerID, t.LeaseID, "worker_rejected:unsupported_executor")
 
 	// Invalidate this executor/version pair only after the durable release
 	// succeeds, so a stale rejection cannot poison the live session.

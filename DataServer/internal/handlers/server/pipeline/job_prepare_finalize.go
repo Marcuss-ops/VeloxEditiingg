@@ -285,6 +285,9 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 				var pending *pendingAssetAdmissionError
 				if errors.As(admissionErr, &pending) {
 					asyncFinalize = true
+				} else if errors.Is(admissionErr, ErrFinalizeAdmissionTerminal) {
+					c.JSON(http.StatusConflict, gin.H{"ok": false, "error_code": FinalizeCommitRejectedCode, "error": "finalize_commit_rejected", "message": admissionErr.Error()})
+					return
 				} else {
 					c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "invalid_assets", "message": admissionErr.Error()})
 					return
