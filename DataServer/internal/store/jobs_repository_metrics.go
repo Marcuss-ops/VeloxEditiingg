@@ -42,7 +42,32 @@ func (b *baseJobRepository) QueueSnapshot(ctx context.Context, now time.Time) (j
 			snap.OldestPendingAge = now.Sub(created)
 		}
 	}
+	if lanes, err := b.laneQueueSnapshot(ctx); err == nil {
+		snap.Lanes = lanes
+	}
 	return snap, nil
+}
+
+func (b *baseJobRepository) laneQueueSnapshot(ctx context.Context) (map[string]jobs.LaneQueueSnapshot, error) {
+	rows, err := b.db.QueryContext(ctx, `
+		SELECT COALESCE(NULLIF(lane,''),'default'),
+		       COALESCE(SUM(CASE WHEN UPPER(COALESCE(status,'')) = 'PENDING' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN UPPER(COALESCE(status,'')) IN ('LEASED','RUNNING') THEN 1 ELSE 0 END), 0)
+		FROM jobs GROUP BY COALESCE(NULLIF(lane,''),'default')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]jobs.LaneQueueSnapshot{}
+	for rows.Next() {
+		var lane string
+		var pending, active int64
+		if err := rows.Scan(&lane, &pending, &active); err != nil {
+			return nil, err
+		}
+		out[lane] = jobs.LaneQueueSnapshot{Pending: pending, Active: active}
+	}
+	return out, rows.Err()
 }
 
 // RecentTerminalJobs returns jobs that reached a terminal state

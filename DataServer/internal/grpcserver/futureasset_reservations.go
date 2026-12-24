@@ -249,6 +249,9 @@ func (h *Handler) prefetchAssetsAdmitted(ctx context.Context, assets []futureass
 			continue
 		}
 		switch item.Issue {
+		case "asset_quarantined":
+			skipCounts.add(SkipAssetQuarantined)
+			return false
 		case "asset_not_registered", "asset_blob_missing", "asset_not_ready":
 			skipCounts.add(SkipAssetNotAdmitted)
 			return false

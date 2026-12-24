@@ -51,6 +51,14 @@ func schedulingMetricDefinitions() []MetricDefinition {
 			Name: "queue.time_to_first_worker_ms", Unit: "ms", Component: CompQueue, Kind: KindHistogram,
 			Description: "End-to-end scheduling latency, submit to first worker (velox_queue_time_to_first_worker_ms)",
 		},
+		{
+			Name: "queue.lane.depth", Unit: "count", Component: CompQueue, Kind: KindGauge,
+			Description: "Jobs queued per workload lane and state (velox_queue_lane_depth{lane,state})",
+		},
+		{
+			Name: "queue.lane.active", Unit: "count", Component: CompQueue, Kind: KindGauge,
+			Description: "Active jobs per workload lane (velox_queue_lane_active{lane})",
+		},
 		// ── TaskRunner phases (concept-level; ride the phase histograms) ─
 		{
 			Name: "taskrunner.cache_lookup_ms", Unit: "ms", Component: CompTaskRunner, Kind: KindHistogram,

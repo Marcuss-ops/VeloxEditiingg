@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	pendingTaskOfferTimeout = 30 * time.Second
+	pendingTaskOfferTimeout = 15 * time.Second
 	// A capacity_full rejection is authoritative for a short interval. This
 	// prevents the safety ticker from repeatedly offering the same worker.
 	capacityFullCooldown = 30 * time.Second
@@ -74,6 +74,30 @@ func (h *Handler) logLeaseRelease(jobID, taskID, workerID, leaseID, reason strin
 		logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCPlacementFailed,
 			"[PLACEMENT] persist lease.offer_released failed job=%s task=%s reason=%s: %v", jobID, taskID, reason, err)
 	}
+}
+
+// laneCapacityExceeded enforces the master-side longform lane cap at offer
+// time (LEAN-08). Only the longform lane is capped; default-lane jobs keep the
+// existing per-worker slot behaviour.
+func (h *Handler) laneCapacityExceeded(ctx context.Context, tws *taskgraph.TaskWithSpec) bool {
+	if h == nil || h.config == nil || h.config.MaxConcurrentLongform <= 0 || h.dbStore == nil || tws == nil {
+		return false
+	}
+	lane := "default"
+	if tws.SpecPayload != nil {
+		if v, ok := tws.SpecPayload["lane"].(string); ok && v != "" {
+			lane = v
+		}
+	}
+	if lane != "longform" {
+		return false
+	}
+	active, err := h.dbStore.CountActiveLaneTasks(ctx, "longform")
+	if err != nil {
+		return false
+	}
+	// The current task is already LEASED, so it is included in the count.
+	return active > h.config.MaxConcurrentLongform
 }
 
 func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
@@ -486,6 +510,14 @@ func (h *Handler) sendClaimedTaskOffer(
 	attempt *taskattempts.TaskAttempt,
 	leaseID string,
 ) {
+	if h.laneCapacityExceeded(ctx, tws) {
+		logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPlacement, "[PLACEMENT] lane_capacity skip task=%s lane=longform worker=%s", tws.ID, sess.workerID)
+		if releaseErr := h.taskRepo.ReleaseLease(ctx, tws.ID, sess.workerID, leaseID); releaseErr != nil {
+			logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPlacementFailed, "[PLACEMENT] lane_capacity release task=%s: %v", tws.ID, releaseErr)
+		}
+		h.logLeaseRelease(tws.JobID, tws.ID, sess.workerID, leaseID, "lane_capacity")
+		return
+	}
 	workerPayload, projectionErr := projectPayloadForWorker(tws.SpecPayload, tws.ExecutorVersion)
 	if projectionErr != nil {
 		logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] Failed to project payload for worker %s task %s: %v", sess.workerID, tws.ID, projectionErr)

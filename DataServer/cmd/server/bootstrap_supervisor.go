@@ -450,6 +450,13 @@ func buildSupervisor(cfg *config.Config, a *assetDeps, m *moduleDeps, j *jobsDep
 					if err := p.SQLite.PrunePrefetchEvents(ctx, 7, 10000); err != nil {
 						return fmt.Errorf("prefetch event retention failed: %w", err)
 					}
+					assetRepo := store.NewSQLiteAssetRepository(p.SQLite)
+					cutoff := time.Now().UTC().AddDate(0, 0, -cfg.Retention.ArtifactQuarantineDays)
+					if n, err := assetRepo.PruneExpiredAssetQuarantine(ctx, cutoff); err != nil {
+						return fmt.Errorf("asset quarantine retention failed: %w", err)
+					} else if n > 0 {
+						logServerf(ctx, logging.LevelInfo, logging.CodeServerBootstrap, "[RETENTION] asset_quarantine pruned=%d", n)
+					}
 					return nil
 				}
 				if err := maintain(); err != nil {

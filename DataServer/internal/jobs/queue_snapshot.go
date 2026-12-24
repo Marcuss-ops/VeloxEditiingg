@@ -24,6 +24,15 @@ type QueueSnapshot struct {
 	Pending          int64
 	Running          int64
 	OldestPendingAge time.Duration
+	// Lanes carries per-lane depth/active gauges (LEAN-08). Nil when the
+	// store does not expose the lane column.
+	Lanes map[string]LaneQueueSnapshot
+}
+
+// LaneQueueSnapshot is the per-lane queue projection (l visiting).
+type LaneQueueSnapshot struct {
+	Pending int64
+	Active  int64
 }
 
 // CompletionRecord is one terminal job's lifecycle timestamps on the

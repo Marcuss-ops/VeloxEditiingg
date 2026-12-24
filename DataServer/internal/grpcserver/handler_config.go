@@ -39,9 +39,12 @@ type HandlerConfig struct {
 	FutureAssetProtectionLookahead int
 	FutureAssetPlanTTL             time.Duration
 	StrictPrefetchClaim            bool
-	PreparationNoProgressTimeout   time.Duration
-	PreparationMaxDuration         time.Duration
-	CommitHMACKey                  string
+	// MaxConcurrentLongform caps active longform-lane tasks at placement
+	// time (LEAN-08 / TP-12). 0 disables the cap.
+	MaxConcurrentLongform        int
+	PreparationNoProgressTimeout time.Duration
+	PreparationMaxDuration       time.Duration
+	CommitHMACKey                string
 }
 
 // SetIngestionSvc installs the canonical TaskReportIngestionService so

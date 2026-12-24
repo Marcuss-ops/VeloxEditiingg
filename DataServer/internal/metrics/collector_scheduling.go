@@ -45,12 +45,22 @@ func (c *Collector) initSchedulingFamilies() {
 		[]string{},
 		schedulingWaitBuckets,
 	)
+	c.queueLaneDepth = NewGaugeFamily(
+		"velox_queue_lane_depth",
+		"Jobs queued per workload lane and state (pending|active) at the last supervisor tick",
+		[]string{"lane", "state"},
+	)
+	c.queueLaneActive = NewGaugeFamily(
+		"velox_queue_lane_active",
+		"Active (LEASED + RUNNING) jobs per workload lane at the last supervisor tick",
+		[]string{"lane"},
+	)
 }
 
 // schedulingFamilies returns the dispatch-wait subset registered by
 // NewCollector via allFamilies.
 func (c *Collector) schedulingFamilies() []*Family {
-	return []*Family{c.queueWaitMS, c.leaseWaitMS, c.timeToFirstWorkerMS}
+	return []*Family{c.queueWaitMS, c.leaseWaitMS, c.timeToFirstWorkerMS, c.queueLaneDepth, c.queueLaneActive}
 }
 
 // recordSchedulingWaits observes the three wait histograms for one

@@ -180,6 +180,12 @@ func (c *AtomicJobTaskCreator) CreateJobWithTaskTx(
 	if job.Payload != "" {
 		jobPayload = job.Payload
 	}
+	lane := normalizedJobLane(job.Lane)
+	if lane == "default" {
+		if v, ok := taskSpec.Payload["lane"].(string); ok && strings.TrimSpace(v) != "" {
+			lane = normalizedJobLane(v)
+		}
+	}
 
 	// PR #8: dedup columns written from job.Requirements so the eligibility
 	// layer + claim paths see them without a second UPDATE after creation.
@@ -195,10 +201,10 @@ func (c *AtomicJobTaskCreator) CreateJobWithTaskTx(
 			job_required_resource_class, job_required_temporal_mode,
 			job_required_deterministic, job_required_cacheable,
 			job_required_min_bandwidth_mbps,
-			workspace_id
+			workspace_id, lane
 		) VALUES (?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?,
 		          ?, ?, ?, ?,
-		          ?, ?)`,
+		          ?, ?, ?)`,
 		job.ID, job.MaxRetries, job.VideoName, job.ProjectID,
 		now, now, now,
 		jobPayload,
@@ -206,7 +212,7 @@ func (c *AtomicJobTaskCreator) CreateJobWithTaskTx(
 		req.ResourceClass, req.TemporalMode,
 		req.Deterministic, req.Cacheable,
 		req.MinBandwidthMbps,
-		job.WorkspaceID,
+		job.WorkspaceID, lane,
 	)
 	if err != nil {
 		return wrapDBInfrastructure("atomic creator job insert", err)
@@ -340,4 +346,16 @@ func marshalSpecPayload(spec *taskgraph.TaskSpec) (string, error) {
 		return "{}", err
 	}
 	return string(data), nil
+}
+
+// normalizedJobLane maps intake lane input onto the bounded lane vocabulary
+// persisted in jobs.lane (LEAN-08). Unknown values fall back to default; intake
+// validation is responsible for rejecting unknown lanes at the boundary.
+func normalizedJobLane(lane string) string {
+	switch strings.ToLower(strings.TrimSpace(lane)) {
+	case "longform":
+		return "longform"
+	default:
+		return "default"
+	}
 }

@@ -282,6 +282,16 @@ func (h *Handlers) submitJobCore(ctx context.Context, req SubmitJobRequest, iden
 		return reject(http.StatusBadGateway, "canonical_projection_failed",
 			"unable to build the renderer-only payload")
 	}
+	{
+		lane := strings.ToLower(strings.TrimSpace(req.Lane))
+		if lane == "" {
+			lane = "default"
+		}
+		if canonical.WorkerPayload == nil {
+			canonical.WorkerPayload = map[string]interface{}{}
+		}
+		canonical.WorkerPayload["lane"] = lane
+	}
 
 	// Dry-run validation: report what the worker would compile from the
 	// projected payload without creating forwardings, jobs, or tasks.

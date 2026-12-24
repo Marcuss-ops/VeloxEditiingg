@@ -243,6 +243,20 @@ func registerMetricsRoutes(r *gin.Engine, deps MetricsRouteDeps, auth ...gin.Han
 // skipped silently — so dev/test wiring that doesn't include a
 // store still boots (the bootstrap log line tells the operator
 // what happened).
+func registerAssetQuarantineAdminRoutes(r *gin.Engine, auth gin.HandlerFunc, st *store.SQLiteStore) {
+	if st == nil {
+		return
+	}
+	if auth == nil {
+		logServerf(context.Background(), logging.LevelError, logging.CodeServerRoutesError, "[ROUTES] asset quarantine admin routes require adminAuth (auth=nil); refusing to start")
+		os.Exit(1)
+	}
+	repo := store.NewSQLiteAssetRepository(st)
+	admin := r.Group("/api/v1/admin/assets", auth)
+	admin.POST("/:asset_id/unquarantine", api.UnquarantineAsset(repo))
+	logServerf(context.Background(), logging.LevelInfo, logging.CodeServerRoutes, "[ROUTES] Asset quarantine admin route mounted: POST /api/v1/admin/assets/:asset_id/unquarantine")
+}
+
 func registerM2MAdminRoutes(r *gin.Engine, auth gin.HandlerFunc, st *store.SQLiteStore) {
 	if st == nil {
 		logServerf(context.Background(), logging.LevelInfo, logging.CodeServerRoutes, "[ROUTES] M2M admin routes skipped: store=nil")

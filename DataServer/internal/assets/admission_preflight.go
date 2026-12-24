@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"time"
 )
 
 // AssetAdmissionRequirement is the immutable identity the compiled plan
@@ -25,11 +26,12 @@ type AssetAdmissionRequirement struct {
 // AssetAdmissionItem is a bounded, path-aware admission result. It contains no
 // storage paths, source URLs, or provider credentials.
 type AssetAdmissionItem struct {
-	AssetID         string   `json:"asset_id"`
-	Paths           []string `json:"paths,omitempty"`
-	State           string   `json:"state"`
-	Issue           string   `json:"issue,omitempty"`
-	MediaDurationUS int64    `json:"media_duration_us,omitempty"`
+	AssetID          string   `json:"asset_id"`
+	Paths            []string `json:"paths,omitempty"`
+	State            string   `json:"state"`
+	Issue            string   `json:"issue,omitempty"`
+	QuarantineReason string   `json:"quarantine_reason,omitempty"`
+	MediaDurationUS  int64    `json:"media_duration_us,omitempty"`
 }
 
 type AssetAdmissionReport struct {
@@ -70,6 +72,18 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 			item.State, item.Issue = "REJECTED", "asset_id_empty"
 			report.Items = append(report.Items, item)
 			continue
+		}
+		if qrepo, ok := s.repo.(AssetQuarantineRepository); ok {
+			quarantined, reason, qerr := qrepo.ActiveAssetQuarantine(ctx, item.AssetID, time.Now().UTC())
+			if qerr != nil {
+				return nil, fmt.Errorf("read active asset quarantine: %w", qerr)
+			}
+			if quarantined {
+				item.State, item.Issue = "REJECTED", "asset_quarantined"
+				item.QuarantineReason = reason
+				report.Items = append(report.Items, item)
+				continue
+			}
 		}
 		rec, err := s.repo.GetByID(ctx, item.AssetID)
 		if err != nil {
@@ -193,6 +207,26 @@ func (s *AssetService) AdmissionPreflight(ctx context.Context, requirements []As
 			}
 		}
 		report.Items = append(report.Items, item)
+	}
+	// Asset-level Andon (LEAN-09): aggregate deterministic rejection evidence.
+	// A single job's failure never quarantines; three within 15 minutes do.
+	if qrepo, ok := s.repo.(AssetQuarantineRepository); ok {
+		policy := DefaultQuarantinePolicy()
+		now := time.Now().UTC()
+		for i := range report.Items {
+			item := &report.Items[i]
+			if item.State != "REJECTED" || item.AssetID == "" || item.Issue == "asset_quarantined" || item.Issue == "asset_id_empty" {
+				continue
+			}
+			tripped, err := qrepo.RecordAssetAdmissionFailure(ctx, item.AssetID, item.Issue, now, policy.Window, policy.Threshold, policy.TTL)
+			if err != nil {
+				return nil, fmt.Errorf("record asset admission failure: %w", err)
+			}
+			if tripped {
+				item.QuarantineReason = item.Issue
+				item.Issue = "asset_quarantined"
+			}
+		}
 	}
 	return report, nil
 }

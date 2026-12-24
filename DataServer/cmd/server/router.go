@@ -344,6 +344,7 @@ func newRouter(cfg *config.Config, bundle RouterBundle, registry interface {
 	//    rotate/disable keys). Mounted under /api/v1/admin/m2m so it
 	//    follows the existing /api/v1/admin/* convention.
 	registerM2MAdminRoutes(r, auth, bundle.Pipeline.SQLiteStore)
+	registerAssetQuarantineAdminRoutes(r, auth, bundle.Pipeline.SQLiteStore)
 
 	// ── Step 4/15 fleet-operator audit (GET-only). The Handler is
 	//    constructed by the composition root from the live

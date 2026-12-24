@@ -37,6 +37,11 @@ const (
 	// admitted (not registered, missing blob, not ready). Advertising it
 	// would guarantee an asset_bridge 404 on the worker (LEAN-06).
 	SkipAssetNotAdmitted PrefetchSkipReason = "asset_not_admitted"
+
+	// SkipAssetQuarantined — the asset is in Andon quarantine after repeated
+	// deterministic failures (LEAN-09). The job must fail fast instead of
+	// cycling the same asset through the worker.
+	SkipAssetQuarantined PrefetchSkipReason = "asset_quarantined"
 )
 
 // prefetchSkipCounter accumulates skip-reason counts during a single

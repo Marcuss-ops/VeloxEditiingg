@@ -99,6 +99,19 @@ func (c *Collector) RecordJobQueue(snapshot jobs.QueueSnapshot) {
 	c.jobsPending.GaugeSet([]string{}, snapshot.Pending)
 	c.jobsRunning.GaugeSet([]string{}, snapshot.Running)
 	c.jobsOldestPendingAge.GaugeSet([]string{}, int64(snapshot.OldestPendingAge.Seconds()))
+	if c.queueLaneDepth != nil && c.queueLaneActive != nil {
+		if len(snapshot.Lanes) == 0 {
+			c.queueLaneDepth.GaugeSet([]string{"default", "pending"}, 0)
+			c.queueLaneDepth.GaugeSet([]string{"default", "active"}, 0)
+			c.queueLaneActive.GaugeSet([]string{"default"}, 0)
+		} else {
+			for lane, l := range snapshot.Lanes {
+				c.queueLaneDepth.GaugeSet([]string{lane, "pending"}, l.Pending)
+				c.queueLaneDepth.GaugeSet([]string{lane, "active"}, l.Active)
+				c.queueLaneActive.GaugeSet([]string{lane}, l.Active)
+			}
+		}
+	}
 }
 
 // RecordJobCompletion stamps one terminal job: the outcome counter

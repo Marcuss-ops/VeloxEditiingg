@@ -1,5 +1,15 @@
 ## [Unreleased] - 2026-12-24
 
+### Added
+
+- LEAN-09 asset quarantine completion: `AssetQuarantineRepository` on the SQLite asset store (3 failures / 15 min trips a 15-minute quarantine, sliding window reset, TTL expiry, GC via `VELOX_QUARANTINE_GC_DAYS`, operator release). Admission returns `asset_quarantined` with the original reason; prefetch skips quarantined assets with `SkipAssetQuarantined`; admin endpoint `POST /api/v1/admin/assets/:asset_id/unquarantine` (adminAuth, audit logged).
+- LEAN-08 lane enforcement + metrics: `lane` persisted on `jobs` from intake payload (`default|longform`), master-side `VELOX_MAX_CONCURRENT_LONGFORM` cap enforced at offer time (`lane_capacity` release reason), and `velox_queue_lane_depth{lane,state}` / `velox_queue_lane_active{lane}` gauges with catalog definitions.
+- LEAN-05: offer acknowledgement timeout reduced to 15 seconds so stale offers are released sooner.
+
+### Fixed
+
+- Admission preflight now records deterministic rejection failures in the asset quarantine ledger and reports `asset_quarantined` distinct from `asset_not_ready`.
+
 ### Fixed
 
 - LEAN-03: runtime finalization failure now persists `error_code`, `last_error` and `completed_at` on the job row; `Fail` emits `error_code` in its `job_failed` event; migration 204 backfills historical FAILED jobs and indexes `(job_id, event)`.

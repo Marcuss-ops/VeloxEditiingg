@@ -28,6 +28,7 @@ type Job struct {
 	Attempts     int       `json:"attempts"`               // retry_count / current attempt number
 	Revision     int       `json:"revision"`               // optimistic-lock counter (Ondata 3 PR3 final)
 	VideoName    string    `json:"video_name,omitempty"`   // the asset being rendered
+	Lane         string    `json:"lane,omitempty"`         // workload lane: default|longform (LEAN-08)
 	ProjectID    string    `json:"project_id,omitempty"`   // owning project
 	RunID        string    `json:"run_id,omitempty"`       // workflow run identifier
 	MaxRetries   int       `json:"max_retries"`            // configured retry budget

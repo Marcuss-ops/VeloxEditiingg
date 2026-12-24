@@ -155,6 +155,10 @@ type Collector struct {
 	leaseWaitMS         *Family // velox_lease_wait_ms
 	timeToFirstWorkerMS *Family // velox_queue_time_to_first_worker_ms
 
+	// Per-lane queue gauges (LEAN-08 / TP-12): longform lane visibility.
+	queueLaneDepth  *Family // velox_queue_lane_depth{lane,state}
+	queueLaneActive *Family // velox_queue_lane_active{lane}
+
 	// HTTP control-plane route usage (Phase 6 API-surface unification).
 	// Counter with {surface, route} labels; surface is one of
 	// agent|admin|fleet|legacy|other, route is the gin route TEMPLATE
