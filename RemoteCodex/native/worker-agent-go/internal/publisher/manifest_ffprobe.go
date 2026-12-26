@@ -115,11 +115,36 @@ func ProbeMediaDetailsWithMode(ctx context.Context, path string, mode ProbeMode)
 	return probeMediaDetailsWithModeTimeout(ctx, path, mode, mediaProbeTimeout)
 }
 
+// ProbeFinalOutputDetails reads container and audio metadata without counting
+// frames, then performs the exact frame count on the video stream only. The
+// final artifact still gets an independent exact video-frame count; audio
+// packets are no longer included in the expensive exact-count operation.
+func ProbeFinalOutputDetails(ctx context.Context, path string) (MediaProbe, error) {
+	metadata, err := ProbeMediaDetailsWithMode(ctx, path, ProbeMetadata)
+	if err != nil {
+		return MediaProbe{}, err
+	}
+	video, err := probeMediaDetailsWithModeAndSelectorTimeout(ctx, path, ProbeExact, "v:0", mediaProbeTimeout)
+	if err != nil {
+		return MediaProbe{}, err
+	}
+	if !video.HasVideo || !video.VideoFrameCountExact {
+		return MediaProbe{}, errors.New("ffprobe exact video frame count unavailable")
+	}
+	metadata.VideoFrameCount = video.VideoFrameCount
+	metadata.VideoFrameCountExact = true
+	return metadata, nil
+}
+
 func probeMediaDetailsWithTimeout(ctx context.Context, path string, timeout time.Duration) (MediaProbe, error) {
 	return probeMediaDetailsWithModeTimeout(ctx, path, ProbeExact, timeout)
 }
 
 func probeMediaDetailsWithModeTimeout(ctx context.Context, path string, mode ProbeMode, timeout time.Duration) (MediaProbe, error) {
+	return probeMediaDetailsWithModeAndSelectorTimeout(ctx, path, mode, "", timeout)
+}
+
+func probeMediaDetailsWithModeAndSelectorTimeout(ctx context.Context, path string, mode ProbeMode, selector string, timeout time.Duration) (MediaProbe, error) {
 	if _, lookErr := exec.LookPath("ffprobe"); lookErr != nil {
 		return MediaProbe{}, fmt.Errorf("ffprobe missing on PATH")
 	}
@@ -133,6 +158,9 @@ func probeMediaDetailsWithModeTimeout(ctx context.Context, path string, mode Pro
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
+	}
+	if selector != "" {
+		args = append(args, "-select_streams", selector)
 	}
 	if mode == ProbeExact {
 		args = append(args, "-count_frames")

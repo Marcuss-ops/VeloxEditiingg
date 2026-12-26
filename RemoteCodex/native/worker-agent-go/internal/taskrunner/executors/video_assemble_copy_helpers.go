@@ -23,7 +23,7 @@ import (
 	"velox-worker-agent/pkg/video/pipeline"
 )
 
-var probeMediaDetails = publisher.ProbeMediaDetails
+var probeMediaDetails = publisher.ProbeFinalOutputDetails
 
 func verifyFinalVideoOutput(ctx context.Context, path string, plan *contract.CompiledRenderPlanV2, profile contract.CanonicalVideoProfileV1, metrics pipeline.RenderMetrics) (*executor.ArtifactMediaMetadata, error) {
 	started := time.Now()

@@ -1,7 +1,29 @@
 # Longform lane benchmark (TP-12 / LEAN-08) — 2026-12-24
 
-Status: plan + harness ready; numbers must be collected on Worker 57 with the
-release that carries `jobs.lane` and `velox_queue_lane_*` metrics.
+Status: lane comparison still pending. The 24 Dec production sample is recorded
+below as a baseline for phase attribution; it is not a 2-vs-3 lane benchmark.
+
+## Production baseline — 2026-12-24
+
+Read-only Master DB evidence for Whack100 v23 (`job_ba1a6794dfe60ac7`,
+Worker/engine v1.4.100):
+
+| Interval / phase | Measured time |
+|---|---:|
+| Job creation → first accepted attempt (asset prefetch) | 143 s |
+| Worker attempt wall | 307.168 s |
+| `worker.output/validate` | 300.007 s |
+| Attempt completion → terminal job status | 47 s |
+
+The final validation phase consumed practically the full five-minute FFprobe
+deadline. The old command counted frames across every stream. Release 1.4.103
+keeps the independent exact video-frame count but first reads metadata without
+counting, then scans only the video stream for the exact count. Measure this
+same phase after rollout before claiming a speedup.
+
+The 24 Dec Whack batch jobs in this sample were stored with `lane=default`, so
+the Master longform cap was not applied. The Producer must submit
+`lane=longform` for those jobs before a lane-cap comparison is meaningful.
 
 ## Variables
 

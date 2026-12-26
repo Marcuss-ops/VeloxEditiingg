@@ -1,3 +1,14 @@
+## [1.4.103] - 2026-12-26
+
+### Fixed
+
+- Final output verification now reads container/audio metadata without frame counting, then independently counts exact frames on the video stream only. This avoids counting audio frames during the expensive long-form final probe while preserving the exact video-frame check and fail-closed profile validation.
+
+### Evidence
+
+- Master DB: Whack100 v23 (`job_ba1a6794dfe60ac7`, Worker v1.4.100) spent 143 s in prefetch before acceptance; its worker attempt took 307.168 s, including 300.007 s in `output_validation`, near the five-minute probe deadline. This identifies final output validation as the dominant measured cost for that run.
+- The 24 Dec batch sample contains a lease expiry and an asset-bridge 404. The Master now has the 15 s stale-offer reconciliation and terminal asset-admission filtering; the batch producer must still mark longform jobs with `lane=longform` for the Master lane cap to apply.
+
 ## [1.4.102] - 2026-12-24
 
 ### Changed
