@@ -24,6 +24,83 @@ type recordingAssetPrewarmDispatcher struct {
 	err      error
 }
 
+func TestRegisterAssetPrewarmRouteRequiresConfig(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	defer func() {
+		if recover() == nil {
+			t.Fatal("registration without source policy config must panic")
+		}
+	}()
+	RegisterAssetPrewarmRoute(gin.New(), nil, &recordingAssetPrewarmDispatcher{}, func(c *gin.Context) { c.Next() }, nil, nil)
+}
+
+func TestAssetPrewarmRouteValidatesSourceURIAndPersistsReceipt(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		name       string
+		driveID    string
+		sourceURI  string
+		wantStatus int
+	}{
+		{name: "authorized HTTPS source", sourceURI: "https://77.93.152.122/asset?sig=private", wantStatus: http.StatusAccepted},
+		{name: "unauthorized origin", sourceURI: "https://unlisted.example/asset", wantStatus: http.StatusBadRequest},
+		{name: "unauthorized port", sourceURI: "https://77.93.152.122:8443/asset", wantStatus: http.StatusBadRequest},
+		{name: "URL credentials", sourceURI: "https://user:secret@77.93.152.122/asset", wantStatus: http.StatusBadRequest},
+		{name: "canonical velox asset", sourceURI: "velox-asset://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", wantStatus: http.StatusAccepted},
+		{name: "DriveFileID compatibility", driveID: "drive-file-123", wantStatus: http.StatusAccepted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := store.NewSQLiteStore(t.TempDir() + "/prewarm.db")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			dispatcher := &recordingAssetPrewarmDispatcher{}
+			cfg := &config.Config{AllowedExternalDomains: []string{"77.93.152.122"}}
+			auth := func(c *gin.Context) {
+				c.Set(m2mCtxKeyClientID, "client-1")
+				c.Next()
+			}
+			router := gin.New()
+			RegisterAssetPrewarmRoute(router, cfg, dispatcher, auth, nil, db)
+			requestID := "route-prewarm-" + strings.ReplaceAll(tc.name, " ", "-")
+			asset := `"sha256":"` + strings.Repeat("a", 64) + `","size_bytes":1024,"kind":"video"`
+			if tc.driveID != "" {
+				asset += `,"drive_file_id":"` + tc.driveID + `"`
+			}
+			if tc.sourceURI != "" {
+				asset += `,"source_uri":"` + tc.sourceURI + `"`
+			}
+			body := `{"request_id":"` + requestID + `","worker_id":"worker-a","assets":[{` + asset + `}]}`
+			post := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/assets/prewarm", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(post, req)
+			if post.Code != tc.wantStatus {
+				t.Fatalf("POST status=%d want=%d body=%s", post.Code, tc.wantStatus, post.Body.String())
+			}
+			if tc.wantStatus != http.StatusAccepted {
+				if dispatcher.request != "" {
+					t.Fatalf("invalid source dispatched request=%q", dispatcher.request)
+				}
+				if strings.Contains(post.Body.String(), "sig=private") || strings.Contains(post.Body.String(), "user:secret") {
+					t.Fatalf("response leaked complete source URL: %s", post.Body.String())
+				}
+				return
+			}
+			if dispatcher.request != requestID || len(dispatcher.assets) != 1 {
+				t.Fatalf("dispatch request=%q assets=%+v", dispatcher.request, dispatcher.assets)
+			}
+			read := httptest.NewRecorder()
+			router.ServeHTTP(read, httptest.NewRequest(http.MethodGet, "/api/v1/assets/prewarm/"+requestID, nil))
+			if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), `"state":"QUEUED"`) || strings.Contains(read.Body.String(), "source_uri") {
+				t.Fatalf("request receipt not recoverable or leaked source URI: status=%d body=%s", read.Code, read.Body.String())
+			}
+		})
+	}
+}
+
 func TestAssetPrewarmPersistsRequestAndScopesReadbackToOwner(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db, err := store.NewSQLiteStore(t.TempDir() + "/prewarm.db")
@@ -38,7 +115,7 @@ func TestAssetPrewarmPersistsRequestAndScopesReadbackToOwner(t *testing.T) {
 		c.Next()
 	}
 	router := gin.New()
-	RegisterAssetPrewarmRoute(router, dispatcher, auth, nil, db)
+	RegisterAssetPrewarmRoute(router, &config.Config{}, dispatcher, auth, nil, db)
 	options := httptest.NewRecorder()
 	router.ServeHTTP(options, httptest.NewRequest(http.MethodOptions, "/api/v1/assets/prewarm", nil))
 	if options.Code != http.StatusNoContent || options.Header().Get("Allow") != "POST, OPTIONS" {

@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	voiceoverassets "velox-server/internal/assets"
+	"velox-server/internal/config"
 	"velox-server/internal/routesurface"
 )
 
@@ -169,11 +170,11 @@ func (h *Handlers) RegisterRoutes(r *gin.Engine, adminAuth, m2mJobsAuth gin.Hand
 
 // RegisterAssetPrewarmRoute mounts the independently wired cache prewarm route.
 // It is registered after the worker control handler exists, before HTTP starts.
-func RegisterAssetPrewarmRoute(r *gin.Engine, dispatcher AssetPrewarmDispatcher, auth gin.HandlerFunc, assetService *voiceoverassets.AssetService, tracker AssetPrewarmTracker) {
-	if r == nil || dispatcher == nil || auth == nil || tracker == nil {
-		panic("pipeline.RegisterAssetPrewarmRoute: router, dispatcher and auth are required")
+func RegisterAssetPrewarmRoute(r *gin.Engine, cfg *config.Config, dispatcher AssetPrewarmDispatcher, auth gin.HandlerFunc, assetService *voiceoverassets.AssetService, tracker AssetPrewarmTracker) {
+	if r == nil || cfg == nil || dispatcher == nil || auth == nil || tracker == nil {
+		panic("pipeline.RegisterAssetPrewarmRoute: router, config, dispatcher, auth and tracker are required")
 	}
-	h := &Handlers{assetPrewarmer: dispatcher, assetPrewarmTracker: tracker}
+	h := &Handlers{cfg: cfg, assetPrewarmer: dispatcher, assetPrewarmTracker: tracker}
 	if assetService != nil {
 		h.assetService = assetService
 		h.assetPrewarmCertifier = assetService

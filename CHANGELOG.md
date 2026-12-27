@@ -1,3 +1,14 @@
+## [1.4.104] - 2026-12-27
+
+### Fixed
+
+- Asset prewarm route now receives the Master’s validated configuration during bootstrap, so HTTPS `source_uri` validation uses the configured SSRF policy instead of rejecting every source because the independently wired handler had a nil config. Route registration fails closed when configuration is absent; the existing URL, host, port and credential checks remain enabled.
+
+### Verified
+
+- Pipeline route tests cover authorized and unauthorized source origins, alternate ports, URL credentials, canonical `velox-asset` references, DriveFileID compatibility, pre-dispatch rejection, durable `request_id` readback, and missing-config startup failure.
+- PREPARE idempotency lookup and FINALIZE replay handling remain covered by their existing regression tests.
+
 ## [1.4.103] - 2026-12-26
 
 ### Fixed

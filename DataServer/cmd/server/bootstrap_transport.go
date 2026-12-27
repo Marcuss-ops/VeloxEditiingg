@@ -118,7 +118,7 @@ func startTransports(cfg *config.Config, c *appComponents) (*transportBundle, er
 				c.assets.ArtifactSvc, c.persistence.SQLite,
 				buildGRPCHandlerConfig(cfg, insecureDev),
 			)
-			pipeline.RegisterAssetPrewarmRoute(bundle.router, grpcHandler,
+			pipeline.RegisterAssetPrewarmRoute(bundle.router, cfg, grpcHandler,
 				pipeline.NewM2MJwAuthMiddleware(cfg, c.persistence.SQLite, nil), c.modules.AssetService, c.persistence.SQLite)
 			grpcHandler.SetAssetService(c.modules.AssetService)
 			if c.tasks != nil && c.tasks.TaskLifecycle != nil {
