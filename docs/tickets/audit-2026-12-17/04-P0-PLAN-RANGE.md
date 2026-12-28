@@ -1,0 +1,13 @@
+# VX-04 | P0 — Validazione range contro metadata autorevoli
+
+**Stato:** OPEN — remediation proposta, non implementata. **Baseline:** `6bee2829`. Scope e gate: [indice](00-INDEX.md).
+
+## Evidenza
+Due fallimenti 7g: piano con durata sorgente dichiarata 38s vs reale 12s. `shared/contract/compiled_render_plan_v2_validation.go` già controlla sourceEnd via nonNegativeSum e assetSourceDurationUpperBoundUS; `pipeline/preflight.go` chiama decoder, e job_submit_core fa preflight prima del resolver. Fail-fast executor già presente. Quindi non concludere che manchi il controllo matematico: riprodurre dove divergono durata dichiarata, piano materializzato e task contract (report non contiene payload completo).
+## Implementazione
+1. Recuperare su ambiente autorizzato fixture redatta del job, piano canonico + asset bindings + revision metadata/certificate + task payload. Rigiocare ValidateCompiledRenderPlanV2, preflightCompiledPlan, projection e validatore task in sequenza; identificare primo punto in cui 38s supera limite effettivo 12s. Non modificare la fixture per farla passare.
+2. Per asset definitivi ricavare durata da verified media metadata della stessa SHA/revision, confrontare con duration dichiarata; normalizzare unità microsecondi e frame secondo timebase canonica, usare aritmetica checked e regola source_in+source_duration <= actual bound. Non usare float/troncamento che ammette oltre fine. VFR, audio/overlay ed eventuali speed/loop seguono contratto esplicito, non clamp silenzioso.
+3. Riutilizzare il validator shared con bounds autorevoli o un helper typed comune Master/Worker; restituire path segment, source_in, source_duration, bound, SHA e issue. Applicare al submit e /validate per asset fissi (VX-01), dopo binding in FINALIZE per deferred e alla task materialization. Prenotazioni deferred possono avere range placeholder ammessi solo fino alla risoluzione; fail closed se restano irrisolti. Conservare guard executor/terminalizzazione atomica esistente.
+4. Producer handoff: derivare range dalla durata verificata dopo refresh; se 38s richiesti e asset 12s, usare più clip o un loop esplicitamente autorizzato dalla semantica; mai tagliare di nascosto o falsificare metadata. Rigenerare hash del piano.
+## Test/DoD
+Fixture 38s/12s deve ricevere 422 prima di enqueue per input definitivo; exact boundary passa; +1us fallisce; overflow int64, negative, zero, fps razionale, VFR, multiple segments, stale hash e deferred resolution; confronto submit/validate/finalize/executor. `cd shared && go test ./contract/...`; pipeline e worker test mirati. Nessun placement retry per invalid contract. Se fixture indica altro punto di origine aggiornare questo ticket con evidenza, non duplicare il validator.
