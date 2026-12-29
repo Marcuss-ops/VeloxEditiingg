@@ -40,12 +40,17 @@ const (
 	stateReady
 )
 
+const defaultConnectTimeout = 15 * time.Second
+
 // GRPCStreamTransport implements ControlTransport via a gRPC bidirectional stream.
 // The worker opens a single gRPC connection, authenticates with Hello/HelloAck
 // handshake, then exchanges typed messages over the persistent stream.
 type GRPCStreamTransport struct {
 	grpcURL  string
 	workerID string
+	// connectTimeout bounds only the Hello/HelloAck handshake. The established
+	// stream continues to use the caller's session context.
+	connectTimeout time.Duration
 
 	// mTLS configuration (Phase 7). If nil, insecure transport is used.
 	tlsConfig *tls.Config
@@ -69,14 +74,15 @@ type GRPCStreamTransport struct {
 // NewGRPCStreamTransport creates a new gRPC stream transport.
 func NewGRPCStreamTransport(grpcURL, workerID string) *GRPCStreamTransport {
 	return &GRPCStreamTransport{
-		grpcURL:  grpcURL,
-		workerID: workerID,
-		state:    stateDisconnected,
-		closeCh:  make(chan struct{}),
-		recvDone: make(chan struct{}),
-		recvCh:   make(chan controltransport.ControlMessage, 64),
-		errCh:    make(chan error, 1),
-		sendSlot: make(chan struct{}, 1),
+		grpcURL:        grpcURL,
+		workerID:       workerID,
+		connectTimeout: defaultConnectTimeout,
+		state:          stateDisconnected,
+		closeCh:        make(chan struct{}),
+		recvDone:       make(chan struct{}),
+		recvCh:         make(chan controltransport.ControlMessage, 64),
+		errCh:          make(chan error, 1),
+		sendSlot:       make(chan struct{}, 1),
 	}
 }
 
@@ -121,6 +127,12 @@ func (t *GRPCStreamTransport) Connect(ctx context.Context, hello controltranspor
 		return fmt.Errorf("grpc transport: connection already started")
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
+	connectTimeout := t.connectTimeout
+	if connectTimeout <= 0 {
+		connectTimeout = defaultConnectTimeout
+	}
+	handshakeCtx, handshakeCancel := context.WithTimeout(streamCtx, connectTimeout)
+	stopHandshakeCancel := context.AfterFunc(handshakeCtx, cancel)
 	t.streamCancel = cancel
 	t.state = stateConnecting
 	t.mu.Unlock()
@@ -128,6 +140,7 @@ func (t *GRPCStreamTransport) Connect(ctx context.Context, hello controltranspor
 	var conn *grpc.ClientConn
 	ready := false
 	defer func() {
+		handshakeCancel()
 		if ready {
 			return
 		}
@@ -170,6 +183,9 @@ func (t *GRPCStreamTransport) Connect(ctx context.Context, hello controltranspor
 
 	resp, err := stream.Recv()
 	if err != nil {
+		if handshakeErr := handshakeCtx.Err(); handshakeErr != nil {
+			return fmt.Errorf("grpc transport: recv hello_ack: %w", handshakeErr)
+		}
 		// Anti-collision gate (RW-PROD-005 §3 anti-collision invariant):
 		// when the master rejects the incoming Hello with codes.AlreadyExists
 		// because CheckActiveSessionCollision detected an existing ACTIVE
@@ -187,6 +203,16 @@ func (t *GRPCStreamTransport) Connect(ctx context.Context, hello controltranspor
 
 	if resp.GetHelloAck() == nil {
 		return fmt.Errorf("grpc transport: expected hello_ack, got %T", resp.Msg)
+	}
+	if err := handshakeCtx.Err(); err != nil {
+		return fmt.Errorf("grpc transport: hello handshake: %w", err)
+	}
+	// The timeout exists only to protect connection setup. Stop its callback
+	// before cancelling the timer context so the established stream stays live.
+	if !stopHandshakeCancel() {
+		if err := handshakeCtx.Err(); err != nil {
+			return fmt.Errorf("grpc transport: hello handshake: %w", err)
+		}
 	}
 
 	t.mu.Lock()

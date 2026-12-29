@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,15 +23,16 @@ import (
 type testStreamServer struct {
 	pb.UnimplementedWorkerControlServer
 
-	mu           sync.Mutex
-	lastHello    *pb.Hello
-	lastWorkerID string
-	heartbeats   []*pb.Heartbeat
-	jobOfferCh   chan struct{} // signals when to send a JobOffer
-	sendJobOffer bool
-	gotGoodbye   bool
-	heartbeatCh  chan struct{} // closed after first heartbeat
-	goodbyeCh    chan struct{} // closed on Goodbye
+	mu               sync.Mutex
+	lastHello        *pb.Hello
+	lastWorkerID     string
+	heartbeats       []*pb.Heartbeat
+	jobOfferCh       chan struct{} // signals when to send a JobOffer
+	sendJobOffer     bool
+	gotGoodbye       bool
+	withholdHelloAck bool
+	heartbeatCh      chan struct{} // closed after first heartbeat
+	goodbyeCh        chan struct{} // closed on Goodbye
 
 	// disconnect-reconnect testing: track how many connections were made
 	hbCount   int
@@ -68,6 +70,10 @@ func (s *testStreamServer) Stream(stream grpc.BidiStreamingServer[pb.WorkerToMas
 	s.connCount++
 	connNum := s.connCount
 	s.mu.Unlock()
+	if s.withholdHelloAck {
+		<-stream.Context().Done()
+		return stream.Context().Err()
+	}
 
 	// Send typed HelloAck
 	ack := &pb.MasterToWorkerEnvelope{
@@ -228,6 +234,32 @@ func TestGRPCStreamTransport_HelloHandshake(t *testing.T) {
 	}
 	if transport.sessionID == "" {
 		t.Error("Transport sessionID is empty")
+	}
+}
+
+func TestGRPCStreamTransport_HelloHandshakeTimesOut(t *testing.T) {
+	ts := newTestStreamServer()
+	ts.withholdHelloAck = true
+	srv, addr := startTestGRPCServer(t, ts)
+	defer srv.Stop()
+
+	transport := NewGRPCStreamTransport(addr, "test-worker-timeout")
+	transport.connectTimeout = 40 * time.Millisecond
+	defer transport.Close()
+
+	started := time.Now()
+	err := transport.Connect(context.Background(), controltransport.WorkerHello{
+		WorkerID:        "test-worker-timeout",
+		ProtocolVersion: controltransport.ProtocolVersionCurrent,
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Connect error = %v, want context deadline exceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("Connect took %s after handshake timeout", elapsed)
+	}
+	if transport.state != stateDisconnected {
+		t.Fatalf("Transport state = %v, want stateDisconnected", transport.state)
 	}
 }
 
