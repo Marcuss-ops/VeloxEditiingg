@@ -56,28 +56,10 @@ func (h *Handler) closeOldSessionLocked(workerID string) {
 		if oldSess.cancel != nil {
 			oldSess.cancel()
 		}
-		h.shortenSessionLeases(oldSess)
-		// PR #4: release any pendingTaskOffer held by the old session
-		// so the claim is returned promptly on reconnect.
-		oldSess.claimMu.Lock()
-		if oldSess.pendingTaskOffer != nil {
-			pending := oldSess.pendingTaskOffer
-			if releaseErr := h.taskRepo.ReleaseLease(context.Background(), pending.ID, oldSess.workerID, pending.LeaseID); releaseErr != nil {
-				logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCSessionCleanupFailed, "[GRPC] Failed to release old pendingTaskOffer for task %s during reconnect: %v", pending.ID, releaseErr)
-			}
-			h.logLeaseRelease(pending.JobID, pending.ID, oldSess.workerID, pending.LeaseID, "session_replaced")
-			oldSess.pendingTaskOffer = nil
-		}
-		oldSess.claimMu.Unlock()
-		// Issue 7 fix: revoke the old session in SQLite.
-		if h.dbStore != nil {
-			if revokeErr := h.dbStore.RevokeSession(oldSID); revokeErr != nil {
-				logGRPCf(context.Background(), logging.LevelWarn, logging.CodeGRPCSessionCleanupFailed, "[GRPC] Failed to revoke old session %s during reconnect: %v", oldSID, revokeErr)
-			}
-		}
-		if h.registry != nil {
-			h.registry.MarkSessionInactive(workerID, oldSID)
-		}
+		// The old Stream handler owns durable cleanup in its defer. Do not do
+		// SQLite or task-repository work here: this function runs under h.mu
+		// immediately before the new HelloAck writer starts, so blocking cleanup
+		// would strand the reconnect handshake and every other session lookup.
 	}
 	delete(h.sessions, oldSID)
 	delete(h.workerSessions, workerID)
