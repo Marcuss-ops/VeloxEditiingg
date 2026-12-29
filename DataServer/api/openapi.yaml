@@ -785,6 +785,9 @@ components:
                     maxLength: 128
                     minLength: 1
                     type: string
+                prepare_id:
+                    description: Durable PREPARE reference returned by /api/v1/jobs/pre.
+                    type: string
                 overlays:
                     items:
                         properties:
@@ -1401,9 +1404,14 @@ components:
                     type: string
                 dispatch_status:
                     enum:
+                        - prefetch_queued
+                        - waiting_runtime_assets
+                        - stock_preparation_requires_finalize
                         - queued_for_workers
                     example: queued_for_workers
                     type: string
+                prepare_receipt:
+                    $ref: '#/components/schemas/RuntimePrepareReceipt'
                 idempotency_key:
                     description: Echoed from the request.
                     example: ext-job-20260727-001
@@ -1484,6 +1492,28 @@ components:
                 - job_id
                 - dispatch_status
                 - status_url
+            type: object
+        RuntimePrepareReceipt:
+            description: Durable PREPARE reference; retries return the original deadline and envelope digest.
+            properties:
+                envelope_sha256:
+                    description: SHA-256 digest of the canonical PREPARE request envelope.
+                    minLength: 64
+                    maxLength: 64
+                    type: string
+                expires_at:
+                    format: date-time
+                    type: string
+                prepare_id:
+                    type: string
+                prepared_at:
+                    format: date-time
+                    type: string
+            required:
+                - prepare_id
+                - prepared_at
+                - expires_at
+                - envelope_sha256
             type: object
         SubmitJobBatchItemResult:
             properties:

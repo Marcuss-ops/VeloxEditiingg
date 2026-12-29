@@ -249,7 +249,7 @@ func TestRuntimeFinalizerFailureClosesJob(t *testing.T) {
 }
 
 func TestStaleRuntimeAssetPrepareFailsJobWithSpecificCause(t *testing.T) {
-	repo, db := runtimeFailureFixture(t, "READY", "SUCCEEDED", "WAITING_PREPARATION", false)
+	repo, db := runtimeFailureFixture(t, "READY", "SUCCEEDED", "", false)
 	changed, err := repo.FailStaleRuntimePrepare(context.Background(), "assembly", "runtime assets were not finalized before the prepare TTL expired")
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
@@ -272,6 +272,37 @@ func TestStaleRuntimeAssetPrepareFailsJobWithSpecificCause(t *testing.T) {
 	}
 	if failedEvents != 1 || history != 1 || outboxCount != 1 {
 		t.Fatalf("job_failed/history/outbox=%d/%d/%d", failedEvents, history, outboxCount)
+	}
+}
+
+func TestStaleRuntimeAssetPrepareDoesNotFailAfterFinalizeWasAccepted(t *testing.T) {
+	repo, db := runtimeFailureFixture(t, "READY", "SUCCEEDED", "QUEUED", false)
+	if _, err := db.Exec(`UPDATE task_specs SET payload_json=json_set(payload_json,
+		'$.runtime_finalize_idempotency_key','finalize-r41',
+		'$.runtime_finalize_request',json_object('idempotency_key','finalize-r41')) WHERE task_id='assembly'`); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := repo.FailStaleRuntimePrepare(context.Background(), "assembly", "runtime assets were not finalized before the prepare TTL expired")
+	if err != nil || changed {
+		t.Fatalf("changed=%v err=%v; accepted FINALIZE must own its own lifecycle", changed, err)
+	}
+	var jobStatus, taskStatus string
+	if err := db.QueryRow(`SELECT j.status,t.status FROM jobs j JOIN tasks t ON t.job_id=j.job_id WHERE t.task_id='assembly'`).Scan(&jobStatus, &taskStatus); err != nil {
+		t.Fatal(err)
+	}
+	if jobStatus != "RUNNING" || taskStatus != "READY" {
+		t.Fatalf("job/task=%s/%s; accepted FINALIZE must not be failed by PREPARE expiry", jobStatus, taskStatus)
+	}
+}
+
+func TestStaleRuntimeAssetPrepareDoesNotFailClaimedTask(t *testing.T) {
+	repo, db := runtimeFailureFixture(t, "READY", "SUCCEEDED", "", false)
+	if _, err := db.Exec(`UPDATE tasks SET status='LEASED',worker_id='worker-1' WHERE task_id='assembly'`); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := repo.FailStaleRuntimePrepare(context.Background(), "assembly", "runtime assets were not finalized before the prepare TTL expired")
+	if err != nil || changed {
+		t.Fatalf("changed=%v err=%v; claimed task must be outside the stale PREPARE transition", changed, err)
 	}
 }
 

@@ -94,7 +94,12 @@ func (r *SQLiteTaskRepository) failRuntimeFinalization(ctx context.Context, task
 	res, err := tx.ExecContext(ctx, `UPDATE tasks SET revision=revision WHERE task_id=?
 		AND status IN ('PENDING','READY','CANCELLED') AND COALESCE(worker_id,'')=''
 		AND EXISTS (SELECT 1 FROM jobs WHERE jobs.job_id=tasks.job_id
-		  AND UPPER(jobs.status) NOT IN ('SUCCEEDED','FAILED','CANCELLED','CANCELED'))`, taskID)
+		  AND UPPER(jobs.status) NOT IN ('SUCCEEDED','FAILED','CANCELLED','CANCELED'))
+		AND EXISTS (SELECT 1 FROM task_specs s WHERE s.task_id=tasks.task_id
+		  AND COALESCE(json_extract(s.payload_json,'$.runtime_assets_pending'),0)=1
+		  AND COALESCE(json_extract(s.payload_json,'$.runtime_finalize_idempotency_key'),'')=''
+		  AND json_type(s.payload_json,'$.runtime_finalize_request') IS NULL
+		  AND COALESCE(json_extract(s.payload_json,'$.runtime_finalize_status'),'')='')`, taskID)
 	if err != nil {
 		return false, fmt.Errorf("runtime finalization failure lock: %w", err)
 	}
@@ -154,7 +159,15 @@ func (r *SQLiteTaskRepository) failRuntimeFinalization(ctx context.Context, task
 			}
 		}
 		message = fmt.Sprintf("preparation task %s ended %s: %s %s", childID, childStatus, errorCode, errorMessage)
-	} else if state != "RUNNING" && !(code == "RUNTIME_ASSET_PREFETCH_TIMEOUT" && state == "WAITING_PREPARATION" && assetsPending) {
+	} else if code == "RUNTIME_ASSET_PREFETCH_TIMEOUT" {
+		// Recheck under the write transaction: the TTL is only for a PREPARE
+		// with no accepted FINALIZE. Even a queued FINALIZE keeps the pending
+		// fence until its coordinator completes, so pending=true alone is not
+		// evidence that PREPARE was abandoned.
+		if !assetsPending || state != "" {
+			return false, nil
+		}
+	} else if state != "RUNNING" {
 		return false, nil
 	}
 	message = strings.TrimSpace(message)

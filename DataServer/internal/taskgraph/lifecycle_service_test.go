@@ -660,3 +660,32 @@ func TestFailStaleRuntimeAssetPrepareUsesFortyFiveMinuteInactivityBound(t *testi
 		t.Fatalf("failure reason=%q", repo.failureReason)
 	}
 }
+
+func TestFailStaleRuntimeAssetPrepareSkipsAcceptedFinalizeAndHonorsReceiptDeadline(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	repo := &stalePrepareRepo{stubRepo: &stubRepo{}, tasks: []Task{
+		{ID: "finalize-accepted", JobID: "job-finalize-accepted", Status: StatusReady, CreatedAt: now.Add(-2 * time.Hour)},
+		{ID: "receipt-active", JobID: "job-receipt-active", Status: StatusPending, CreatedAt: now.Add(-2 * time.Hour)},
+	}, payloads: map[string]map[string]interface{}{
+		"finalize-accepted": {
+			"runtime_assets_pending":           true,
+			"runtime_finalize_idempotency_key": "finalize-once",
+			"runtime_finalize_status":          "QUEUED",
+		},
+		"receipt-active": {
+			"runtime_assets_pending":  true,
+			"runtime_prepare_receipt": map[string]interface{}{"expires_at": now.Add(time.Minute).Format(time.RFC3339Nano)},
+		},
+	}}
+	lifecycle, err := NewLifecycleService(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := lifecycle.FailStaleRuntimeAssetPrepares(context.Background(), now, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 || repo.failedTaskID != "" {
+		t.Fatalf("failed=%d task=%s; accepted FINALIZE and unexpired PREPARE receipts must be skipped", n, repo.failedTaskID)
+	}
+}

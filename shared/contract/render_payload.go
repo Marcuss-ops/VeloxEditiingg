@@ -77,6 +77,8 @@ var rendererForbiddenKeys = map[string]struct{}{
 	"schedule":              {},
 	"scheduling":            {},
 	"localizations":         {},
+	"runtime_prepare_receipt": {},
+	"runtime_finalize_request": {},
 }
 
 func renderOnlyValue(value interface{}) interface{} {

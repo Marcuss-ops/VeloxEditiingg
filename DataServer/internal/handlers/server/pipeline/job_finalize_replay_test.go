@@ -1,8 +1,10 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -103,5 +105,49 @@ func TestFinalizeReplayReportsTerminalPreparationFailure(t *testing.T) {
 	}
 	if w.Code != http.StatusConflict || body["failure_code"] != "PREPARATION_TASK_FAILED" || body["message"] != "preparation task failed" || s.writes != 0 {
 		t.Fatalf("status=%d body=%v writes=%d", w.Code, body, s.writes)
+	}
+}
+
+func TestFinalizeRetryAfterLostAcceptedResponseIsDurableAndDiagnosable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := &finalizeReplayStore{payload: map[string]interface{}{
+		"runtime_prepare_receipt": map[string]interface{}{
+			"prepare_id": "prep-r41", "envelope_sha256": strings.Repeat("a", 64), "expires_at": "2026-12-29T12:45:00Z",
+		},
+		"runtime_finalize_idempotency_key": "finalize-r41",
+		"runtime_assets_pending":           true,
+		"runtime_finalize_status":          runtimeFinalizeQueued,
+		"runtime_finalize_missing_assets":  []interface{}{map[string]interface{}{"asset_id": "stock-17"}},
+	}}
+	h := &Handlers{cfg: &config.Config{}, jobs: JobsDeps{TaskReader: s}}
+	r := gin.New()
+	r.POST("/jobs/:id/finalize", h.FinalizeJob())
+	previousOutput := log.Writer()
+	var logOutput bytes.Buffer
+	log.SetOutput(&logOutput)
+	defer log.SetOutput(previousOutput)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/jobs/job-1/finalize", strings.NewReader(`{"idempotency_key":"finalize-r41","prepare_id":"prep-r41"}`)))
+	if w.Code != http.StatusAccepted || s.writes != 0 || !strings.Contains(w.Body.String(), `"idempotent":true`) {
+		t.Fatalf("status=%d body=%s writes=%d", w.Code, w.Body.String(), s.writes)
+	}
+	logged := logOutput.String()
+	for _, want := range []string{"outcome=accepted_replay", "response_loss_possible=true", "prepare_id=prep-r41", "missing_asset_ids=stock-17"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("log missing %q: %s", want, logged)
+		}
+	}
+}
+
+func TestFinalizeRejectsAlreadyClaimedTask(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := &finalizeReplayStore{taskStatus: taskgraph.StatusLeased, payload: map[string]interface{}{}}
+	h := &Handlers{cfg: &config.Config{}, jobs: JobsDeps{TaskReader: s}}
+	r := gin.New()
+	r.POST("/jobs/:id/finalize", h.FinalizeJob())
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/jobs/job-1/finalize", strings.NewReader(`{"idempotency_key":"finalize-r41"}`)))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"error":"job_already_leased"`) || s.writes != 0 {
+		t.Fatalf("status=%d body=%s writes=%d", w.Code, w.Body.String(), s.writes)
 	}
 }

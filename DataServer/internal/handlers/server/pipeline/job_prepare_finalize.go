@@ -20,6 +20,7 @@ import (
 // V2 plan. Timeline compilation belongs to the producer.
 type FinalizeJobRequest struct {
 	IdempotencyKey string                   `json:"idempotency_key"`
+	PrepareID      string                   `json:"prepare_id,omitempty"`
 	RuntimeAssets  []map[string]interface{} `json:"runtime_assets,omitempty"`
 	RuntimePayload map[string]interface{}   `json:"runtime_payload,omitempty"`
 }
@@ -37,6 +38,12 @@ func (h *Handlers) PrepareJob() gin.HandlerFunc {
 		if err := decodeStrictJSON(c.Request.Body, &req); err != nil {
 			pipelineLog("API_V1_JOBS_PREPARE_STAGE stage=decode duration_ms=%d error=invalid_json", time.Since(decodeStarted).Milliseconds())
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "invalid_json", "message": "request body must be valid JSON without unknown fields: " + err.Error()})
+			return
+		}
+		req.IdempotencyKey = strings.TrimSpace(req.IdempotencyKey)
+		receipt, receiptErr := newRuntimePrepareReceipt(req, time.Now().UTC())
+		if receiptErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "prepare_receipt_failed", "message": receiptErr.Error()})
 			return
 		}
 		decodeMS := time.Since(decodeStarted).Milliseconds()
@@ -66,6 +73,31 @@ func (h *Handlers) PrepareJob() gin.HandlerFunc {
 		stages = append(stages, intakePhaseTiming{phase: "decode", durationMS: decodeMS, outcome: "ok"}, intakePhaseTiming{phase: "master_intake", durationMS: time.Since(submitStarted).Milliseconds(), outcome: outcome})
 		persistIntakePhaseTimings(ctx, h.store, h.jobPhaseTimingRecorder, jobID, taskID, req.CompiledRenderPlanSHA256, stages)
 		if out.Status < http.StatusMultipleChoices {
+			jobID, _ := out.Body["job_id"].(string)
+			if jobID == "" {
+				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "prepare_receipt_job_missing", "message": "accepted PREPARE did not return a job_id"})
+				return
+			}
+			// Serialize PREPARE receipt registration with FINALIZE so the job's
+			// durable preparation identity is visible before a finalizer can
+			// attach runtime assets. Duplicate PREPARE requests return the first
+			// persisted receipt, including its original expiry.
+			h.finalizeMu.Lock()
+			storedReceipt, persistErr := h.persistRuntimePrepareReceipt(ctx, jobID, receipt)
+			h.finalizeMu.Unlock()
+			if persistErr != nil {
+				status, code := http.StatusInternalServerError, "prepare_receipt_persist_failed"
+				if errors.Is(persistErr, errPrepareReceiptConflict) {
+					status, code = http.StatusConflict, "prepare_idempotency_conflict"
+				}
+				pipelineLog("API_V1_JOBS_PREPARE_RECEIPT outcome=rejected job_id=%s prepare_id=%s envelope_sha256=%s error=%s",
+					jobID, receipt.PrepareID, receipt.EnvelopeSHA256, code)
+				c.JSON(status, gin.H{"ok": false, "job_id": jobID, "error": code, "message": persistErr.Error()})
+				return
+			}
+			out.Body["prepare_receipt"] = storedReceipt
+			pipelineLog("API_V1_JOBS_PREPARE_RECEIPT outcome=recorded job_id=%s prepare_id=%s expires_at=%s envelope_sha256=%s",
+				jobID, storedReceipt.PrepareID, storedReceipt.ExpiresAt.Format(time.RFC3339Nano), storedReceipt.EnvelopeSHA256)
 			out.Body["phase"] = "PREPARE"
 			if req.RuntimeAssetsPending {
 				if assetsComplete && needsWorkerPreparation {
@@ -172,7 +204,24 @@ func runtimePayloadHasNonEmptyAssets(payload map[string]interface{}) bool {
 // re-drives FutureAssetPlan on the reservation owner. It never calls Enqueue.
 func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		started := time.Now()
+		jobID := strings.TrimSpace(c.Param("id"))
+		outcome := "rejected"
+		var receipt *RuntimePrepareReceipt
+		var missingAssets []taskgraph.RuntimeMissingAsset
 		var req FinalizeJobRequest
+		defer func() {
+			missingIDs := runtimeMissingAssetIDs(missingAssets)
+			prepareID, expiresAt, envelopeDigest := "", "", ""
+			if receipt != nil {
+				prepareID = receipt.PrepareID
+				expiresAt = receipt.ExpiresAt.Format(time.RFC3339Nano)
+				envelopeDigest = receipt.EnvelopeSHA256
+			}
+			pipelineLog("API_V1_JOBS_FINALIZE_RESULT outcome=%s response_status=%d response_loss_possible=%t job_id=%s prepare_id=%s prepare_expires_at=%s prepare_envelope_sha256=%s idem_hash=%s missing_asset_ids=%s duration_ms=%d",
+				outcome, c.Writer.Status(), outcome == "accepted_replay", jobID, prepareID, expiresAt,
+				envelopeDigest, logHashShort(req.IdempotencyKey), strings.Join(missingIDs, ","), time.Since(started).Milliseconds())
+		}()
 		if err := decodeStrictJSON(c.Request.Body, &req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "invalid_json", "message": "request body must be valid JSON without unknown fields: " + err.Error()})
 			return
@@ -188,7 +237,6 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 			c.JSON(status, body)
 			return
 		}
-		jobID := strings.TrimSpace(c.Param("id"))
 		if jobID == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "job_id_required", "message": "URL path /api/v1/jobs/:id/finalize requires non-empty :id"})
 			return
@@ -224,6 +272,20 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "store_failure", "message": err.Error()})
 			return
 		}
+		prepareReceipt, receiptErr := runtimePrepareReceiptFromPayload(current)
+		if receiptErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "prepare_receipt_invalid", "message": receiptErr.Error()})
+			return
+		}
+		receipt = prepareReceipt
+		missingAssets = runtimeMissingAssetsFromPayload(current)
+		if req.PrepareID != "" && (prepareReceipt == nil || req.PrepareID != prepareReceipt.PrepareID) {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "prepare_reference_mismatch", "message": "prepare_id does not match the durable PREPARE receipt"})
+			return
+		}
+		if prepareReceipt != nil {
+			req.PrepareID = prepareReceipt.PrepareID
+		}
 		if task.Status != taskgraph.StatusPending && task.Status != taskgraph.StatusReady {
 			previous, _ := current["runtime_finalize_idempotency_key"].(string)
 			state, _ := current[runtimeFinalizeStatusKey].(string)
@@ -246,15 +308,16 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 			if h.enqueuer != nil {
 				h.enqueuer.NotifyTaskUpdated(c.Request.Context(), jobID)
 			}
-			logFinalizeAccepted(jobID, req, current, true)
-			c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "prefetch_refresh_queued", "idempotent": true})
+			outcome = "applied_replay"
+			c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "prefetch_refresh_queued", "prepare_id": req.PrepareID, "idempotent": true})
 			return
 		}
 		if previous, _ := current["runtime_finalize_idempotency_key"].(string); previous == req.IdempotencyKey {
 			state, _ := current[runtimeFinalizeStatusKey].(string)
 			switch state {
 			case runtimeFinalizeQueued, runtimeFinalizeRunning, runtimeFinalizeWaitingPreparation, runtimeFinalizeWaitingAssets, runtimeFinalizeRetryWait:
-				c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "finalization_queued", "finalization_status": state, "idempotent": true})
+				outcome = "accepted_replay"
+				c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "finalization_queued", "finalization_status": state, "prepare_id": req.PrepareID, "idempotent": true})
 				return
 			case runtimeFinalizeFailed:
 				respondFinalizeFailure(c, jobID, current)
@@ -285,6 +348,7 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 				var pending *pendingAssetAdmissionError
 				if errors.As(admissionErr, &pending) {
 					asyncFinalize = true
+					missingAssets = pending.Missing
 				} else if errors.Is(admissionErr, ErrFinalizeAdmissionTerminal) {
 					c.JSON(http.StatusConflict, gin.H{"ok": false, "error_code": FinalizeCommitRejectedCode, "error": "finalize_commit_rejected", "message": admissionErr.Error()})
 					return
@@ -301,6 +365,7 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 			}
 			request := map[string]interface{}{
 				"idempotency_key": req.IdempotencyKey,
+				"prepare_id":      req.PrepareID,
 				"runtime_assets":  req.RuntimeAssets,
 				"runtime_payload": req.RuntimePayload,
 			}
@@ -319,8 +384,8 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 				c.JSON(status, gin.H{"ok": false, "error": code, "message": err.Error()})
 				return
 			}
-			logFinalizeAccepted(jobID, req, current, false)
-			c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "finalization_queued", "finalization_status": runtimeFinalizeQueued, "idempotency_key": req.IdempotencyKey})
+			outcome = "accepted"
+			c.JSON(http.StatusAccepted, gin.H{"ok": true, "job_id": jobID, "phase": "FINALIZE", "dispatch_status": "finalization_queued", "finalization_status": runtimeFinalizeQueued, "idempotency_key": req.IdempotencyKey, "prepare_id": req.PrepareID})
 			return
 		}
 		patch, err := buildRuntimeFinalizePatch(c.Request.Context(), jobID, planJSON, req, current, nil)
@@ -347,12 +412,13 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 		if h.enqueuer != nil {
 			h.enqueuer.NotifyTaskUpdated(c.Request.Context(), jobID)
 		}
-		logFinalizeAccepted(jobID, req, current, false)
+		outcome = "applied"
 		c.JSON(http.StatusAccepted, gin.H{
 			"ok": true, "job_id": jobID, "phase": "FINALIZE",
 			"dispatch_status":   "prefetch_refresh_queued",
 			"future_asset_plan": "refresh",
 			"idempotency_key":   req.IdempotencyKey,
+			"prepare_id":        req.PrepareID,
 		})
 	}
 }
@@ -364,19 +430,6 @@ func respondFinalizeFailure(c *gin.Context, jobID string, current map[string]int
 		code = "RUNTIME_FINALIZE_FAILED"
 	}
 	c.JSON(http.StatusConflict, gin.H{"ok": false, "job_id": jobID, "error": "runtime_finalize_failed", "failure_code": code, "message": message, "finalization_status": runtimeFinalizeFailed, "idempotent": true})
-}
-
-func logFinalizeAccepted(jobID string, req FinalizeJobRequest, payload map[string]interface{}, idempotent bool) {
-	correlationID, _ := payload["correlation_id"].(string)
-	project := intakeProjectLabel(SubmitJobRequest{RuntimePayload: req.RuntimePayload}, payload)
-	pipelineLog(
-		"API_V1_JOBS_ACCEPTED phase=FINALIZE job_id=%s correlation_id=%s project=%q idem_hash=%s idempotent=%t",
-		jobID,
-		correlationID,
-		project,
-		logHashShort(req.IdempotencyKey),
-		idempotent,
-	)
 }
 
 func writeIntakeResponse(c *gin.Context, out intakeResponse) {

@@ -8,6 +8,7 @@ package taskgraph
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -150,6 +151,15 @@ func (l *LifecycleService) FailStaleRuntimeAssetPrepares(ctx context.Context, no
 		if !pending {
 			continue
 		}
+		// The PREPARE watchdog owns only jobs that have not accepted FINALIZE.
+		// A queued/running finalization may still have runtime assets pending
+		// while its durable work completes; its own coordinator and retry policy
+		// now own the deadline.
+		finalizeKey, _ := payload["runtime_finalize_idempotency_key"].(string)
+		finalizeState, _ := payload["runtime_finalize_status"].(string)
+		if strings.TrimSpace(finalizeKey) != "" || finalizeState != "" || payload["runtime_finalize_request"] != nil {
+			continue
+		}
 		lastActivity := task.CreatedAt
 		if task.UpdatedAt.After(lastActivity) {
 			lastActivity = task.UpdatedAt
@@ -163,7 +173,15 @@ func (l *LifecycleService) FailStaleRuntimeAssetPrepares(ctx context.Context, no
 				lastActivity = observed
 			}
 		}
-		if lastActivity.After(cutoff) {
+		deadline := lastActivity.Add(DefaultRuntimeAssetsPrepareTTL)
+		if rawReceipt, ok := payload["runtime_prepare_receipt"].(map[string]interface{}); ok {
+			if expiresAt, ok := rawReceipt["expires_at"].(string); ok {
+				if receiptDeadline, parseErr := time.Parse(time.RFC3339Nano, expiresAt); parseErr == nil && receiptDeadline.After(deadline) {
+					deadline = receiptDeadline
+				}
+			}
+		}
+		if !now.After(deadline) || lastActivity.After(cutoff) {
 			continue
 		}
 		changed, err := failer.FailStaleRuntimePrepare(ctx, task.ID, "runtime assets were not finalized before the prepare TTL expired")
