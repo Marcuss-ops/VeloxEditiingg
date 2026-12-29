@@ -61,6 +61,7 @@ func TestDeliverClaimedTaskQueuesOfferBeforePrefetchRefresh(t *testing.T) {
 		},
 	}
 	attempt := &taskattempts.TaskAttempt{ID: "attempt-order", TaskID: "task-order", JobID: "job-order", AttemptNumber: 1}
+	sess.claimMu.Lock()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -81,10 +82,22 @@ func TestDeliverClaimedTaskQueuesOfferBeforePrefetchRefresh(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("prefetch refresh was not started after the offer")
 	}
-	close(repo.release)
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		t.Fatal("deliverClaimedTask did not finish after the refresh was released")
+		t.Fatal("deliverClaimedTask waited for the prefetch refresh")
 	}
+	sess.claimMu.Unlock()
+	claimAcquired := make(chan struct{})
+	go func() {
+		sess.claimMu.Lock()
+		close(claimAcquired)
+		sess.claimMu.Unlock()
+	}()
+	select {
+	case <-claimAcquired:
+	case <-time.After(time.Second):
+		t.Fatal("TaskAccepted could not acquire claimMu while prefetch was blocked")
+	}
+	close(repo.release)
 }

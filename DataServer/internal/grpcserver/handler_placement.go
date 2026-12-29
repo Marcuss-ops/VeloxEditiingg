@@ -189,7 +189,11 @@ func (h *Handler) deliverClaimedTask(ctx context.Context, workerID string, sess 
 	if sink, ok := h.prefetchTelemetry.(velmetrics.TaskOfferDispatchSink); ok && sink != nil {
 		sink.RecordTaskOfferDispatch(workerID, time.Since(startedAt))
 	}
-	h.refreshFutureAssetPlan(ctx, workerID, tws.JobID)
+	// sendPushTaskOffer holds sess.claimMu across this call. The offer is
+	// already queued and pendingTaskOffer is durable in memory, so a prefetch
+	// query must not retain the claim lock: TaskAccepted needs it immediately
+	// and the stream loop must remain free to process heartbeats.
+	go h.refreshFutureAssetPlan(ctx, workerID, tws.JobID)
 }
 
 // resolveAutoPlacementPin clears a Master-derived placement pin for this
