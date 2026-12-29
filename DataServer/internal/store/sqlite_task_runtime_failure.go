@@ -91,15 +91,18 @@ func (r *SQLiteTaskRepository) failRuntimeFinalization(ctx context.Context, task
 	}
 	defer func() { _ = tx.Rollback() }()
 	// The first write obtains SQLite's write reservation before any reads.
-	res, err := tx.ExecContext(ctx, `UPDATE tasks SET revision=revision WHERE task_id=?
+	lockQuery := `UPDATE tasks SET revision=revision WHERE task_id=?
 		AND status IN ('PENDING','READY','CANCELLED') AND COALESCE(worker_id,'')=''
 		AND EXISTS (SELECT 1 FROM jobs WHERE jobs.job_id=tasks.job_id
-		  AND UPPER(jobs.status) NOT IN ('SUCCEEDED','FAILED','CANCELLED','CANCELED'))
-		AND EXISTS (SELECT 1 FROM task_specs s WHERE s.task_id=tasks.task_id
+		  AND UPPER(jobs.status) NOT IN ('SUCCEEDED','FAILED','CANCELLED','CANCELED'))`
+	if code == "RUNTIME_ASSET_PREFETCH_TIMEOUT" {
+		lockQuery += ` AND EXISTS (SELECT 1 FROM task_specs s WHERE s.task_id=tasks.task_id
 		  AND COALESCE(json_extract(s.payload_json,'$.runtime_assets_pending'),0)=1
 		  AND COALESCE(json_extract(s.payload_json,'$.runtime_finalize_idempotency_key'),'')=''
 		  AND json_type(s.payload_json,'$.runtime_finalize_request') IS NULL
-		  AND COALESCE(json_extract(s.payload_json,'$.runtime_finalize_status'),'')='')`, taskID)
+		  AND COALESCE(json_extract(s.payload_json,'$.runtime_finalize_status'),'')='')`
+	}
+	res, err := tx.ExecContext(ctx, lockQuery, taskID)
 	if err != nil {
 		return false, fmt.Errorf("runtime finalization failure lock: %w", err)
 	}
