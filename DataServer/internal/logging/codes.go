@@ -215,6 +215,7 @@ const (
 // gRPC server (replaces log.Printf in internal/grpcserver)
 const (
 	CodeGRPCWorkerConnected        = "GRPC_WORKER_CONNECTED"
+	CodeGRPCHelloAckSent           = "GRPC_HELLO_ACK_SENT"
 	CodeGRPCWorkerDisconnected     = "GRPC_WORKER_DISCONNECTED"
 	CodeGRPCWorkerReconnecting     = "GRPC_WORKER_RECONNECTING"
 	CodeGRPCStreamAuthenticated    = "GRPC_STREAM_AUTHENTICATED"
@@ -469,6 +470,7 @@ var codeDescriptions = map[string]string{
 
 	// gRPC server.
 	CodeGRPCWorkerConnected:        "Worker connected",
+	CodeGRPCHelloAckSent:           "Worker HelloAck sent",
 	CodeGRPCWorkerDisconnected:     "Worker disconnected",
 	CodeGRPCWorkerReconnecting:     "Worker reconnecting",
 	CodeGRPCStreamAuthenticated:    "Worker authenticated via mTLS",

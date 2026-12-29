@@ -229,7 +229,6 @@ func (h *Handler) Stream(stream grpc.BidiStreamingServer[pb.WorkerToMasterEnvelo
 	// legacy HTTP registration path did this via extra["capabilities"];
 	// without the same bridge here, v3-only workers read task_slots=0
 	// in the API even though they advertise max_parallel_jobs=1.
-	h.registerHelloCapabilitiesInRegistry(context.Background(), workerID, hello.GetWorkerName(), h.extractPeerIP(stream), env.ProtocolVersion, caps, hello)
 	sess.draining.Store(false)
 	sess.lastHeartbeatUnix.Store(time.Now().UTC().Unix())
 
@@ -246,7 +245,13 @@ func (h *Handler) Stream(stream grpc.BidiStreamingServer[pb.WorkerToMasterEnvelo
 		ProtocolVersion: controltransport.ProtocolVersionCurrent,
 		Msg:             &pb.MasterToWorkerEnvelope_HelloAck{HelloAck: &pb.HelloAck{}},
 	}
-	if !safeSend(sendCh, &outboundMessage{Envelope: ack}) {
+	if !safeSend(sendCh, &outboundMessage{
+		Envelope: ack,
+		OnSent: func() {
+			logGRPCf(sess.ctx, logging.LevelInfo, logging.CodeGRPCHelloAckSent,
+				"[GRPC] HelloAck sent to worker %s (session %s)", workerID, sessionID)
+		},
+	}) {
 		return fmt.Errorf("stream: sendCh full for hello_ack")
 	}
 
@@ -262,6 +267,11 @@ func (h *Handler) Stream(stream grpc.BidiStreamingServer[pb.WorkerToMasterEnvelo
 	// Issue 5 fix: start the dedicated session writer goroutine.
 	// All stream.Send() calls go through sendCh → sessionWriter from this point on.
 	go h.sessionWriter(sess)
+
+	// This read-model bridge can perform a SQLite upsert. Keep it out of the
+	// Hello/HelloAck path so a slow registry write cannot strand the worker
+	// before it receives the first server message.
+	go h.registerHelloCapabilitiesInRegistry(context.Background(), workerID, hello.GetWorkerName(), h.extractPeerIP(stream), env.ProtocolVersion, caps, hello)
 
 	defer func() {
 		// Issue 6 fix: cancel session context first to stop notifier goroutines
