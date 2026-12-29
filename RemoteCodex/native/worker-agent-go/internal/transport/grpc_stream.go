@@ -41,6 +41,7 @@ const (
 )
 
 const defaultConnectTimeout = 15 * time.Second
+const defaultSendTimeout = 15 * time.Second
 
 // GRPCStreamTransport implements ControlTransport via a gRPC bidirectional stream.
 // The worker opens a single gRPC connection, authenticates with Hello/HelloAck
@@ -51,6 +52,10 @@ type GRPCStreamTransport struct {
 	// connectTimeout bounds only the Hello/HelloAck handshake. The established
 	// stream continues to use the caller's session context.
 	connectTimeout time.Duration
+	// sendTimeout bounds each control-plane write. A gRPC stream Send can block
+	// under flow control; without this deadline one blocked TaskAccepted can
+	// also starve heartbeats and leave the worker looking connected forever.
+	sendTimeout time.Duration
 
 	// mTLS configuration (Phase 7). If nil, insecure transport is used.
 	tlsConfig *tls.Config
@@ -77,6 +82,7 @@ func NewGRPCStreamTransport(grpcURL, workerID string) *GRPCStreamTransport {
 		grpcURL:        grpcURL,
 		workerID:       workerID,
 		connectTimeout: defaultConnectTimeout,
+		sendTimeout:    defaultSendTimeout,
 		state:          stateDisconnected,
 		closeCh:        make(chan struct{}),
 		recvDone:       make(chan struct{}),
@@ -290,6 +296,14 @@ func (t *GRPCStreamTransport) recvLoop() {
 // The ControlMessage.TypedPayload contains a typed proto message (e.g. *pb.TaskAccepted)
 // that messageToEnvelope wraps in a WorkerToMasterEnvelope.
 func (t *GRPCStreamTransport) Send(ctx context.Context, msg controltransport.ControlMessage) error {
+	sendTimeout := t.sendTimeout
+	if sendTimeout <= 0 {
+		sendTimeout = defaultSendTimeout
+	}
+	sendCtx, cancelSend := context.WithTimeout(ctx, sendTimeout)
+	defer cancelSend()
+	ctx = sendCtx
+
 	waitStarted := time.Now()
 	select {
 	case <-ctx.Done():
