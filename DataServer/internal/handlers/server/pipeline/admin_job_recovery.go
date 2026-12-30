@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -70,6 +71,21 @@ func (h *Handlers) AdminJobRecovery() gin.HandlerFunc {
 		if errs := ValidateRuntimeAssetSourceURLs(runtimeAssets, h.cfg); len(errs) > 0 {
 			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
 			return
+		}
+		var plan contract.CompiledRenderPlanV2
+		if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
+			return
+		}
+		if reference, bound := runtimeFinalAudioSourceReference(plan.FinalAudio, runtimeAssets); bound {
+			if h.assetService == nil {
+				c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
+				return
+			}
+			if _, err := h.assetService.RegisterRuntimeFinalAudioForJob(c.Request.Context(), jobID, reference, plan.FinalAudio); err != nil {
+				c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
+				return
+			}
 		}
 		if err := validateFinalizedPlanAdmission(c.Request.Context(), h.assetAdmissionChecker, h.assetService, planJSON, runtimeAssets); err != nil {
 			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
