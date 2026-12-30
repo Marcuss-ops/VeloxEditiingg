@@ -69,6 +69,18 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 			t.Fatalf("insert verified worker cache row %d: %v", i, err)
 		}
 	}
+	oldManifest := strings.Repeat("c", 64)
+	for _, asset := range plan.Assets {
+		if asset.AssetID == plan.FinalAudio.AssetID {
+			continue
+		}
+		if _, err := db.DB().ExecContext(ctx, `INSERT INTO job_required_assets(job_id,asset_id,sha256,size_bytes,kind,paths_json,manifest_sha256,created_at) VALUES(?,?,?,?,?,'[]',?,?)`, "job-admin-recovery", asset.AssetID, strings.ToLower(asset.SHA256), asset.SizeBytes, asset.Kind, oldManifest, now); err != nil {
+			t.Fatalf("insert original required asset %s: %v", asset.AssetID, err)
+		}
+	}
+	if _, err := db.DB().ExecContext(ctx, `INSERT INTO job_required_assets(job_id,asset_id,sha256,size_bytes,kind,paths_json,manifest_sha256,created_at) VALUES(?,?,?,?,?,'[]',?,?)`, "job-admin-recovery", plan.FinalAudio.AssetID, strings.ToLower(plan.FinalAudio.SHA256), plan.FinalAudio.SizeBytes, "final_audio", oldManifest, now); err != nil {
+		t.Fatalf("insert original final audio manifest: %v", err)
+	}
 
 	request := AdminAssemblyRecoveryRequest{
 		JobID: "job-admin-recovery", RequestID: "request-admin-recovery", ExpectedRevision: 7,
@@ -81,6 +93,11 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 	request.IssuePlanReceipt = func(plan *contract.CompiledRenderPlanV2) (*contract.CertifiedPlanReceiptV1, error) {
 		receipt, receiptErr := contract.NewCertifiedPlanReceiptV1(plan, "1.0.0", "test-master-key", time.Now().UTC().Add(5*time.Minute), signingKey)
 		return &receipt, receiptErr
+	}
+	preparedPlan := false
+	request.PreparePlan = func(plan *contract.CompiledRenderPlanV2) error {
+		preparedPlan = true
+		return nil
 	}
 	result, err := db.ReconcileFailedAssemblyJob(ctx, request)
 	if err != nil {
@@ -100,6 +117,9 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 	if jobStatus != "PENDING" || taskStatus != "READY" || taskRevision != 5 {
 		t.Fatalf("recovery states job=%s task=%s revision=%d", jobStatus, taskStatus, taskRevision)
 	}
+	if !preparedPlan {
+		t.Fatal("recovery did not prepare the finalized plan before signing")
+	}
 	var recoveredPayload string
 	if err := db.DB().QueryRowContext(ctx, `SELECT payload_json FROM task_specs WHERE task_id=?`, result.TaskID).Scan(&recoveredPayload); err != nil {
 		t.Fatal(err)
@@ -108,9 +128,16 @@ func TestReconcileFailedAssemblyJobIsAtomicAndIdempotent(t *testing.T) {
 	if err := json.Unmarshal([]byte(recoveredPayload), &recoveredSpec); err != nil || recoveredSpec["runtime_assets_pending"] != false || recoveredSpec[contract.PayloadKeyCertifiedPlanReceipt] == nil {
 		t.Fatalf("runtime asset wait state was not cleared: payload=%s err=%v", recoveredPayload, err)
 	}
+	if recoveredSpec[contract.PayloadKeyCompiledRenderPlanJSON] != planJSON || recoveredSpec[contract.PayloadKeyCompiledRenderPlanSHA] != contract.HashCompiledPlanV2([]byte(planJSON)) {
+		t.Fatalf("recovered spec does not persist the finalized compiled plan: payload=%s", recoveredPayload)
+	}
 	var requiredCount int
 	if err := db.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM job_required_assets WHERE job_id=?`, request.JobID).Scan(&requiredCount); err != nil || requiredCount != 2 {
 		t.Fatalf("durable required asset manifest count=%d err=%v", requiredCount, err)
+	}
+	var manifestCount int
+	if err := db.DB().QueryRowContext(ctx, `SELECT COUNT(DISTINCT manifest_sha256) FROM job_required_assets WHERE job_id=? AND manifest_sha256=?`, request.JobID, result.PlanSHA256).Scan(&manifestCount); err != nil || manifestCount != 1 {
+		t.Fatalf("recovery did not atomically update the asset manifest: count=%d err=%v", manifestCount, err)
 	}
 	var refCount int
 	if err := db.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM job_asset_refs WHERE job_id=?`, request.JobID).Scan(&refCount); err != nil || refCount != 2 {

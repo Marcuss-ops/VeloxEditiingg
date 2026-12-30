@@ -33,6 +33,7 @@ type AdminAssemblyRecoveryRequest struct {
 	ExpectedRevision int
 	ActorID          string
 	Reason           string
+	PreparePlan      func(*contract.CompiledRenderPlanV2) error
 	IssuePlanReceipt func(*contract.CompiledRenderPlanV2) (*contract.CertifiedPlanReceiptV1, error)
 }
 
@@ -158,6 +159,14 @@ func reconcileFailedAssemblyJobTx(ctx context.Context, conn *sql.Conn, request A
 	if err != nil || plan == nil || contract.ValidateCompiledRenderPlanV2(plan) != nil {
 		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
 	}
+	if request.PreparePlan != nil {
+		if err := request.PreparePlan(plan); err != nil {
+			return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: prepare finalized plan: %w", err)
+		}
+	}
+	if contract.ValidateCompiledRenderPlanV2(plan) != nil {
+		return AdminAssemblyRecoveryResult{}, ErrAdminAssemblyRecoveryNotEligible
+	}
 	encodedPlan, err := plan.CanonicalJSON()
 	if err != nil {
 		return AdminAssemblyRecoveryResult{}, fmt.Errorf("admin assembly recovery: encode validated plan: %w", err)
@@ -218,6 +227,8 @@ func reconcileFailedAssemblyJobTx(ctx context.Context, conn *sql.Conn, request A
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	payload["runtime_assets_pending"] = false
+	payload[contract.PayloadKeyCompiledRenderPlanJSON] = string(encodedPlan)
+	payload[contract.PayloadKeyCompiledRenderPlanSHA] = contract.HashCompiledPlanV2(encodedPlan)
 	payload[contract.PayloadKeyCertifiedPlanReceipt] = receipt
 	delete(payload, "runtime_finalize_status")
 	delete(payload, "runtime_finalize_error")
@@ -350,6 +361,7 @@ func verifyRecoveryRequiredAssetManifest(ctx context.Context, conn *sql.Conn, jo
 		return 0, wrapDBInfrastructure("admin assembly recovery manifest lookup", err)
 	}
 	seen := make(map[string]struct{}, len(expected))
+	var priorManifest string
 	for rows.Next() {
 		var id, sha, kind, storedManifest string
 		var size int64
@@ -358,7 +370,13 @@ func verifyRecoveryRequiredAssetManifest(ctx context.Context, conn *sql.Conn, jo
 			return 0, wrapDBInfrastructure("admin assembly recovery manifest scan", err)
 		}
 		want, ok := expected[id]
-		if !ok || !strings.EqualFold(sha, want.sha256) || size != want.size || !strings.EqualFold(kind, want.kind) || !strings.EqualFold(storedManifest, manifestSHA) {
+		if !ok || !strings.EqualFold(sha, want.sha256) || size != want.size || !strings.EqualFold(kind, want.kind) {
+			_ = rows.Close()
+			return 0, ErrAdminAssemblyRecoveryNotEligible
+		}
+		if priorManifest == "" {
+			priorManifest = storedManifest
+		} else if !strings.EqualFold(priorManifest, storedManifest) {
 			_ = rows.Close()
 			return 0, ErrAdminAssemblyRecoveryNotEligible
 		}
@@ -373,6 +391,18 @@ func verifyRecoveryRequiredAssetManifest(ctx context.Context, conn *sql.Conn, jo
 	}
 	if len(seen) != len(expected) {
 		return 0, ErrAdminAssemblyRecoveryNotEligible
+	}
+	if !strings.EqualFold(priorManifest, manifestSHA) {
+		updated, err := conn.ExecContext(ctx, `UPDATE job_required_assets SET manifest_sha256=? WHERE job_id=? AND manifest_sha256=?`, manifestSHA, jobID, priorManifest)
+		if err != nil {
+			return 0, wrapDBInfrastructure("admin assembly recovery manifest revision", err)
+		}
+		if changed, err := updated.RowsAffected(); err != nil || changed != int64(len(expected)) {
+			if err != nil {
+				return 0, wrapDBInfrastructure("admin assembly recovery manifest revision rows", err)
+			}
+			return 0, ErrAdminAssemblyRecoveryNotEligible
+		}
 	}
 	for _, asset := range plan.Assets {
 		if !strings.EqualFold(strings.TrimSpace(asset.Kind), "video") {

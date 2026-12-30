@@ -92,6 +92,16 @@ func (h *Handlers) AdminJobRecovery() gin.HandlerFunc {
 			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
 			return
 		}
+		if h.assetService == nil {
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
+			return
+		}
+		finalizedPlanJSON, err := h.assetService.EnrichPlanWithSourceCertificates(c.Request.Context(), planJSON, runtimeAssets)
+		if err != nil {
+			log.Printf("[ADMIN_JOB_RECOVERY] job_id=%s source certificate enrichment failed: %q", jobID, err.Error())
+			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_recovery_assets_not_verified", "job_id": jobID})
+			return
+		}
 		var body adminJobRecoveryRequest
 		if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.RequestID) == "" || strings.TrimSpace(body.Reason) == "" || body.ExpectedRevision == nil || *body.ExpectedRevision < 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "request_id_reason_and_expected_revision_required"})
@@ -100,6 +110,9 @@ func (h *Handlers) AdminJobRecovery() gin.HandlerFunc {
 		result, err := h.store.ReconcileFailedAssemblyJob(c.Request.Context(), store.AdminAssemblyRecoveryRequest{
 			JobID: jobID, RequestID: body.RequestID, ExpectedRevision: *body.ExpectedRevision,
 			ActorID: "admin", Reason: body.Reason,
+			PreparePlan: func(plan *contract.CompiledRenderPlanV2) error {
+				return json.Unmarshal([]byte(finalizedPlanJSON), plan)
+			},
 			IssuePlanReceipt: func(plan *contract.CompiledRenderPlanV2) (*contract.CertifiedPlanReceiptV1, error) {
 				now := time.Now().UTC()
 				receipt, receiptErr := h.issuePlanReceipt(plan, now.Add(5*time.Minute))
