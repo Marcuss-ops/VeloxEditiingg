@@ -3,6 +3,7 @@ package pipeline
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -112,6 +113,7 @@ func (h *Handlers) AdminJobRecovery() gin.HandlerFunc {
 			},
 		})
 		if err != nil {
+			log.Printf("[ADMIN_JOB_RECOVERY] job_id=%s request_id=%s failed: %q", jobID, strings.TrimSpace(body.RequestID), err.Error())
 			switch {
 			case errors.Is(err, store.ErrAdminAssemblyRecoveryNotEligible):
 				c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "job_not_eligible_for_assembly_recovery", "job_id": jobID})
