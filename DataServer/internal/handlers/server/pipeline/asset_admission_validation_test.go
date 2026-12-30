@@ -96,6 +96,35 @@ func TestFinalAudioRuntimeBindingRequiresExactContentIdentityAndLocator(t *testi
 	}
 }
 
+func TestRuntimeFinalAudioSourceReferenceRequiresExactJobOutputIdentity(t *testing.T) {
+	sha := strings.Repeat("d", 64)
+	audio := contract.FinalAudioV2{AssetID: sha, SHA256: sha, SizeBytes: 45310103}
+	binding := map[string]interface{}{
+		"asset_id": sha, "sha256": sha, "size_bytes": int64(audio.SizeBytes),
+		"role": "final_audio", "source_uri": "https://objects.example/audio.m4a?sig=opaque",
+	}
+	if got, ok := runtimeFinalAudioSourceReference(audio, []map[string]interface{}{binding}); !ok || got != binding["source_uri"] {
+		t.Fatalf("runtimeFinalAudioSourceReference() = %q, %t; want exact bound source", got, ok)
+	}
+	for name, mutate := range map[string]func(map[string]interface{}){
+		"different hash": func(value map[string]interface{}) { value["sha256"] = strings.Repeat("e", 64) },
+		"different size": func(value map[string]interface{}) { value["size_bytes"] = int64(audio.SizeBytes + 1) },
+		"wrong role":     func(value map[string]interface{}) { value["role"] = "video" },
+		"no locator":     func(value map[string]interface{}) { delete(value, "source_uri") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := make(map[string]interface{}, len(binding))
+			for key, value := range binding {
+				candidate[key] = value
+			}
+			mutate(candidate)
+			if got, ok := runtimeFinalAudioSourceReference(audio, []map[string]interface{}{candidate}); ok || got != "" {
+				t.Fatalf("unmatched runtime output produced source %q (%t)", got, ok)
+			}
+		})
+	}
+}
+
 type unregisteredAudioAdmission struct{}
 
 func (unregisteredAudioAdmission) AdmissionPreflight(_ context.Context, requirements []voiceoverassets.AssetAdmissionRequirement) (*voiceoverassets.AssetAdmissionReport, error) {

@@ -246,6 +246,36 @@ type videoSourceCertificateReader interface {
 	GetVideoSourceCertificate(context.Context, string) (*contract.VideoSourceCertificateV1, bool, error)
 }
 
+type runtimeFinalAudioRegistrar interface {
+	RegisterRuntimeFinalAudioForJob(context.Context, string, string, contract.FinalAudioV2) (*voiceoverassets.Asset, error)
+}
+
+func runtimeFinalAudioSourceReference(audio contract.FinalAudioV2, bindings []map[string]interface{}) (string, bool) {
+	assetID := strings.TrimSpace(audio.AssetID)
+	sha := strings.ToLower(strings.TrimSpace(audio.SHA256))
+	if assetID == "" || len(sha) != 64 || audio.SizeBytes <= 0 {
+		return "", false
+	}
+	for _, binding := range bindings {
+		if binding == nil || !strings.EqualFold(strings.TrimSpace(runtimeBindingString(binding, "role")), "final_audio") {
+			continue
+		}
+		id := strings.TrimSpace(runtimeBindingString(binding, "asset_id"))
+		if id == "" {
+			id = strings.TrimSpace(runtimeBindingString(binding, "asset_key"))
+		}
+		if id != assetID || !strings.EqualFold(strings.TrimSpace(runtimeBindingString(binding, "sha256")), sha) || runtimeBindingInt64(binding, "size_bytes") != audio.SizeBytes {
+			continue
+		}
+		for _, key := range []string{"source_uri", "url"} {
+			if reference := strings.TrimSpace(runtimeBindingString(binding, key)); reference != "" {
+				return reference, true
+			}
+		}
+	}
+	return "", false
+}
+
 // ErrFinalizeAdmissionTerminal marks a finalize admission rejection that can
 // never resolve by waiting (bad identity, rejected asset, bounds violation).
 // The runtime finalizer maps it to the typed FINALIZE_ADMISSION_REJECTED code.

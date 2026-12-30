@@ -62,7 +62,7 @@ func (p *RuntimeFinalizationProcessor) finalizeWithWorkerCertifications(ctx cont
 		if err != nil {
 			return p.fail(ctx, candidate, err)
 		}
-		if err := p.validateFinalizedAdmission(ctx, patch, current); err != nil {
+		if err := p.validateFinalizedAdmission(ctx, candidate.JobID, patch, current); err != nil {
 			var pending *pendingAssetAdmissionError
 			if errors.As(err, &pending) {
 				return p.waitForAssets(ctx, candidate, pending)
@@ -155,7 +155,7 @@ func (p *RuntimeFinalizationProcessor) runFinalizePlan(ctx context.Context, in *
 	if err != nil {
 		return p.fail(ctx, candidate, err)
 	}
-	if err := p.validateFinalizedAdmission(ctx, patch, current); err != nil {
+	if err := p.validateFinalizedAdmission(ctx, candidate.JobID, patch, current); err != nil {
 		var pending *pendingAssetAdmissionError
 		if errors.As(err, &pending) {
 			return p.waitForAssets(ctx, candidate, pending)

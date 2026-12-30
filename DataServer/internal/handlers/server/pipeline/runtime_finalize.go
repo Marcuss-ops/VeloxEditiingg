@@ -285,7 +285,7 @@ func (p *RuntimeFinalizationProcessor) issueFinalPlanReceipt(patch map[string]in
 	return nil
 }
 
-func (p *RuntimeFinalizationProcessor) validateFinalizedAdmission(ctx context.Context, patch, current map[string]interface{}) error {
+func (p *RuntimeFinalizationProcessor) validateFinalizedAdmission(ctx context.Context, jobID string, patch, current map[string]interface{}) error {
 	planJSON, _ := patch[contract.PayloadKeyCompiledRenderPlanJSON].(string)
 	if strings.TrimSpace(planJSON) == "" {
 		planJSON, _ = current[contract.PayloadKeyCompiledRenderPlanJSON].(string)
@@ -299,6 +299,19 @@ func (p *RuntimeFinalizationProcessor) validateFinalizedAdmission(ctx context.Co
 	merged, err := appendRuntimeAssetBindings(bindings, current["runtime_assets"])
 	if err != nil {
 		return fmt.Errorf("runtime finalizer: merge runtime asset bindings: %w", err)
+	}
+	if registrar, ok := p.assets.(runtimeFinalAudioRegistrar); ok {
+		var plan contract.CompiledRenderPlanV2
+		if strings.TrimSpace(planJSON) != "" {
+			if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
+				return fmt.Errorf("runtime finalizer: decode plan for final audio registration: %w", err)
+			}
+		}
+		if reference, bound := runtimeFinalAudioSourceReference(plan.FinalAudio, merged); bound {
+			if _, err := registrar.RegisterRuntimeFinalAudioForJob(ctx, jobID, reference, plan.FinalAudio); err != nil {
+				return fmt.Errorf("runtime finalizer: register worker-produced final audio: %w", err)
+			}
+		}
 	}
 	return validateFinalizedPlanAdmission(ctx, checker, certReader, planJSON, merged)
 }
