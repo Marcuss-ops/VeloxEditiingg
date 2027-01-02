@@ -24,6 +24,7 @@ func TestMergeTaskSpecPayloadWaitsForConcurrentSQLiteWriter(t *testing.T) {
 			job_id TEXT NOT NULL,
 			executor_id TEXT NOT NULL,
 			status TEXT NOT NULL,
+			revision INTEGER NOT NULL DEFAULT 0,
 			updated_at TEXT NOT NULL
 		);
 		CREATE TABLE task_specs (
@@ -32,7 +33,7 @@ func TestMergeTaskSpecPayloadWaitsForConcurrentSQLiteWriter(t *testing.T) {
 			spec_hash TEXT NOT NULL,
 			payload_json TEXT NOT NULL
 		);
-		INSERT INTO tasks VALUES ('task-1','job-1','scene.composite.v1','READY','2026-09-27T00:00:00Z');
+		INSERT INTO tasks VALUES ('task-1','job-1','scene.composite.v1','READY',7,'2026-09-27T00:00:00Z');
 		INSERT INTO task_specs VALUES ('task-1',1,'old-hash','{"scenes_json":"[]"}');
 	`); err != nil {
 		t.Fatal(err)
@@ -95,9 +96,9 @@ func TestFinalizeTaskSpecUpdatesExecutorAndPayloadAtomically(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	_, err = db.Exec(`
-		CREATE TABLE tasks (task_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, executor_id TEXT NOT NULL, status TEXT NOT NULL, updated_at TEXT NOT NULL);
+		CREATE TABLE tasks (task_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, executor_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
 		CREATE TABLE task_specs (task_id TEXT PRIMARY KEY, spec_version INTEGER NOT NULL, spec_hash TEXT NOT NULL, executor_id TEXT NOT NULL, payload_json TEXT NOT NULL);
-		INSERT INTO tasks VALUES ('task-1','job-1','video.assemble.slice.v1','READY','2026-09-27T00:00:00Z');
+		INSERT INTO tasks VALUES ('task-1','job-1','video.assemble.slice.v1','READY',0,'2026-09-27T00:00:00Z');
 		INSERT INTO task_specs VALUES ('task-1',1,'old-hash','video.assemble.slice.v1','{"runtime_assets_pending":true}');`)
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +117,54 @@ func TestFinalizeTaskSpecUpdatesExecutorAndPayloadAtomically(t *testing.T) {
 	}
 }
 
+func TestMergeTaskSpecPhaseBoundariesAreAtomicAndIdempotent(t *testing.T) {
+	db, err := sql.Open("sqlite3", "file:phase-boundary-test?mode=memory&cache=shared&_busy_timeout=5000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`
+		CREATE TABLE tasks(task_id TEXT PRIMARY KEY,job_id TEXT NOT NULL,executor_id TEXT NOT NULL,status TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL);
+		CREATE TABLE task_specs(task_id TEXT PRIMARY KEY,spec_version INTEGER NOT NULL,spec_hash TEXT NOT NULL,payload_json TEXT NOT NULL);
+		CREATE TABLE job_finalize_keys(idempotency_key TEXT PRIMARY KEY,job_id TEXT NOT NULL,task_id TEXT NOT NULL,plan_sha256 TEXT NOT NULL,created_at TEXT NOT NULL);
+		CREATE TABLE job_phase_timings(timing_id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL,task_id TEXT NOT NULL DEFAULT '',attempt_id TEXT NOT NULL DEFAULT '',worker_id TEXT NOT NULL DEFAULT '',run_id TEXT NOT NULL DEFAULT '',phase TEXT NOT NULL,duration_ms INTEGER NOT NULL,outcome TEXT NOT NULL DEFAULT 'ok',plan_sha256 TEXT NOT NULL DEFAULT '',recorded_at TEXT NOT NULL,event_key TEXT NOT NULL DEFAULT '',revision INTEGER NOT NULL DEFAULT 0,missing_assets INTEGER NOT NULL DEFAULT 0);
+		CREATE UNIQUE INDEX idx_job_phase_timings_event_key ON job_phase_timings(event_key) WHERE event_key<>'';
+		INSERT INTO tasks VALUES('task-1','job-1','video.assemble.slice.v1','READY',9,'2027-01-02T00:00:00Z');
+		INSERT INTO task_specs VALUES('task-1',1,'old','{}');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewSQLiteTaskRepository(&SQLiteStore{db: db})
+	boundaries := []JobPhaseBoundary{
+		{EventKey: "prepare:one", Phase: "prepare_committed", Outcome: "recorded", PlanSHA256: "abc", MissingAssets: 2},
+		{EventKey: "finalize:one", Phase: "finalize_committed", Outcome: "applied", PlanSHA256: "abc"},
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := repo.MergeTaskSpecPayloadWithPhaseBoundaries(context.Background(), "task-1", map[string]interface{}{"runtime_assets_pending": false}, boundaries); err != nil {
+			t.Fatalf("merge with boundaries (attempt %d): %v", i, err)
+		}
+	}
+	rows, err := db.Query(`SELECT phase,event_key,revision,missing_assets FROM job_phase_timings ORDER BY timing_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []JobPhaseTiming
+	for rows.Next() {
+		var timing JobPhaseTiming
+		if err := rows.Scan(&timing.Phase, &timing.EventKey, &timing.Revision, &timing.MissingAssets); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, timing)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Revision != 9 || got[0].MissingAssets != 2 || got[1].Phase != "finalize_committed" {
+		t.Fatalf("phase boundary rows = %#v; want two deduplicated markers with revision and missing asset count", got)
+	}
+}
+
 func TestClaimRuntimeFinalizationIsAtomicAndRefreshesSpecHash(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "task-spec-finalize-claim.db") + "?_busy_timeout=5000&_journal_mode=WAL"
 	db, err := sql.Open("sqlite3", dsn)
@@ -124,9 +173,9 @@ func TestClaimRuntimeFinalizationIsAtomicAndRefreshesSpecHash(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	_, err = db.Exec(`
-		CREATE TABLE tasks (task_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, executor_id TEXT NOT NULL, status TEXT NOT NULL, worker_id TEXT, updated_at TEXT NOT NULL);
+		CREATE TABLE tasks (task_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, executor_id TEXT NOT NULL, status TEXT NOT NULL, worker_id TEXT, revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
 		CREATE TABLE task_specs (task_id TEXT PRIMARY KEY, spec_version INTEGER NOT NULL, spec_hash TEXT NOT NULL, payload_json TEXT NOT NULL);
-		INSERT INTO tasks VALUES ('task-1','job-1','video.assemble.slice.v1','READY',NULL,'2026-09-27T00:00:00Z');
+		INSERT INTO tasks VALUES ('task-1','job-1','video.assemble.slice.v1','READY',NULL,0,'2026-09-27T00:00:00Z');
 		INSERT INTO task_specs VALUES ('task-1',1,'old-hash','{"runtime_finalize_status":"QUEUED","runtime_finalize_request":{"idempotency_key":"f-1"}}');`)
 	if err != nil {
 		t.Fatal(err)

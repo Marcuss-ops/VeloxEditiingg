@@ -62,7 +62,14 @@ func (r *SQLiteTaskRepository) GetTaskSpecPayload(ctx context.Context, taskID st
 // Only PENDING and READY tasks can be finalized. Once a worker has leased the
 // task, changing its immutable render input would make the attempt ambiguous.
 func (r *SQLiteTaskRepository) MergeTaskSpecPayload(ctx context.Context, taskID string, patch map[string]interface{}) (map[string]interface{}, error) {
-	return r.mergeTaskSpecPayload(ctx, taskID, "", patch)
+	return r.mergeTaskSpecPayload(ctx, taskID, "", patch, nil)
+}
+
+// MergeTaskSpecPayloadWithPhaseBoundaries commits durable phase markers in the
+// same SQLite transaction as the payload transition. Event keys make retries
+// idempotent while recorded_at remains the Master clock for interval analysis.
+func (r *SQLiteTaskRepository) MergeTaskSpecPayloadWithPhaseBoundaries(ctx context.Context, taskID string, patch map[string]interface{}, boundaries []JobPhaseBoundary) (map[string]interface{}, error) {
+	return r.mergeTaskSpecPayload(ctx, taskID, "", patch, boundaries)
 }
 
 // FinalizeTaskSpec atomically updates the renderer payload and the executor
@@ -73,10 +80,19 @@ func (r *SQLiteTaskRepository) FinalizeTaskSpec(ctx context.Context, taskID, exe
 	if executorID == "" {
 		return nil, fmt.Errorf("task spec store: finalized executor_id is required")
 	}
-	return r.mergeTaskSpecPayload(ctx, taskID, executorID, patch)
+	return r.mergeTaskSpecPayload(ctx, taskID, executorID, patch, nil)
 }
 
-func (r *SQLiteTaskRepository) mergeTaskSpecPayload(ctx context.Context, taskID, executorID string, patch map[string]interface{}) (map[string]interface{}, error) {
+// FinalizeTaskSpecWithPhaseBoundaries records FINALIZE/APMISSION boundaries
+// atomically with the finalized payload and executor selection.
+func (r *SQLiteTaskRepository) FinalizeTaskSpecWithPhaseBoundaries(ctx context.Context, taskID, executorID string, patch map[string]interface{}, boundaries []JobPhaseBoundary) (map[string]interface{}, error) {
+	if executorID == "" {
+		return nil, fmt.Errorf("task spec store: finalized executor_id is required")
+	}
+	return r.mergeTaskSpecPayload(ctx, taskID, executorID, patch, boundaries)
+}
+
+func (r *SQLiteTaskRepository) mergeTaskSpecPayload(ctx context.Context, taskID, executorID string, patch map[string]interface{}, boundaries []JobPhaseBoundary) (map[string]interface{}, error) {
 	if r == nil || r.store == nil || r.store.db == nil {
 		return nil, fmt.Errorf("task spec store: not initialized")
 	}
@@ -109,12 +125,13 @@ func (r *SQLiteTaskRepository) mergeTaskSpecPayload(ctx context.Context, taskID,
 	}()
 
 	var jobID, currentExecutorID, status, payloadJSON string
+	var revision int
 	var specVersion int
 	err = conn.QueryRowContext(ctx, `
-		SELECT t.job_id, t.executor_id, t.status,
+		SELECT t.job_id, t.executor_id, t.status, t.revision,
 		       s.spec_version, COALESCE(s.payload_json, '{}')
 		FROM tasks t JOIN task_specs s ON s.task_id = t.task_id
-		WHERE t.task_id = ?`, taskID).Scan(&jobID, &currentExecutorID, &status, &specVersion, &payloadJSON)
+		WHERE t.task_id = ?`, taskID).Scan(&jobID, &currentExecutorID, &status, &revision, &specVersion, &payloadJSON)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("task spec store: task %q not found", taskID)
@@ -211,6 +228,25 @@ func (r *SQLiteTaskRepository) mergeTaskSpecPayload(ctx context.Context, taskID,
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE tasks SET updated_at = ? WHERE task_id = ? AND status IN ('PENDING','READY')`, time.Now().UTC().Format(time.RFC3339), taskID); err != nil {
 		return nil, wrapDBInfrastructure("task spec merge touch task", err)
+	}
+	for _, boundary := range boundaries {
+		boundary.EventKey = strings.TrimSpace(boundary.EventKey)
+		boundary.Phase = strings.TrimSpace(boundary.Phase)
+		if boundary.EventKey == "" || boundary.Phase == "" {
+			return nil, fmt.Errorf("task spec store: phase boundary event key and phase are required")
+		}
+		outcome := strings.TrimSpace(boundary.Outcome)
+		if outcome == "" {
+			outcome = "ok"
+		}
+		if _, err := conn.ExecContext(ctx, `
+			INSERT OR IGNORE INTO job_phase_timings
+			(job_id,task_id,attempt_id,worker_id,run_id,phase,duration_ms,outcome,plan_sha256,recorded_at,event_key,revision,missing_assets)
+			VALUES(?,?, '', '', ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+			jobID, taskID, jobID, boundary.Phase, outcome, boundary.PlanSHA256,
+			time.Now().UTC().Format(time.RFC3339Nano), boundary.EventKey, revision, boundary.MissingAssets); err != nil {
+			return nil, wrapDBInfrastructure("task spec merge phase boundary", err)
+		}
 	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return nil, wrapDBInfrastructure("task spec merge commit", err)

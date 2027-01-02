@@ -13,6 +13,7 @@ import (
 	"time"
 
 	voiceoverassets "velox-server/internal/assets"
+	"velox-server/internal/store"
 	"velox-server/internal/taskattempts"
 	"velox-server/internal/taskgraph"
 	"velox-shared/contract"
@@ -353,7 +354,16 @@ func (p *RuntimeFinalizationProcessor) commitFinalization(ctx context.Context, c
 	if executorID == "" {
 		return p.fail(ctx, candidate, errors.New("finalized render plan has no valid video assembly executor"))
 	}
-	if _, err := p.finalizer.FinalizeTaskSpec(ctx, candidate.TaskID, executorID, patch); err != nil {
+	if finalizer, ok := p.finalizer.(jobPhaseBoundaryFinalizer); ok {
+		idempotencyKey, _ := patch["runtime_finalize_idempotency_key"].(string)
+		planSHA, _ := finalPayload[contract.PayloadKeyCompiledRenderPlanSHA].(string)
+		if _, err := finalizer.FinalizeTaskSpecWithPhaseBoundaries(ctx, candidate.TaskID, executorID, patch, []store.JobPhaseBoundary{
+			{EventKey: phaseBoundaryKey("finalize_committed", candidate.JobID, idempotencyKey), Phase: "finalize_committed", Outcome: "applied", PlanSHA256: planSHA},
+			{EventKey: phaseBoundaryKey("admission_ready", candidate.JobID, idempotencyKey), Phase: "admission_ready", Outcome: "ready", PlanSHA256: planSHA},
+		}); err != nil {
+			return fmt.Errorf("runtime finalizer: commit task %s: %w", candidate.TaskID, err)
+		}
+	} else if _, err := p.finalizer.FinalizeTaskSpec(ctx, candidate.TaskID, executorID, patch); err != nil {
 		return fmt.Errorf("runtime finalizer: commit task %s: %w", candidate.TaskID, err)
 	}
 	p.notifier.NotifyTaskUpdated(ctx, candidate.JobID)

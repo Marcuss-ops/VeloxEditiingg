@@ -350,6 +350,13 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 					asyncFinalize = true
 					missingAssets = pending.Missing
 				} else if errors.Is(admissionErr, ErrFinalizeAdmissionTerminal) {
+					if h.store != nil {
+						_ = h.store.RecordJobPhaseBoundary(c.Request.Context(), jobID, task.ID, store.JobPhaseBoundary{
+							EventKey: phaseBoundaryKey("finalize_rejected", jobID, req.IdempotencyKey),
+							Phase:    "finalize_rejected", Outcome: "asset_admission_rejected", PlanSHA256: contract.HashCompiledPlanV2([]byte(planJSON)),
+							MissingAssets: len(missingAssets),
+						})
+					}
 					c.JSON(http.StatusConflict, gin.H{"ok": false, "error_code": FinalizeCommitRejectedCode, "error": "finalize_commit_rejected", "message": admissionErr.Error()})
 					return
 				} else {
@@ -376,7 +383,11 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 				"runtime_finalize_idempotency_key": req.IdempotencyKey,
 				"runtime_assets_pending":           true,
 			}
-			if _, err := specStore.MergeTaskSpecPayload(c.Request.Context(), task.ID, patch); err != nil {
+			if _, err := mergeTaskSpecWithPhaseBoundaries(c.Request.Context(), specStore, task.ID, patch, store.JobPhaseBoundary{
+				EventKey: phaseBoundaryKey("finalize_accepted", jobID, req.IdempotencyKey),
+				Phase:    "finalize_accepted", Outcome: "accepted", PlanSHA256: contract.HashCompiledPlanV2([]byte(planJSON)),
+				MissingAssets: len(missingAssets),
+			}); err != nil {
 				status, code := http.StatusInternalServerError, "runtime_payload_update_failed"
 				if errors.Is(err, store.ErrFinalizeKeyReused) {
 					status, code = http.StatusConflict, "idempotency_key_reused"
@@ -397,7 +408,16 @@ func (h *Handlers) FinalizeJob() gin.HandlerFunc {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error_code": "PLAN_RECEIPT_SIGNING_UNAVAILABLE", "message": err.Error()})
 			return
 		}
-		if _, err := specStore.MergeTaskSpecPayload(c.Request.Context(), task.ID, patch); err != nil {
+		if _, err := mergeTaskSpecWithPhaseBoundaries(c.Request.Context(), specStore, task.ID, patch,
+			store.JobPhaseBoundary{
+				EventKey: phaseBoundaryKey("finalize_committed", jobID, req.IdempotencyKey),
+				Phase:    "finalize_committed", Outcome: "applied", PlanSHA256: contract.HashCompiledPlanV2([]byte(planJSON)),
+			},
+			store.JobPhaseBoundary{
+				EventKey: phaseBoundaryKey("admission_ready", jobID, req.IdempotencyKey),
+				Phase:    "admission_ready", Outcome: "ready", PlanSHA256: contract.HashCompiledPlanV2([]byte(planJSON)),
+			},
+		); err != nil {
 			status := http.StatusConflict
 			code := "runtime_payload_update_failed"
 			if errors.Is(err, store.ErrFinalizeKeyReused) {

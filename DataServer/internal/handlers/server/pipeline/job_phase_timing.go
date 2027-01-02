@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
 	"velox-server/internal/store"
@@ -12,6 +14,28 @@ import (
 // passes *metrics.Collector; nil is a noop.
 type JobPhaseTimingRecorder interface {
 	RecordJobPhase(phase, outcome string, duration time.Duration)
+}
+
+type jobPhaseBoundaryTaskSpecStore interface {
+	MergeTaskSpecPayloadWithPhaseBoundaries(context.Context, string, map[string]interface{}, []store.JobPhaseBoundary) (map[string]interface{}, error)
+}
+
+type jobPhaseBoundaryFinalizer interface {
+	FinalizeTaskSpecWithPhaseBoundaries(context.Context, string, string, map[string]interface{}, []store.JobPhaseBoundary) (map[string]interface{}, error)
+}
+
+func mergeTaskSpecWithPhaseBoundaries(ctx context.Context, specs interface {
+	MergeTaskSpecPayload(context.Context, string, map[string]interface{}) (map[string]interface{}, error)
+}, taskID string, patch map[string]interface{}, boundaries ...store.JobPhaseBoundary) (map[string]interface{}, error) {
+	if writer, ok := specs.(jobPhaseBoundaryTaskSpecStore); ok {
+		return writer.MergeTaskSpecPayloadWithPhaseBoundaries(ctx, taskID, patch, boundaries)
+	}
+	return specs.MergeTaskSpecPayload(ctx, taskID, patch)
+}
+
+func phaseBoundaryKey(kind, jobID, identity string) string {
+	digest := sha256.Sum256([]byte(jobID + "\x00" + identity))
+	return kind + ":" + hex.EncodeToString(digest[:])
 }
 
 type intakePhaseTiming struct {

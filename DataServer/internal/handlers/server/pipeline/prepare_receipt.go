@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"velox-server/internal/store"
 	"velox-server/internal/taskgraph"
 )
 
@@ -92,7 +93,13 @@ func (h *Handlers) persistRuntimePrepareReceipt(ctx context.Context, jobID strin
 		}
 		return *stored, nil
 	}
-	if _, err := specStore.MergeTaskSpecPayload(ctx, task.ID, map[string]interface{}{runtimePrepareReceiptKey: proposed}); err != nil {
+	if _, err := mergeTaskSpecWithPhaseBoundaries(ctx, specStore, task.ID,
+		map[string]interface{}{runtimePrepareReceiptKey: proposed},
+		store.JobPhaseBoundary{
+			EventKey: phaseBoundaryKey("prepare_committed", jobID, proposed.PrepareID),
+			Phase:    "prepare_committed", Outcome: "recorded", PlanSHA256: proposed.EnvelopeSHA256,
+		},
+	); err != nil {
 		return RuntimePrepareReceipt{}, fmt.Errorf("persist PREPARE receipt: %w", err)
 	}
 	return proposed, nil
