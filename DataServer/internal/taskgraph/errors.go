@@ -19,3 +19,7 @@ var ErrLeaseMismatch = errors.New("taskgraph: lease mismatch (worker or lease ID
 
 // ErrInvalidSpec is returned when a TaskSpec fails validation.
 var ErrInvalidSpec = errors.New("taskgraph: invalid task spec")
+
+// ErrLaneCapacityFull means a READY task was refused before a lease or
+// attempt was created because its durable workload lane has reached capacity.
+var ErrLaneCapacityFull = errors.New("taskgraph: workload lane capacity is full")

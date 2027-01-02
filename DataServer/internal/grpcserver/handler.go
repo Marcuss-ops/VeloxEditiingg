@@ -105,13 +105,15 @@ type Handler struct {
 	masterURL          string
 	costFactors        velmetrics.CostFactors
 
-	mu             sync.RWMutex
-	sessions       map[string]*workerSession // sessionID → active stream session
-	workerSessions map[string]string         // workerID → sessionID (for lookup)
-	preparedMu     sync.RWMutex
-	prepared       map[string]map[string]preparedAssetEvidence // reservation_id → asset key/id
-	prepGateMu     sync.Mutex
-	prepGate       *PreparationGate
+	mu                sync.RWMutex
+	sessions          map[string]*workerSession // sessionID → active stream session
+	workerSessions    map[string]string         // workerID → sessionID (for lookup)
+	preparedMu        sync.RWMutex
+	prepared          map[string]map[string]preparedAssetEvidence // reservation_id → asset key/id
+	prepGateMu        sync.Mutex
+	prepGate          *PreparationGate
+	placementCursorMu sync.Mutex
+	placementCursors  map[string]int
 }
 
 // NewHandler creates a new gRPC WorkerControl handler.
@@ -154,6 +156,10 @@ func NewHandler(
 		sessions:           make(map[string]*workerSession),
 		workerSessions:     make(map[string]string),
 		prepared:           make(map[string]map[string]preparedAssetEvidence),
+		placementCursors:   make(map[string]int),
+	}
+	if lanePolicy, ok := taskRepo.(interface{ SetMaxConcurrentLongform(int) }); ok {
+		lanePolicy.SetMaxConcurrentLongform(config.MaxConcurrentLongform)
 	}
 	// Wire the preparation gate if the repository supports future reservations.
 	if frs, ok := taskRepo.(taskgraph.FutureReservationStore); ok {

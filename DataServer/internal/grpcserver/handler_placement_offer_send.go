@@ -38,6 +38,11 @@ func (h *Handler) claimAndOfferCandidate(
 		CapabilityRevision:   snapshot.CapabilityRevision,
 	})
 	if err != nil {
+		if errors.Is(err, taskgraph.ErrLaneCapacityFull) {
+			logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPlacement,
+				"[PLACEMENT] lane_capacity skip task=%s worker=%s", candidate.TaskID, workerID)
+			return
+		}
 		if errors.Is(err, taskgraph.ErrTransitionConflict) {
 			// The task was claimed by a concurrent dispatcher between
 			// ListReadyCandidates and our Claim — harmless, retry on

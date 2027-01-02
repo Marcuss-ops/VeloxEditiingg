@@ -11,7 +11,21 @@ import (
 
 // SQLiteTaskRepository implements taskgraph.Repository against *SQLiteStore.
 type SQLiteTaskRepository struct {
-	store *SQLiteStore
+	store                 *SQLiteStore
+	maxConcurrentLongform int
+}
+
+// SetMaxConcurrentLongform configures the durable lane admission limit used
+// by every task claim path. Bootstrap calls this before starting gRPC or the
+// task lifecycle workers.
+func (r *SQLiteTaskRepository) SetMaxConcurrentLongform(limit int) {
+	if r == nil {
+		return
+	}
+	if limit < 0 {
+		limit = 0
+	}
+	r.maxConcurrentLongform = limit
 }
 
 func maxAttemptOrdinal(a, b int) int {

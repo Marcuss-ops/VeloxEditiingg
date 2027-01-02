@@ -108,6 +108,7 @@ CREATE TABLE task_specs (
 );CREATE TABLE jobs (
 	job_id             TEXT PRIMARY KEY,
 	status              TEXT NOT NULL,
+	lane                TEXT NOT NULL DEFAULT 'default',
 	revision           INTEGER NOT NULL DEFAULT 0,
 	max_retries        INTEGER NOT NULL DEFAULT 0,
 	started_at         TEXT,

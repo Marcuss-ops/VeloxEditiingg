@@ -30,7 +30,9 @@ const (
 	pendingTaskOfferTimeout = 15 * time.Second
 	// A capacity_full rejection is authoritative for a short interval. This
 	// prevents the safety ticker from repeatedly offering the same worker.
-	capacityFullCooldown = 30 * time.Second
+	capacityFullCooldown  = 30 * time.Second
+	placementScanPageSize = 64
+	placementScanMaxPages = 8
 )
 
 // notifyTasksAvailable checks for READY tasks and sends TaskOffers (push mode, PR #4).
@@ -74,30 +76,6 @@ func (h *Handler) logLeaseRelease(jobID, taskID, workerID, leaseID, reason strin
 	}
 }
 
-// laneCapacityExceeded enforces the master-side longform lane cap at offer
-// time (LEAN-08). Only the longform lane is capped; default-lane jobs keep the
-// existing per-worker slot behaviour.
-func (h *Handler) laneCapacityExceeded(ctx context.Context, tws *taskgraph.TaskWithSpec) bool {
-	if h == nil || h.config == nil || h.config.MaxConcurrentLongform <= 0 || h.dbStore == nil || tws == nil {
-		return false
-	}
-	lane := "default"
-	if tws.SpecPayload != nil {
-		if v, ok := tws.SpecPayload["lane"].(string); ok && v != "" {
-			lane = v
-		}
-	}
-	if lane != "longform" {
-		return false
-	}
-	active, err := h.dbStore.CountActiveLaneTasks(ctx, "longform")
-	if err != nil {
-		return false
-	}
-	// The current task is already LEASED, so it is included in the count.
-	return active > h.config.MaxConcurrentLongform
-}
-
 func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 	sess := h.getSession(workerID)
 	if sess == nil {
@@ -139,12 +117,6 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 		snapshot.ActivePublisher = capacity.ActivePublisher
 	}
 
-	candidates, err := h.taskRepo.ListReadyCandidates(ctx, 64)
-	if err != nil {
-		logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] ListReadyCandidates failed worker=%s: %v", workerID, err)
-		return
-	}
-
 	// ── Fencing pre-claim ────────────────────────────────────────────
 	// After building the snapshot and selecting a candidate, verify
 	// the session hasn't been replaced by a reconnect. If it has,
@@ -165,19 +137,80 @@ func (h *Handler) sendPushTaskOffer(ctx context.Context, workerID string) {
 		cachedReservations = &reservationSnapshot
 	}
 
-	// An automatic PREPARE→FINALIZE pin is a strong cache hint, not a lease:
-	// relax it on this pass when the pinned worker disconnected, is draining,
-	// or no longer advertises the final executor. The durable pin is left in
-	// place, so a reconnecting worker regains its affinity.
-	for i := range candidates {
-		h.resolveAutoPlacementPin(ctx, workerID, &candidates[i])
-	}
-
-	candidate := h.selectPlacementCandidate(ctx, workerID, snapshot, candidates, cachedReservations)
+	candidate := h.selectPlacementCandidateFromQueue(ctx, workerID, snapshot, cachedReservations)
 	if candidate == nil {
 		return
 	}
 	h.claimAndOfferCandidate(ctx, workerID, sess, snapshot, *candidate, offerStartedAt)
+}
+
+func (h *Handler) selectPlacementCandidateFromQueue(
+	ctx context.Context,
+	workerID string,
+	snapshot placement.WorkerSnapshot,
+	cachedReservations *[]taskgraph.FutureReservationWithPayload,
+) *placement.TaskCandidate {
+	paged, ok := h.taskRepo.(paginatedReadyCandidateRepository)
+	if !ok {
+		candidates, err := h.taskRepo.ListReadyCandidates(ctx, placementScanPageSize)
+		if err != nil {
+			logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] ListReadyCandidates failed worker=%s: %v", workerID, err)
+			return nil
+		}
+		return h.selectPlacementPage(ctx, workerID, snapshot, candidates, cachedReservations)
+	}
+
+	offset := h.placementCursor(workerID)
+	for pageIndex := 0; pageIndex < placementScanMaxPages; pageIndex++ {
+		candidates, err := paged.ListReadyCandidatesPage(ctx, placementScanPageSize, offset)
+		if err != nil {
+			logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] ListReadyCandidatesPage failed worker=%s offset=%d: %v", workerID, offset, err)
+			return nil
+		}
+		if candidate := h.selectPlacementPage(ctx, workerID, snapshot, candidates, cachedReservations); candidate != nil {
+			h.setPlacementCursor(workerID, 0)
+			return candidate
+		}
+		if len(candidates) < placementScanPageSize {
+			h.setPlacementCursor(workerID, 0)
+			return nil
+		}
+		offset += placementScanPageSize
+	}
+
+	// Continue from the next bounded page on the next placement tick. This
+	// keeps a full or incompatible prefix from hiding later eligible work.
+	h.setPlacementCursor(workerID, offset)
+	return nil
+}
+
+func (h *Handler) selectPlacementPage(
+	ctx context.Context,
+	workerID string,
+	snapshot placement.WorkerSnapshot,
+	candidates []placement.TaskCandidate,
+	cachedReservations *[]taskgraph.FutureReservationWithPayload,
+) *placement.TaskCandidate {
+	for i := range candidates {
+		h.resolveAutoPlacementPin(ctx, workerID, &candidates[i])
+	}
+	return h.selectPlacementCandidate(ctx, workerID, snapshot, candidates, cachedReservations)
+}
+
+func (h *Handler) placementCursor(workerID string) int {
+	h.placementCursorMu.Lock()
+	defer h.placementCursorMu.Unlock()
+	return h.placementCursors[workerID]
+}
+
+func (h *Handler) setPlacementCursor(workerID string, offset int) {
+	h.placementCursorMu.Lock()
+	defer h.placementCursorMu.Unlock()
+	if offset <= 0 {
+		delete(h.placementCursors, workerID)
+		return
+	}
+	h.placementCursors[workerID] = offset
 }
 
 // deliverClaimedTask queues the TaskOffer before refreshing the worker-scoped
@@ -358,14 +391,6 @@ func (h *Handler) sendClaimedTaskOffer(
 	attempt *taskattempts.TaskAttempt,
 	leaseID string,
 ) {
-	if h.laneCapacityExceeded(ctx, tws) {
-		logGRPCf(ctx, logging.LevelInfo, logging.CodeGRPCPlacement, "[PLACEMENT] lane_capacity skip task=%s lane=longform worker=%s", tws.ID, sess.workerID)
-		if releaseErr := h.taskRepo.ReleaseLease(ctx, tws.ID, sess.workerID, leaseID); releaseErr != nil {
-			logGRPCf(ctx, logging.LevelWarn, logging.CodeGRPCPlacementFailed, "[PLACEMENT] lane_capacity release task=%s: %v", tws.ID, releaseErr)
-		}
-		h.logLeaseRelease(tws.JobID, tws.ID, sess.workerID, leaseID, "lane_capacity")
-		return
-	}
 	workerPayload, projectionErr := projectPayloadForWorker(tws.SpecPayload, tws.ExecutorVersion)
 	if projectionErr != nil {
 		logGRPCf(ctx, logging.LevelError, logging.CodeGRPCPlacementFailed, "[PLACEMENT] Failed to project payload for worker %s task %s: %v", sess.workerID, tws.ID, projectionErr)

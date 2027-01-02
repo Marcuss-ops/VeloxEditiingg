@@ -34,6 +34,51 @@ import (
 // matches the Job-side renewal idiom in handleLeaseRenewal.
 const defaultTaskLeaseTTL = 30 * time.Minute
 
+const longformLaneAdmissionSQL = `
+	   AND (
+	     COALESCE((SELECT lane FROM jobs WHERE job_id=tasks.job_id), 'default') <> 'longform'
+	     OR EXISTS (
+	       SELECT 1 FROM tasks active
+	       WHERE active.job_id=tasks.job_id
+	         AND active.status IN ('LEASED','RUNNING')
+	         AND (active.lease_expires_at IS NULL OR active.lease_expires_at > ?)
+	     )
+	     OR (
+	       SELECT COUNT(DISTINCT active.job_id)
+	       FROM tasks active JOIN jobs active_job ON active_job.job_id=active.job_id
+	       WHERE active_job.lane='longform'
+	         AND active.status IN ('LEASED','RUNNING')
+	         AND (active.lease_expires_at IS NULL OR active.lease_expires_at > ?)
+	     ) < ?
+	   )`
+
+func longformLaneCapacityDeniedTx(ctx context.Context, tx *sql.Tx, jobID, now string, limit int) (bool, error) {
+	if limit <= 0 {
+		return false, nil
+	}
+	var denied int
+	err := tx.QueryRowContext(ctx, `
+		SELECT CASE WHEN
+		  COALESCE((SELECT lane FROM jobs WHERE job_id=?), 'default')='longform'
+		  AND NOT EXISTS (
+		    SELECT 1 FROM tasks active
+		    WHERE active.job_id=? AND active.status IN ('LEASED','RUNNING')
+		      AND (active.lease_expires_at IS NULL OR active.lease_expires_at > ?)
+		  )
+		  AND (
+		    SELECT COUNT(DISTINCT active.job_id)
+		    FROM tasks active JOIN jobs active_job ON active_job.job_id=active.job_id
+		    WHERE active_job.lane='longform'
+		      AND active.status IN ('LEASED','RUNNING')
+		      AND (active.lease_expires_at IS NULL OR active.lease_expires_at > ?)
+		  ) >= ?
+		THEN 1 ELSE 0 END`, jobID, jobID, now, now, limit).Scan(&denied)
+	if err != nil {
+		return false, wrapDBInfrastructure("task claim lane capacity read", err)
+	}
+	return denied == 1, nil
+}
+
 // ShortenSessionLeases fences active work from a disconnected gRPC session.
 // The lease remains briefly recoverable so a transient reconnect can settle,
 // then the canonical TaskLeaseReaper requeues it. This avoids leaving a
@@ -119,13 +164,18 @@ func (r *SQLiteTaskRepository) ClaimNextReadyTask(ctx context.Context, workerID,
 	}
 
 	// CAS: READY → LEASED with workerID + leaseID + lease_expires_at.
-	res, err := tx.ExecContext(ctx,
-		`UPDATE tasks
+	claimQuery := `UPDATE tasks
 		 SET status = 'LEASED', worker_id = ?, lease_id = ?, lease_expires_at = ?,
 		     revision = revision + 1, updated_at = ?
 		 WHERE task_id = ? AND status = 'READY' AND revision = ?
-		   AND COALESCE((SELECT json_extract(payload_json, '$.runtime_assets_pending') FROM task_specs WHERE task_id=tasks.task_id), 0) = 0`,
-		workerID, leaseID, leaseExpiresAt, nowStr, t.ID, t.Revision,
+		   AND COALESCE((SELECT json_extract(payload_json, '$.runtime_assets_pending') FROM task_specs WHERE task_id=tasks.task_id), 0) = 0`
+	claimArgs := []interface{}{workerID, leaseID, leaseExpiresAt, nowStr, t.ID, t.Revision}
+	if r.maxConcurrentLongform > 0 {
+		claimQuery += longformLaneAdmissionSQL
+		claimArgs = append(claimArgs, nowStr, nowStr, r.maxConcurrentLongform)
+	}
+	res, err := tx.ExecContext(ctx, claimQuery,
+		claimArgs...,
 	)
 	if err != nil {
 		return nil, wrapDBInfrastructure("task claim cas", err)
@@ -135,6 +185,13 @@ func (r *SQLiteTaskRepository) ClaimNextReadyTask(ctx context.Context, workerID,
 		return nil, wrapDBInfrastructure("task claim rows", err)
 	}
 	if n == 0 {
+		denied, checkErr := longformLaneCapacityDeniedTx(ctx, tx, t.JobID, nowStr, r.maxConcurrentLongform)
+		if checkErr != nil {
+			return nil, checkErr
+		}
+		if denied {
+			return nil, taskgraph.ErrLaneCapacityFull
+		}
 		// Raced with another claimer — return nil gracefully.
 		return nil, nil
 	}
@@ -348,17 +405,26 @@ func (r *SQLiteTaskRepository) ClaimTaskForWorkerAtomic(
 	attemptNumber := effectiveAttemptCount + 1
 
 	// 4. CAS: READY → LEASED on tasks + stamp attempt_id + attempt_number.
-	res, err := tx.ExecContext(ctx,
-		`UPDATE tasks
+	claimQuery := `UPDATE tasks
 		 SET status = 'LEASED', worker_id = ?, lease_id = ?, lease_expires_at = ?,
 		     attempt_count = ?, attempt_id = ?, attempt_number = ?,
 		     revision = revision + 1, updated_at = ?
 		 WHERE task_id = ? AND status = 'READY' AND revision = ?
 		   AND executor_id IN (?, ?) AND executor_version = ?
-		   AND COALESCE((SELECT json_extract(payload_json, '$.runtime_assets_pending') FROM task_specs WHERE task_id=tasks.task_id), 0) = 0`,
+		   AND COALESCE((SELECT json_extract(payload_json, '$.runtime_assets_pending') FROM task_specs WHERE task_id=tasks.task_id), 0) = 0`
+	claimArgs := []interface{}{
 		cmd.WorkerID, cmd.LeaseID, leaseExpiresAt, attemptNumber, attemptID, attemptNumber,
-		nowStr, t.ID, cmd.ExpectedTaskRevision,
-		execKey.ID, legacyExecutorID, execKey.Version,
+		nowStr, t.ID, cmd.ExpectedTaskRevision, execKey.ID, legacyExecutorID, execKey.Version,
+	}
+	if r.maxConcurrentLongform > 0 {
+		// Lane admission is part of the READY→LEASED write. SQLite serializes
+		// writers, so the aggregate is evaluated against the current committed
+		// lease set; a denied candidate never gets a lease or attempt row.
+		claimQuery += longformLaneAdmissionSQL
+		claimArgs = append(claimArgs, nowStr, nowStr, r.maxConcurrentLongform)
+	}
+	res, err := tx.ExecContext(ctx, claimQuery,
+		claimArgs...,
 	)
 	if err != nil {
 		return nil, nil, wrapDBInfrastructure("task claim-for-worker cas", err)
@@ -368,6 +434,11 @@ func (r *SQLiteTaskRepository) ClaimTaskForWorkerAtomic(
 		return nil, nil, wrapDBInfrastructure("task claim-for-worker rows", err)
 	}
 	if n == 0 {
+		if denied, checkErr := longformLaneCapacityDeniedTx(ctx, tx, t.JobID, nowStr, r.maxConcurrentLongform); checkErr != nil {
+			return nil, nil, checkErr
+		} else if denied {
+			return nil, nil, taskgraph.ErrLaneCapacityFull
+		}
 		return nil, nil, fmt.Errorf("task claim-for-worker %s: CAS raced out (revision/executor mismatch or concurrent claim): %w", cmd.TaskID, taskgraph.ErrTransitionConflict)
 	}
 	if reservationClause != "" {

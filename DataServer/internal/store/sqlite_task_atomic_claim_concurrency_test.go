@@ -122,3 +122,110 @@ func TestClaimTaskForWorkerAtomic_AlreadyClaimed(t *testing.T) {
 		t.Errorf("task_attempts rows = %d; want 1", count)
 	}
 }
+
+func TestClaimTaskForWorkerAtomic_LongformLimitIsAtomicAndCountsJobs(t *testing.T) {
+	s, r := openTaskAtomicTestDB(t)
+	r.SetMaxConcurrentLongform(1)
+	ctx := context.Background()
+	seedLongformReady := func(taskID string) {
+		t.Helper()
+		seedReadyTaskWithExecutor(t, s.db, taskID, "blender", 4, 0)
+		jobID := "job-" + taskID
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO jobs (job_id,status,lane) VALUES (?,'PENDING','longform')`, jobID); err != nil {
+			t.Fatalf("seed longform job %s: %v", jobID, err)
+		}
+	}
+	seedLongformReady("longform-a")
+	seedLongformReady("longform-a-second-task")
+	if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET job_id='job-longform-a' WHERE task_id='longform-a-second-task'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM jobs WHERE job_id='job-longform-a-second-task'`); err != nil {
+		t.Fatal(err)
+	}
+	seedLongformReady("longform-b")
+
+	claim := func(taskID, workerID string) error {
+		_, _, err := r.ClaimTaskForWorkerAtomic(ctx, taskgraph.ClaimTaskForWorkerCommand{
+			TaskID: taskID, ExpectedTaskRevision: 0, WorkerID: workerID,
+			LeaseID: "lease-" + taskID, ExecutorID: "blender", ExecutorVersion: 4,
+		})
+		return err
+	}
+	if err := claim("longform-a", "worker-a"); err != nil {
+		t.Fatalf("first job claim: %v", err)
+	}
+	if err := claim("longform-a-second-task", "worker-a2"); err != nil {
+		t.Fatalf("second task of already admitted job should share its lane reservation: %v", err)
+	}
+	if err := claim("longform-b", "worker-b"); !errors.Is(err, taskgraph.ErrLaneCapacityFull) {
+		t.Fatalf("second distinct longform job error = %v; want ErrLaneCapacityFull", err)
+	}
+	var status string
+	if err := s.db.QueryRowContext(ctx, `SELECT status FROM tasks WHERE task_id='longform-b'`).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "READY" {
+		t.Fatalf("denied task status = %q; want READY", status)
+	}
+	var attempts int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_attempts WHERE task_id='longform-b'`).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 0 {
+		t.Fatalf("denied task attempts = %d; want 0", attempts)
+	}
+}
+
+func TestClaimTaskForWorkerAtomic_LongformLimitWithFiftyConcurrentJobs(t *testing.T) {
+	s, r := openTaskAtomicTestDB(t)
+	s.db.SetMaxOpenConns(1)
+	r.SetMaxConcurrentLongform(2)
+	ctx := context.Background()
+	const jobs = 50
+	for i := 0; i < jobs; i++ {
+		taskID := fmt.Sprintf("longform-concurrent-%02d", i)
+		seedReadyTaskWithExecutor(t, s.db, taskID, "blender", 4, 0)
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO jobs (job_id,status,lane) VALUES (?,'PENDING','longform')`, "job-"+taskID); err != nil {
+			t.Fatalf("seed longform job %s: %v", taskID, err)
+		}
+	}
+	type result struct{ err error }
+	results := make(chan result, jobs)
+	var wg sync.WaitGroup
+	for i := 0; i < jobs; i++ {
+		taskID := fmt.Sprintf("longform-concurrent-%02d", i)
+		wg.Add(1)
+		go func(index int, task string) {
+			defer wg.Done()
+			_, _, err := r.ClaimTaskForWorkerAtomic(ctx, taskgraph.ClaimTaskForWorkerCommand{
+				TaskID: task, ExpectedTaskRevision: 0, WorkerID: fmt.Sprintf("worker-%02d", index),
+				LeaseID: "lease-" + task, ExecutorID: "blender", ExecutorVersion: 4,
+			})
+			results <- result{err: err}
+		}(i, taskID)
+	}
+	wg.Wait()
+	close(results)
+	succeeded, denied := 0, 0
+	for res := range results {
+		switch {
+		case res.err == nil:
+			succeeded++
+		case errors.Is(res.err, taskgraph.ErrLaneCapacityFull):
+			denied++
+		default:
+			t.Errorf("unexpected concurrent claim error: %v", res.err)
+		}
+	}
+	if succeeded != 2 || denied != jobs-2 {
+		t.Fatalf("concurrent claims: succeeded=%d denied=%d; want 2 and %d", succeeded, denied, jobs-2)
+	}
+	var activeJobs int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT t.job_id) FROM tasks t JOIN jobs j ON j.job_id=t.job_id WHERE j.lane='longform' AND t.status IN ('LEASED','RUNNING')`).Scan(&activeJobs); err != nil {
+		t.Fatal(err)
+	}
+	if activeJobs != 2 {
+		t.Fatalf("active longform jobs = %d; want 2", activeJobs)
+	}
+}
