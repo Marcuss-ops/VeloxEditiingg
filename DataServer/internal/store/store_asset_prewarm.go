@@ -131,21 +131,18 @@ func (s *SQLiteStore) ApplyAssetPrewarmEvent(ctx context.Context, workerID, requ
 		return fmt.Errorf("begin asset prewarm event: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var expectedWorker, requestState string
+	var expectedWorker, requestState, expiredAt string
 	var expired int
-	if err := tx.QueryRowContext(ctx, `SELECT worker_id,state,CASE WHEN expires_at!='' AND julianday(expires_at)<=julianday(?) THEN 1 ELSE 0 END FROM asset_prewarm_requests WHERE request_id=?`, time.Now().UTC().Format(time.RFC3339Nano), requestID).Scan(&expectedWorker, &requestState, &expired); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT worker_id,state,expired_at,CASE WHEN expires_at!='' AND julianday(expires_at)<=julianday(?) THEN 1 ELSE 0 END FROM asset_prewarm_requests WHERE request_id=?`, time.Now().UTC().Format(time.RFC3339Nano), requestID).Scan(&expectedWorker, &requestState, &expiredAt, &expired); err != nil {
 		return fmt.Errorf("read asset prewarm event request: %w", err)
 	}
 	if expectedWorker != workerID {
 		return errors.New("asset prewarm event worker mismatch")
 	}
-	if requestState == "EXPIRED" || expired == 1 {
+	if expiredAt != "" || expired == 1 {
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		if _, err := tx.ExecContext(ctx, `UPDATE asset_prewarm_requests SET state='EXPIRED',updated_at=? WHERE request_id=? AND state IN ('QUEUED','RUNNING')`, now, requestID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE asset_prewarm_requests SET expired_at=CASE WHEN expired_at='' THEN ? ELSE expired_at END,updated_at=? WHERE request_id=? AND state IN ('QUEUED','RUNNING')`, now, now, requestID); err != nil {
 			return fmt.Errorf("expire asset prewarm request: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE asset_prewarm_request_items SET state='EXPIRED',updated_at=? WHERE request_id=? AND state='QUEUED'`, now, requestID); err != nil {
-			return fmt.Errorf("expire asset prewarm items: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit expired asset prewarm event: %w", err)
@@ -234,10 +231,7 @@ func (s *SQLiteStore) ExpireAssetPrewarmRequest(ctx context.Context, requestID s
 	}
 	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx, `UPDATE asset_prewarm_request_items SET state='EXPIRED',updated_at=? WHERE request_id=? AND state='QUEUED' AND EXISTS (SELECT 1 FROM asset_prewarm_requests r WHERE r.request_id=? AND r.expires_at!='' AND julianday(r.expires_at)<=julianday(?))`, now, requestID, requestID, now); err != nil {
-		return fmt.Errorf("expire asset prewarm items: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE asset_prewarm_requests SET state='EXPIRED',updated_at=? WHERE request_id=? AND state IN ('QUEUED','RUNNING') AND expires_at!='' AND julianday(expires_at)<=julianday(?)`, now, requestID, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE asset_prewarm_requests SET expired_at=?,updated_at=? WHERE request_id=? AND expired_at='' AND state IN ('QUEUED','RUNNING') AND expires_at!='' AND julianday(expires_at)<=julianday(?)`, now, now, requestID, now); err != nil {
 		return fmt.Errorf("expire asset prewarm request: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -251,12 +245,16 @@ func (s *SQLiteStore) GetAssetPrewarmRequestForClient(ctx context.Context, reque
 		return nil, err
 	}
 	var view AssetPrewarmRequestView
-	err := s.db.QueryRowContext(ctx, `SELECT request_id, worker_id, state, created_at, updated_at, expires_at FROM asset_prewarm_requests WHERE request_id=? AND owner_client_id=?`, requestID, clientID).Scan(&view.RequestID, &view.WorkerID, &view.State, &view.CreatedAt, &view.UpdatedAt, &view.ExpiresAt)
+	var expiredAt string
+	err := s.db.QueryRowContext(ctx, `SELECT request_id, worker_id, state, created_at, updated_at, expires_at, expired_at FROM asset_prewarm_requests WHERE request_id=? AND owner_client_id=?`, requestID, clientID).Scan(&view.RequestID, &view.WorkerID, &view.State, &view.CreatedAt, &view.UpdatedAt, &view.ExpiresAt, &expiredAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get asset prewarm request: %w", err)
+	}
+	if expiredAt != "" {
+		view.State = "EXPIRED"
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT asset_sha256, size_bytes, kind, state, error_code, updated_at FROM asset_prewarm_request_items WHERE request_id=? ORDER BY asset_sha256`, requestID)
 	if err != nil {
@@ -268,6 +266,9 @@ func (s *SQLiteStore) GetAssetPrewarmRequestForClient(ctx context.Context, reque
 		var item AssetPrewarmRequestItemView
 		if err := rows.Scan(&item.SHA256, &item.SizeBytes, &item.Kind, &item.State, &item.ErrorCode, &item.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan asset prewarm request item: %w", err)
+		}
+		if expiredAt != "" && item.State == "QUEUED" {
+			item.State = "EXPIRED"
 		}
 		view.Items = append(view.Items, item)
 	}
