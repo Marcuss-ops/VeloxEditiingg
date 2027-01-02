@@ -93,6 +93,9 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 		if driveID == "" {
 			driveID = runtimeDriveIDs[strings.TrimSpace(asset.AssetKey)]
 		}
+		if driveID == "" {
+			driveID = runtimeDriveIDs[strings.TrimSpace(asset.SHA256)]
+		}
 		isDriveAsset := asset.SourceKind == "drive" || driveID != "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(asset.AssetID)), "drive:")
 		if isDriveAsset {
 			if driveID == "" && strings.HasPrefix(strings.ToLower(asset.AssetID), "drive:") {
@@ -109,6 +112,7 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 			sourceURI := firstNonBlank(
 				runtimeDriveSources[strings.TrimSpace(asset.AssetID)],
 				runtimeDriveSources[strings.TrimSpace(asset.AssetKey)],
+				runtimeDriveSources[strings.TrimSpace(asset.SHA256)],
 				runtimeDriveSources[driveID],
 			)
 			// Drive media is downloaded through the authenticated Master
@@ -127,11 +131,13 @@ func (w *Worker) resolveCompiledRenderPlanAssets(ctx context.Context, jobID stri
 			sourceURI := firstNonBlank(
 				runtimeDirectSources[strings.TrimSpace(asset.AssetID)],
 				runtimeDirectSources[strings.TrimSpace(asset.AssetKey)],
+				runtimeDirectSources[strings.TrimSpace(asset.SHA256)],
 			)
 			if sourceURI == "" {
 				if invalid := firstNonBlank(
 					runtimeInvalidDirectSources[strings.TrimSpace(asset.AssetID)],
 					runtimeInvalidDirectSources[strings.TrimSpace(asset.AssetKey)],
+					runtimeInvalidDirectSources[strings.TrimSpace(asset.SHA256)],
 				); invalid != "" {
 					return nil, fmt.Errorf("compiled render plan v2: asset %q declares a non-HTTPS direct source or a host outside the worker allowlist: %q", asset.AssetID, invalid)
 				}
@@ -317,6 +323,12 @@ func (w *Worker) resolveSingleVideoSource(ctx context.Context, payload map[strin
 			driveID = compiledRuntimeDriveFileIDs(payload["runtime_assets"])[asset.AssetID]
 		}
 		if driveID == "" {
+			driveID = compiledRuntimeDriveFileIDs(payload["runtime_assets"])[asset.AssetKey]
+		}
+		if driveID == "" {
+			driveID = compiledRuntimeDriveFileIDs(payload["runtime_assets"])[asset.SHA256]
+		}
+		if driveID == "" {
 			return nil, fmt.Errorf("%s: Drive source %q has no drive_file_id", operation, asset.AssetID)
 		}
 		sourceURI := compiledRuntimeDriveSourceURIs(payload["runtime_assets"])[driveID]
@@ -450,6 +462,9 @@ func compiledRuntimeDriveFileIDs(raw interface{}) map[string]string {
 		AssetID     string `json:"asset_id"`
 		AssetKey    string `json:"asset_key"`
 		DriveFileID string `json:"drive_file_id"`
+		SHA256      string `json:"sha256"`
+		SourceSHA   string `json:"source_sha256"`
+		AssetSHA    string `json:"asset_sha256"`
 		URL         string `json:"url"`
 		SourceURI   string `json:"source_uri"`
 	}
@@ -477,7 +492,7 @@ func compiledRuntimeDriveFileIDs(raw interface{}) map[string]string {
 		if fileID == "" {
 			continue
 		}
-		for _, identity := range []string{asset.AssetID, asset.AssetKey} {
+		for _, identity := range []string{asset.AssetID, asset.AssetKey, asset.SHA256, asset.SourceSHA, asset.AssetSHA} {
 			if identity = strings.TrimSpace(identity); identity != "" {
 				byIdentity[identity] = fileID
 			}
@@ -499,6 +514,9 @@ func compiledRuntimeDriveSourceURIs(raw interface{}) map[string]string {
 		AssetID     string `json:"asset_id"`
 		AssetKey    string `json:"asset_key"`
 		DriveFileID string `json:"drive_file_id"`
+		SHA256      string `json:"sha256"`
+		SourceSHA   string `json:"source_sha256"`
+		AssetSHA    string `json:"asset_sha256"`
 		SourceURI   string `json:"source_uri"`
 	}
 	if err := json.Unmarshal(encoded, &assets); err != nil {
@@ -510,7 +528,7 @@ func compiledRuntimeDriveSourceURIs(raw interface{}) map[string]string {
 		if sourceURI == "" || isDeferredDriveSourceURI(sourceURI) {
 			continue
 		}
-		for _, identity := range []string{asset.AssetID, asset.AssetKey, asset.DriveFileID} {
+		for _, identity := range []string{asset.AssetID, asset.AssetKey, asset.DriveFileID, asset.SHA256, asset.SourceSHA, asset.AssetSHA} {
 			if identity = strings.TrimSpace(identity); identity != "" {
 				byIdentity[identity] = sourceURI
 			}
