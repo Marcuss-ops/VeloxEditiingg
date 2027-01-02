@@ -174,6 +174,8 @@ func (h *Handler) handleAssetPrewarmResult(workerID string, event *pb.PrefetchLi
 		return
 	}
 	switch event.GetEventType() {
+	case "asset_prewarm_started":
+		h.persistAssetPrewarmEvent(workerID, event)
 	case "asset_prewarm_ready":
 		if h.dbStore != nil && event.GetAssetId() != "" && event.GetAssetRevision() != "" && event.GetAssetKind() != "" {
 			metadata, _ := json.Marshal(map[string]interface{}{

@@ -187,6 +187,7 @@ dispatch:
 
 func (w *Worker) processAssetPrewarmItem(ctx context.Context, requestID string, item *pb.AssetPrewarmItem) {
 	ctx = withAssetPrewarmContext(ctx)
+	w.sendAssetPrewarmResult(ctx, requestID, item, "asset_prewarm_started", "", "")
 	assetID := strings.TrimSpace(item.GetDriveFileId())
 	if assetID == "" {
 		assetID = "sha256:" + strings.TrimSpace(item.GetSha256())

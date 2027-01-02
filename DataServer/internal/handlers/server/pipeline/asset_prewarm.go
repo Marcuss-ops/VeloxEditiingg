@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -180,6 +181,7 @@ func (h *Handlers) AssetPrewarm() gin.HandlerFunc {
 					Kind: asset.Kind, MIMEType: asset.MIMEType, CertifyVideo: asset.CertificationRequestJSON != "",
 				})
 			}
+			sort.Slice(identities, func(i, j int) bool { return identities[i].SHA256 < identities[j].SHA256 })
 			identity, marshalErr := json.Marshal(struct {
 				WorkerID string
 				Assets   []assetIdentity
@@ -208,6 +210,10 @@ func (h *Handlers) AssetPrewarm() gin.HandlerFunc {
 				view, readErr := h.assetPrewarmTracker.GetAssetPrewarmRequestForClient(c.Request.Context(), body.RequestID, clientID)
 				if readErr != nil || view == nil {
 					c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "error": "asset_prewarm_state_read_failed"})
+					return
+				}
+				if view.State == "EXPIRED" {
+					c.JSON(http.StatusGone, gin.H{"ok": false, "error": "asset_prewarm_request_expired", "request_id": body.RequestID, "expires_at": view.ExpiresAt})
 					return
 				}
 				if view.State == "QUEUED" || view.State == "RUNNING" {
