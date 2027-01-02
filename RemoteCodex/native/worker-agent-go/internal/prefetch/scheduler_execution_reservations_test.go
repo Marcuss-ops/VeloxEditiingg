@@ -14,6 +14,7 @@ import (
 	"velox-shared/assetref"
 	"velox-shared/futureasset"
 	"velox-worker-agent/internal/downloader"
+	"velox-worker-agent/internal/workercache"
 )
 
 // TestScheduler_AggressiveEvictionAfterPrepared is the P0 canary for the
@@ -138,6 +139,7 @@ func TestScheduler_AggressiveEvictionAfterPrepared(t *testing.T) {
 type trackingProtectionStore struct {
 	onReserve func(assetref.AssetKey, string)
 	onRelease func(assetref.AssetKey, string)
+	failAsset string
 }
 
 func (s *trackingProtectionStore) Acquire(context.Context, assetref.AssetKey, string) error {
@@ -147,6 +149,9 @@ func (s *trackingProtectionStore) Release(context.Context, assetref.AssetKey, st
 	return nil
 }
 func (s *trackingProtectionStore) Reserve(_ context.Context, key assetref.AssetKey, id string, _ time.Time) error {
+	if s.failAsset != "" && string(key) == s.failAsset {
+		return workercache.ErrNotFound
+	}
 	if s.onReserve != nil {
 		s.onReserve(key, id)
 	}
@@ -157,6 +162,59 @@ func (s *trackingProtectionStore) ReleaseReservation(_ context.Context, key asse
 		s.onRelease(key, id)
 	}
 	return nil
+}
+
+func TestScheduler_MarkJobStartedForAssetsIgnoresPreparedAssetsOutsidePayload(t *testing.T) {
+	job := futureasset.Job{JobID: "job-1", TaskID: "task-1"}
+	key := taskKey(job)
+	var reserved []string
+	var events []Event
+	store := &trackingProtectionStore{
+		failAsset: "stale-prefetch-asset",
+		onReserve: func(assetKey assetref.AssetKey, _ string) {
+			reserved = append(reserved, string(assetKey))
+		},
+	}
+	s := &Scheduler{
+		cfg:     Config{WorkerID: "worker-a", Now: time.Now, OnEvent: func(event Event) { events = append(events, event) }},
+		protect: store,
+		jobs:    map[string]*jobRuntime{key: {job: job}},
+		readyAtByJob: map[string]map[string]readyRecord{key: {
+			"runtime-asset":        {at: time.Now().Add(-time.Minute), distance: 1},
+			"stale-prefetch-asset": {at: time.Now().Add(-time.Minute), distance: 1},
+		}},
+		prepared: map[string]PreparedJob{key: {
+			JobID: "job-1", TaskID: "task-1", State: PreparationStatePrepared,
+			Assets: map[string]PreparedAssetMetadata{
+				"runtime-asset":        {AssetKey: "runtime-asset"},
+				"stale-prefetch-asset": {AssetKey: "stale-prefetch-asset"},
+			},
+		}},
+		protects: map[string]string{
+			"runtime-asset":        "future:worker-a:runtime-asset",
+			"stale-prefetch-asset": "future:worker-a:stale-prefetch-asset",
+		},
+		protectExpiries: map[string]time.Time{
+			"runtime-asset":        time.Now().Add(time.Hour),
+			"stale-prefetch-asset": time.Now().Add(time.Hour),
+		},
+		executionReservations: make(map[string]map[string]string),
+	}
+
+	s.MarkJobStartedForAssets("job-1", []string{"runtime-asset"})
+
+	if len(reserved) != 1 || reserved[0] != "runtime-asset" {
+		t.Fatalf("execution reservations = %v, want only runtime-asset", reserved)
+	}
+	if _, ok := s.executionReservations["stale-prefetch-asset"]; ok {
+		t.Fatal("stale prefetch asset received an execution reservation")
+	}
+	if got := len(events); got != 2 || events[0].Name != "prefetch_ready_lead" || events[0].AssetKey != "runtime-asset" || events[1].Name != "execution_reservation_handoff" {
+		t.Fatalf("handoff events = %#v, want runtime-asset ready lead and one handoff", events)
+	}
+	if s.protects["stale-prefetch-asset"] == "" {
+		t.Fatal("future protection for the stale prefetch asset should remain until its plan is reconciled")
+	}
 }
 
 func TestScheduler_ReleaseExecutionReservationsIsScopedToJob(t *testing.T) {

@@ -57,7 +57,7 @@ func (w *Worker) recordTaskStart(pte *PendingTaskExecution) {
 	telemetry.GetPrometheusMetrics().SetWorkerStatus(w.config.WorkerID, 2)
 	telemetry.GetPrometheusMetrics().SetWorkerActiveJobs(w.config.WorkerID, float64(w.concurrencyLimiter.ActiveJobCount()))
 	if w.prefetchScheduler != nil {
-		w.prefetchScheduler.MarkJobStarted(pte.JobID)
+		w.prefetchScheduler.MarkJobStartedForAssets(pte.JobID, extractAssetKeysFromJSON(pte.Spec.Payload))
 	}
 	logger.LogJobStarted(w.config.WorkerID, pte.JobID, pte.ExecutorID)
 }

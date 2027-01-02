@@ -37,6 +37,24 @@ func (s *Scheduler) ReleaseAllExecutionReservations() {
 // every prefetched asset, ensuring eviction cannot reclaim an asset
 // between PREPARED and render.
 func (s *Scheduler) MarkJobStarted(jobID string) {
+	s.markJobStarted(jobID, nil)
+}
+
+// MarkJobStartedForAssets transfers only the assets present in the task's
+// actual execution payload. A future plan can contain extra or superseded
+// assets; carrying those through the handoff produces cache-miss warnings for
+// data the task will never read.
+func (s *Scheduler) MarkJobStartedForAssets(jobID string, requiredAssetKeys []string) {
+	required := make(map[string]struct{}, len(requiredAssetKeys))
+	for _, key := range requiredAssetKeys {
+		if key != "" {
+			required[key] = struct{}{}
+		}
+	}
+	s.markJobStarted(jobID, required)
+}
+
+func (s *Scheduler) markJobStarted(jobID string, required map[string]struct{}) {
 	if s == nil || jobID == "" {
 		return
 	}
@@ -50,6 +68,11 @@ func (s *Scheduler) MarkJobStarted(jobID string) {
 	for key, records := range s.readyAtByJob {
 		if runtime := s.jobs[key]; runtime != nil && runtime.job.JobID == jobID {
 			for assetKey, record := range records {
+				if required != nil {
+					if _, ok := required[assetKey]; !ok {
+						continue
+					}
+				}
 				ready[assetKey] = record
 			}
 			delete(s.readyAtByJob, key)
@@ -58,6 +81,16 @@ func (s *Scheduler) MarkJobStarted(jobID string) {
 	for key, runtime := range s.jobs {
 		if runtime.job.JobID == jobID {
 			if prepared := s.prepared[key]; prepared.State == PreparationStatePrepared {
+				if required != nil {
+					filtered := prepared
+					filtered.Assets = make(map[string]PreparedAssetMetadata)
+					for assetKey, metadata := range prepared.Assets {
+						if _, ok := required[assetKey]; ok {
+							filtered.Assets[assetKey] = metadata
+						}
+					}
+					prepared = filtered
+				}
 				preparedJobs = append(preparedJobs, struct {
 					job      *jobRuntime
 					prepared PreparedJob
