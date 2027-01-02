@@ -9,21 +9,21 @@ Stato: 13 ticket aperti per implementazione, test e prova runtime. Unità di ana
 - Quattro Azoulay falliscono dopo ~54 min di queue; Totti enqueues fallito con wrapper (causa sottostante non fornita). Garlasco soldi timing incoerente: indagare attempt/timing prima di includerlo nel benchmark.
 
 ## Ticket
-| ID | Priorità | Problema / soluzione |
-|---|---|---|
-| PR27-01 | P0 | [Misurare la coda remota reale: PREPARE, FINALIZE, READY, lease e start](PR27-01-remote-queue-attribution.md) |
-| PR27-02 | P0 | [Applicare il limite longform atomicamente all’ammissione dei lease](PR27-02-master-atomic-lane.md) |
-| PR27-03 | P0 | [Eliminare starvation da finestra di 64 candidati e affinity/reservation](PR27-03-master-placement-starvation.md) |
-| PR27-04 | P0 | [Rifare prewarm: identità byte, receipt, budget e consumo verificato](PR27-04-prewarm-evidence-and-selection.md) |
-| PR27-05 | P0 | [Separare coda producer, lavoro GPU/CPU e attesa remota durevole](PR27-05-producer-local-queue.md) |
-| PR27-06 | P0 | [Preflight a prova di retry: rifiutare input impossibili prima di accodare/renderizzare](PR27-06-preflight-fail-fast.md) |
-| PR27-07 | P0 | [Cache deterministica dei segmenti: identità pixel, riuso cross-run e dedup distribuita](PR27-07-localized-render-cache.md) |
-| PR27-08 | P0 | [Ottimizzare il fresh render con profiling end-to-end e encode certificato](PR27-08-fresh-gpu-throughput.md) |
-| PR27-09 | P1 | [Rendere la cache overlay indipendente da commit non pertinenti e da occorrenze](PR27-09-overlay-cache.md) |
-| PR27-10 | P1 | [Rimuovere attese overlay artificiali e doppia preparazione, mantenendo fairness](PR27-10-overlay-admission.md) |
-| PR27-11 | P1 | [Ottimizzare AUDIO_COMPILE con cache a grana corretta e profiling Rust](PR27-11-audio-compile.md) |
-| PR27-12 | P1 | [Ridurre handoff e final assembly evitando trasferimenti/re-encode duplicati](PR27-12-handoff-finalization.md) |
-| PR27-13 | P0 | [Canary cross-repo e criteri oggettivi di chiusura performance](PR27-13-canary-and-kpi.md) |
+| ID | Priorità | Specifica Markdown | Issue GitHub |
+|---|---|---|---|
+| PR27-01 | P0 | [Misurare la coda remota reale: PREPARE, FINALIZE, READY, lease e start](PR27-01-remote-queue-attribution.md) | [#64](https://github.com/Marcuss-ops/VeloxEditiingg/issues/64) |
+| PR27-02 | P0 | [Applicare il limite longform atomicamente all’ammissione dei lease](PR27-02-master-atomic-lane.md) | [#63](https://github.com/Marcuss-ops/VeloxEditiingg/issues/63) |
+| PR27-03 | P0 | [Eliminare starvation da finestra di 64 candidati e affinity/reservation](PR27-03-master-placement-starvation.md) | [#62](https://github.com/Marcuss-ops/VeloxEditiingg/issues/62) |
+| PR27-04 | P0 | [Rifare prewarm: identità byte, receipt, budget e consumo verificato](PR27-04-prewarm-evidence-and-selection.md) | [#66](https://github.com/Marcuss-ops/VeloxEditiingg/issues/66) |
+| PR27-05 | P0 | [Separare coda producer, lavoro GPU/CPU e attesa remota durevole](PR27-05-producer-local-queue.md) | [#65](https://github.com/Marcuss-ops/VeloxEditiingg/issues/65) |
+| PR27-06 | P0 | [Preflight a prova di retry: rifiutare input impossibili prima di accodare/renderizzare](PR27-06-preflight-fail-fast.md) | [#67](https://github.com/Marcuss-ops/VeloxEditiingg/issues/67) |
+| PR27-07 | P0 | [Cache deterministica dei segmenti: identità pixel, riuso cross-run e dedup distribuita](PR27-07-localized-render-cache.md) | [#68](https://github.com/Marcuss-ops/VeloxEditiingg/issues/68) |
+| PR27-08 | P0 | [Ottimizzare il fresh render con profiling end-to-end e encode certificato](PR27-08-fresh-gpu-throughput.md) | [#69](https://github.com/Marcuss-ops/VeloxEditiingg/issues/69) |
+| PR27-09 | P1 | [Rendere la cache overlay indipendente da commit non pertinenti e da occorrenze](PR27-09-overlay-cache.md) | [#70](https://github.com/Marcuss-ops/VeloxEditiingg/issues/70) |
+| PR27-10 | P1 | [Rimuovere attese overlay artificiali e doppia preparazione, mantenendo fairness](PR27-10-overlay-admission.md) | [#72](https://github.com/Marcuss-ops/VeloxEditiingg/issues/72) |
+| PR27-11 | P1 | [Ottimizzare AUDIO_COMPILE con cache a grana corretta e profiling Rust](PR27-11-audio-compile.md) | [#73](https://github.com/Marcuss-ops/VeloxEditiingg/issues/73) |
+| PR27-12 | P1 | [Ridurre handoff e final assembly evitando trasferimenti/re-encode duplicati](PR27-12-handoff-finalization.md) | [#71](https://github.com/Marcuss-ops/VeloxEditiingg/issues/71) |
+| PR27-13 | P0 | [Canary cross-repo e criteri oggettivi di chiusura performance](PR27-13-canary-and-kpi.md) | [#74](https://github.com/Marcuss-ops/VeloxEditiingg/issues/74) |
 
 ## Ordine di implementazione
 1. PR27-01 (telemetria) e PR27-13 (benchmark harness/criteri) in parallelo; raccogliere baseline. PR27-06 fail-fast indipendente; riprodurre causa Totti.
