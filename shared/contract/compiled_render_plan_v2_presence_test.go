@@ -4,9 +4,9 @@ import "testing"
 
 func TestCompiledRenderPlanV2Present(t *testing.T) {
 	cases := []struct {
-		name  string
-		raw   map[string]interface{}
-		want  bool
+		name string
+		raw  map[string]interface{}
+		want bool
 	}{
 		{"nil", nil, false},
 		{"empty", map[string]interface{}{}, false},

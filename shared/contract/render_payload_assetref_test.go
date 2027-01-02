@@ -56,9 +56,9 @@ func TestRenderOnlyPayloadWritesSelfSufficientAssetWire(t *testing.T) {
 
 func TestRenderOnlyPayloadDropsRuntimeControlPlaneReceipts(t *testing.T) {
 	projected, err := RenderOnlyPayload(map[string]interface{}{
-		"runtime_prepare_receipt": map[string]interface{}{"prepare_id": "prep-1"},
+		"runtime_prepare_receipt":  map[string]interface{}{"prepare_id": "prep-1"},
 		"runtime_finalize_request": map[string]interface{}{"idempotency_key": "finalize-1"},
-		"scenes": []interface{}{map[string]interface{}{"id": "scene-1"}},
+		"scenes":                   []interface{}{map[string]interface{}{"id": "scene-1"}},
 	})
 	if err != nil {
 		t.Fatal(err)
